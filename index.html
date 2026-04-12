@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PrismSeal 三原色密码工作台</title>
+  <meta
+    name="description"
+    content="利用三组原始颜色代码构造顺序无关的颜色密钥，生成混色页面、密文包和批量加密结果。"
+  >
+  <meta name="theme-color" content="#08121f">
+  <meta property="og:title" content="PrismSeal">
+  <meta property="og:description" content="Tri-color, order-free encryption workbench for single, batch, and exportable HTML flows.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://sultansah.github.io/Three-Color-Encryption/">
+  <meta property="og:image" content="./assets/social-preview.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="PrismSeal">
+  <meta name="twitter:description" content="Tri-color, order-free encryption workbench for static publishing and exportable HTML flows.">
+  <meta name="twitter:image" content="./assets/social-preview.svg">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="dot dot-red"></span>
+          <span class="dot dot-green"></span>
+          <span class="dot dot-blue"></span>
+        </div>
+        <div>
+          <p class="brand-name">PrismSeal</p>
+          <p class="brand-subtitle">Tri-Color Cipher Workbench</p>
+        </div>
+      </div>
+      <div class="topbar-note">
+        <span>Release Build</span>
+        <span>Order-Free Key</span>
+        <span>Batch Ready</span>
+      </div>
+    </header>
+
+    <section class="hero">
+      <article class="panel hero-copy">
+        <p class="eyebrow">Brand System / 三原色密码架构</p>
+        <h1>把三组原始颜色代码，升级成可发布的视觉密钥系统</h1>
+        <p class="hero-text">
+          PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架并派生为 AES-GCM 密钥。
+          你公开展示的是综合色页面，真正用于解密的仍然是最初那三组颜色代码。
+        </p>
+        <div class="flow-grid">
+          <div class="flow-card">
+            <strong>无序规范化</strong>
+            <span>三个颜色只看集合，不看输入顺序。</span>
+          </div>
+          <div class="flow-card">
+            <strong>三进制骨架</strong>
+            <span>每个颜色转成 16 位 ternary，共 48 位骨架。</span>
+          </div>
+          <div class="flow-card">
+            <strong>标准加密</strong>
+            <span>PBKDF2 派生 AES-GCM 256 位密钥。</span>
+          </div>
+          <div class="flow-card">
+            <strong>批量处理</strong>
+            <span>同一套三色可批量封装多条内容和多页页面。</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel preview-panel" id="previewPanel">
+        <div class="preview-head">
+          <p class="eyebrow">Mixed Cipher Surface</p>
+          <span class="preview-badge" id="previewModeBadge">Single Packet</span>
+        </div>
+        <h2 id="previewTitle">综合色密文界面</h2>
+        <p id="previewSummary">
+          外部只会看到综合色表现层，而不会看到你的三把原始颜色钥匙。
+        </p>
+        <div class="preview-orb" aria-hidden="true"></div>
+        <div class="preview-stats">
+          <div class="stat-card">
+            <span class="stat-label">综合色</span>
+            <strong id="mixLabel">#555555</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">规范顺序</span>
+            <strong id="canonicalLabel">#0000FF · #00FF00 · #FF0000</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">三进制指纹</span>
+            <strong id="triShortLabel">000000000000...</strong>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="workspace">
+      <aside class="panel key-panel">
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Shared Key</p>
+            <h2>共享三色密钥</h2>
+          </div>
+        </div>
+        <p class="panel-copy">
+          当前颜色组作用于单条加密、批量加密和解密。解密时只要颜色集合一致，顺序不同也能恢复内容。
+        </p>
+
+        <div class="field">
+          <label for="keyHexA">原始色 A</label>
+          <div class="color-row">
+            <input id="keyColorA" type="color" value="#FF0033">
+            <input id="keyHexA" type="text" value="#FF0033" spellcheck="false" placeholder="#RRGGBB">
+          </div>
+        </div>
+        <div class="field">
+          <label for="keyHexB">原始色 B</label>
+          <div class="color-row">
+            <input id="keyColorB" type="color" value="#00C853">
+            <input id="keyHexB" type="text" value="#00C853" spellcheck="false" placeholder="#RRGGBB">
+          </div>
+        </div>
+        <div class="field">
+          <label for="keyHexC">原始色 C</label>
+          <div class="color-row">
+            <input id="keyColorC" type="color" value="#2979FF">
+            <input id="keyHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB">
+          </div>
+        </div>
+
+        <div class="button-row compact">
+          <button type="button" class="ghost-button" id="presetClassic">经典 RGB</button>
+          <button type="button" class="ghost-button" id="presetCinema">电影感</button>
+          <button type="button" class="ghost-button" id="presetRandom">随机三色</button>
+        </div>
+
+        <div class="swatch-grid">
+          <article class="swatch-card">
+            <div class="swatch" id="mixSwatch"></div>
+            <span>综合色</span>
+            <strong id="mixSwatchLabel">#555555</strong>
+          </article>
+          <article class="swatch-card">
+            <div class="swatch" id="lightSwatch"></div>
+            <span>亮调扩展</span>
+            <strong id="lightSwatchLabel">#848484</strong>
+          </article>
+          <article class="swatch-card">
+            <div class="swatch" id="darkSwatch"></div>
+            <span>暗调扩展</span>
+            <strong id="darkSwatchLabel">#222222</strong>
+          </article>
+        </div>
+
+        <div class="mono-box" id="triView">三进制骨架：尚未生成</div>
+        <div class="status-box" id="globalStatus" aria-live="polite">
+          等待输入。系统会把三组颜色做无序规范化，再生成三进制骨架和综合色预览。
+        </div>
+      </aside>
+
+      <section class="panel console-panel">
+        <div class="panel-header panel-header-stack">
+          <div>
+            <p class="eyebrow">Console</p>
+            <h2>发布版控制台</h2>
+            <p class="panel-copy">
+              单条、批量、解密三种工作流共用同一套颜色密钥。当前输出支持 JSON、独立 HTML 页面和批量页面下载。
+            </p>
+          </div>
+          <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
+            <button type="button" class="mode-tab is-active" data-mode="single">单条加密</button>
+            <button type="button" class="mode-tab" data-mode="batch">批量处理</button>
+            <button type="button" class="mode-tab" data-mode="decrypt">解密验证</button>
+          </div>
+        </div>
+
+        <section class="mode-panel is-active" data-panel="single">
+          <div class="content-grid">
+            <div>
+              <div class="field">
+                <label for="singleTitle">页面标题</label>
+                <input id="singleTitle" type="text" value="PrismSeal 单条密文" placeholder="例如：项目代号 / 合同摘要 / 私密说明">
+              </div>
+              <div class="field">
+                <label for="singlePlain">待加密内容</label>
+                <textarea id="singlePlain" placeholder="输入你想封装进混色页面里的明文内容。"></textarea>
+              </div>
+              <div class="button-row">
+                <button type="button" class="primary-button" id="singleEncryptBtn">生成密文包</button>
+                <button type="button" class="secondary-button" id="singleDownloadPageBtn">导出独立页面</button>
+              </div>
+              <div class="button-row compact">
+                <button type="button" class="ghost-button" id="singleCopyPacketBtn">复制密文包</button>
+                <button type="button" class="ghost-button" id="singleCopyTriBtn">复制三进制骨架</button>
+              </div>
+            </div>
+            <div>
+              <div class="field">
+                <label for="singlePacketOutput">单条密文包 JSON</label>
+                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条密文包。"></textarea>
+              </div>
+              <div class="status-box" id="singleStatus" aria-live="polite">
+                尚未生成单条密文包。
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="mode-panel" data-panel="batch">
+          <div class="content-grid">
+            <div>
+              <div class="field">
+                <label for="batchTitlePrefix">批量标题前缀</label>
+                <input id="batchTitlePrefix" type="text" value="PrismSeal 批量项" placeholder="未单独指定标题时会自动编号">
+              </div>
+              <div class="field">
+                <label for="batchLines">批量输入</label>
+                <textarea
+                  id="batchLines"
+                  placeholder="一行一条。支持两种格式：&#10;1) 标题 | 内容&#10;2) 只有内容（标题自动编号）"
+                ></textarea>
+              </div>
+              <div class="batch-hint">
+                批量模式约定：每一行代表一个待加密项。若使用 <code>标题 | 内容</code> 形式，会优先采用左侧标题。
+              </div>
+              <div class="button-row">
+                <button type="button" class="primary-button" id="batchEncryptBtn">批量生成密文包</button>
+                <button type="button" class="secondary-button" id="batchDownloadJsonBtn">下载批量 JSON</button>
+              </div>
+              <div class="button-row compact">
+                <button type="button" class="ghost-button" id="batchDownloadPagesBtn">批量导出页面</button>
+                <button type="button" class="ghost-button" id="batchDownloadZipBtn">下载 ZIP 包</button>
+                <button type="button" class="ghost-button" id="batchCopyPacketBtn">复制批量结果</button>
+              </div>
+            </div>
+            <div>
+              <div class="summary-grid">
+                <article class="summary-card">
+                  <span>批量项目数</span>
+                  <strong id="batchCountLabel">0</strong>
+                </article>
+                <article class="summary-card">
+                  <span>输出容器</span>
+                  <strong id="batchVersionLabel">tri-color-cipher-batch/v1</strong>
+                </article>
+                <article class="summary-card">
+                  <span>当前指纹</span>
+                  <strong id="batchFingerprintLabel">-</strong>
+                </article>
+              </div>
+              <div class="field">
+                <label for="batchPacketOutput">批量输出 JSON</label>
+                <textarea id="batchPacketOutput" readonly placeholder="批量生成后会在这里输出批量密文结构。"></textarea>
+              </div>
+              <div class="status-box" id="batchStatus" aria-live="polite">
+                尚未执行批量处理。
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="mode-panel" data-panel="decrypt">
+          <div class="content-grid">
+            <div>
+              <div class="field">
+                <label for="decryptInput">待解密数据</label>
+                <textarea
+                  id="decryptInput"
+                  placeholder="支持三种输入：单条密文包、批量容器、或从导出 HTML 中提取的密文数据。"
+                ></textarea>
+              </div>
+              <div class="field">
+                <label for="decryptFile">导入 HTML / JSON</label>
+                <input id="decryptFile" type="file" accept=".html,.htm,.json,.txt">
+              </div>
+              <div class="button-row">
+                <button type="button" class="primary-button" id="decryptBtn">执行解密</button>
+                <button type="button" class="secondary-button" id="loadLatestBtn">载入最近输出</button>
+              </div>
+              <div class="button-row compact">
+                <button type="button" class="ghost-button" id="loadLatestSingleBtn">载入最近单条</button>
+                <button type="button" class="ghost-button" id="loadLatestBatchBtn">载入最近批量</button>
+                <button type="button" class="ghost-button" id="copyDecryptedBtn">复制解密结果</button>
+              </div>
+            </div>
+            <div>
+              <div class="status-box" id="decryptStatus" aria-live="polite">
+                尚未解密。若颜色集合不匹配，AES-GCM 会直接拒绝结果。
+              </div>
+              <div class="output-box hidden" id="decryptOutput"></div>
+            </div>
+          </div>
+        </section>
+      </section>
+    </section>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

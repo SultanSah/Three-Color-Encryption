@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Repository
+    url: https://github.com/SultanSah/Three-Color-Encryption
+    about: Open the project repository homepage.
+  - name: Support Guide
+    url: https://github.com/SultanSah/Three-Color-Encryption/blob/main/SUPPORT.md
+    about: Read the support guide before opening an issue.
+  - name: Security Policy
+    url: https://github.com/SultanSah/Three-Color-Encryption/blob/main/SECURITY.md
+    about: Use the private reporting guidance for security issues.

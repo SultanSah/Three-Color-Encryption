@@ -1,0 +1,38 @@
+{
+  "name": "three-color-encryption",
+  "version": "1.0.0",
+  "description": "A tri-color, order-free cipher workbench for single, batch, and exportable HTML encryption flows.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SultanSah/Three-Color-Encryption.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SultanSah/Three-Color-Encryption/issues"
+  },
+  "homepage": "https://sultansah.github.io/Three-Color-Encryption/",
+  "bin": {
+    "prismseal": "./cli.js",
+    "three-color-encryption": "./cli.js"
+  },
+  "scripts": {
+    "cli": "node cli.js",
+    "dev": "node scripts/serve.mjs",
+    "preview": "node scripts/serve.mjs",
+    "validate": "node scripts/validate.mjs",
+    "build": "node scripts/build-pages.mjs",
+    "skill:validate": "node scripts/validate-skill.mjs"
+  },
+  "keywords": [
+    "color-cipher",
+    "aes-gcm",
+    "tri-color",
+    "web-crypto",
+    "github-pages",
+    "static-site"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

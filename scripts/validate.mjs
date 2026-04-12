@@ -1,0 +1,303 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { execFileSync } from "node:child_process";
+import { webcrypto } from "node:crypto";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+if (!globalThis.crypto) {
+  globalThis.crypto = webcrypto;
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, "..");
+
+const indexPath = path.join(rootDir, "index.html");
+const stylePath = path.join(rootDir, "style.css");
+const appPath = path.join(rootDir, "app.js");
+const cliPath = path.join(rootDir, "cli.js");
+const corePath = path.join(rootDir, "shared", "tri-color-core.js");
+const buildScriptPath = path.join(rootDir, "scripts", "build-pages.mjs");
+const serveScriptPath = path.join(rootDir, "scripts", "serve.mjs");
+const skillValidateScriptPath = path.join(rootDir, "scripts", "validate-skill.mjs");
+const faviconPath = path.join(rootDir, "favicon.svg");
+const manifestPath = path.join(rootDir, "manifest.webmanifest");
+const robotsPath = path.join(rootDir, "robots.txt");
+const notFoundPath = path.join(rootDir, "404.html");
+const logoPath = path.join(rootDir, "assets", "logo.svg");
+const socialPreviewPath = path.join(rootDir, "assets", "social-preview.svg");
+const supportPath = path.join(rootDir, "SUPPORT.md");
+const cnameExamplePath = path.join(rootDir, "CNAME.example");
+const usageDocPath = path.join(rootDir, "docs", "USAGE.md");
+const deploymentDocPath = path.join(rootDir, "docs", "DEPLOYMENT.md");
+const faqDocPath = path.join(rootDir, "docs", "FAQ.md");
+const cryptoDocPath = path.join(rootDir, "docs", "CRYPTOGRAPHY.md");
+const schemaDocPath = path.join(rootDir, "docs", "SCHEMA.md");
+const skillPath = path.join(rootDir, "skills", "three-color-encryption-agent", "SKILL.md");
+const openAiSkillPath = path.join(rootDir, "skills", "three-color-encryption-agent", "agents", "openai.yaml");
+const skillReferencePath = path.join(rootDir, "skills", "three-color-encryption-agent", "references", "cli-workflows.md");
+
+for (const filePath of [
+  indexPath,
+  stylePath,
+  appPath,
+  cliPath,
+  corePath,
+  buildScriptPath,
+  serveScriptPath,
+  skillValidateScriptPath,
+  faviconPath,
+  manifestPath,
+  robotsPath,
+  notFoundPath,
+  logoPath,
+  socialPreviewPath,
+  supportPath,
+  cnameExamplePath,
+  usageDocPath,
+  deploymentDocPath,
+  faqDocPath,
+  cryptoDocPath,
+  schemaDocPath,
+  skillPath,
+  openAiSkillPath,
+  skillReferencePath
+] ) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Required file missing: ${path.relative(rootDir, filePath)}`);
+  }
+}
+
+for (const filePath of [appPath, cliPath, corePath, buildScriptPath, serveScriptPath, skillValidateScriptPath]) {
+  execFileSync(process.execPath, ["--check", filePath], { stdio: "inherit" });
+}
+
+execFileSync(process.execPath, [skillValidateScriptPath], {
+  cwd: rootDir,
+  stdio: "inherit"
+});
+
+const html = fs.readFileSync(indexPath, "utf8");
+if (!html.includes('<link rel="stylesheet" href="./style.css">')) {
+  throw new Error("index.html must reference style.css");
+}
+if (!html.includes('<script type="module" src="./app.js"></script>')) {
+  throw new Error("index.html must reference app.js as a module");
+}
+if (!html.includes('<link rel="icon" href="./favicon.svg" type="image/svg+xml">')) {
+  throw new Error("index.html must reference favicon.svg");
+}
+if (!html.includes('<link rel="manifest" href="./manifest.webmanifest">')) {
+  throw new Error("index.html must reference manifest.webmanifest");
+}
+
+const core = await import(pathToFileURL(corePath).href + "?t=" + Date.now());
+
+const {
+  TRI_COLOR_BATCH_VERSION,
+  TRI_COLOR_PACKET_VERSION,
+  buildBatchZipBytes,
+  buildExportPage,
+  canonicalizeColors,
+  decryptPacket,
+  encryptBatchText,
+  encryptPacket,
+  parseBatchLines,
+  buildTriSkeleton
+} = core;
+
+const colors = ["#FF0033", "#00C853", "#2979FF"];
+const packet = await encryptPacket("single secret", "single demo", colors);
+const decrypted = await decryptPacket(packet, ["#2979FF", "#FF0033", "#00C853"]);
+if (decrypted !== "single secret") {
+  throw new Error("Order-free decrypt validation failed");
+}
+
+let wrongKeyRejected = false;
+try {
+  await decryptPacket(packet, ["#FF0033", "#00C853", "#2979FE"]);
+} catch {
+  wrongKeyRejected = true;
+}
+
+if (!wrongKeyRejected) {
+  throw new Error("Wrong-key rejection validation failed");
+}
+
+const lines = parseBatchLines("First | One\nSecond line only");
+if (lines.length !== 2 || lines[0].title !== "First" || lines[1].content !== "Second line only") {
+  throw new Error("Batch line parsing validation failed");
+}
+
+const envelope = await encryptBatchText("One | payload 1\nTwo | payload 2", "Batch Demo", colors);
+if (envelope.itemCount !== 2 || envelope.version !== TRI_COLOR_BATCH_VERSION) {
+  throw new Error("Batch envelope validation failed");
+}
+
+const zipBytes = buildBatchZipBytes(envelope);
+if (!(zipBytes instanceof Uint8Array) || zipBytes[0] !== 0x50 || zipBytes[1] !== 0x4B) {
+  throw new Error("Batch ZIP validation failed");
+}
+
+const exportedHtml = buildExportPage(packet);
+const scriptBlocks = [
+  ...exportedHtml.matchAll(
+    /<script(?: id="tri-color-packet" type="application\/json")?>([\s\S]*?)<\/script>/g
+  )
+];
+if (scriptBlocks.length !== 2) {
+  throw new Error(`Unexpected exported script tag count: ${scriptBlocks.length}`);
+}
+
+new Function(scriptBlocks[1][1]);
+
+{
+  const handlers = new Map();
+  function makeNode(id) {
+    return {
+      id,
+      value: "",
+      textContent: "",
+      className: "",
+      style: { display: "" },
+      classList: {
+        add(name) {
+          this[name] = true;
+        },
+        remove(name) {
+          delete this[name];
+        }
+      },
+      addEventListener(event, handler) {
+        handlers.set(id + ":" + event, handler);
+      }
+    };
+  }
+
+  const nodes = new Map();
+  const documentStub = {
+    getElementById(id) {
+      if (!nodes.has(id)) {
+        nodes.set(id, makeNode(id));
+      }
+      return nodes.get(id);
+    }
+  };
+
+  documentStub.getElementById("tri-color-packet").textContent = scriptBlocks[0][1];
+  documentStub.getElementById("colorOne").value = colors[2];
+  documentStub.getElementById("colorTwo").value = colors[0];
+  documentStub.getElementById("colorThree").value = colors[1];
+
+  const standaloneContext = {
+    document: documentStub,
+    crypto: webcrypto,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    ArrayBuffer,
+    DataView,
+    Buffer,
+    console,
+    atob: (value) => Buffer.from(value, "base64").toString("binary")
+  };
+
+  vm.createContext(standaloneContext);
+  vm.runInContext(scriptBlocks[1][1], standaloneContext);
+  await handlers.get("decryptButton:click")();
+
+  if (documentStub.getElementById("outputBox").textContent !== "single secret") {
+    throw new Error("Standalone export runtime validation failed");
+  }
+}
+
+const triSkeleton = buildTriSkeleton(canonicalizeColors(colors));
+if (!triSkeleton.includes("-")) {
+  throw new Error("Tri skeleton validation failed");
+}
+
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "three-color-encryption-"));
+
+try {
+  const packetFile = path.join(tempDir, "packet.json");
+  const pageFile = path.join(tempDir, "packet.html");
+  const encryptOutput = execFileSync(
+    process.execPath,
+    [
+      cliPath,
+      "encrypt",
+      "--color", colors[0],
+      "--color", colors[1],
+      "--color", colors[2],
+      "--title", "CLI Demo",
+      "--text", "hello cli",
+      "--out", packetFile,
+      "--html-out", pageFile
+    ],
+    { cwd: rootDir, encoding: "utf8" }
+  );
+
+  const cliPacket = JSON.parse(encryptOutput);
+  if (cliPacket.version !== TRI_COLOR_PACKET_VERSION) {
+    throw new Error("CLI encrypt validation failed");
+  }
+
+  const decryptOutput = execFileSync(
+    process.execPath,
+    [
+      cliPath,
+      "decrypt",
+      "--color", colors[2],
+      "--color", colors[0],
+      "--color", colors[1],
+      "--input-file", packetFile
+    ],
+    { cwd: rootDir, encoding: "utf8" }
+  );
+  const cliDecrypt = JSON.parse(decryptOutput);
+  if (cliDecrypt.kind !== "single" || cliDecrypt.results[0].content !== "hello cli") {
+    throw new Error("CLI decrypt validation failed");
+  }
+
+  const batchInputFile = path.join(tempDir, "batch.txt");
+  const batchOutputFile = path.join(tempDir, "batch.json");
+  const batchPagesDir = path.join(tempDir, "pages");
+  const batchZipFile = path.join(tempDir, "batch.zip");
+  fs.writeFileSync(batchInputFile, "One | First\nTwo | Second\n", "utf8");
+
+  const batchOutput = execFileSync(
+    process.execPath,
+    [
+      cliPath,
+      "batch",
+      "--color", colors[0],
+      "--color", colors[1],
+      "--color", colors[2],
+      "--input-file", batchInputFile,
+      "--prefix", "Batch Demo",
+      "--out", batchOutputFile,
+      "--pages-dir", batchPagesDir,
+      "--zip-out", batchZipFile
+    ],
+    { cwd: rootDir, encoding: "utf8" }
+  );
+  const cliEnvelope = JSON.parse(batchOutput);
+  if (cliEnvelope.itemCount !== 2 || !fs.existsSync(batchZipFile)) {
+    throw new Error("CLI batch validation failed");
+  }
+
+  const zipFileBytes = fs.readFileSync(batchZipFile);
+  if (zipFileBytes[0] !== 0x50 || zipFileBytes[1] !== 0x4B) {
+    throw new Error("CLI ZIP file validation failed");
+  }
+
+  if (!fs.existsSync(pageFile) || !fs.existsSync(batchOutputFile)) {
+    throw new Error("CLI output file validation failed");
+  }
+} finally {
+  fs.rmSync(tempDir, { recursive: true, force: true });
+}
+
+console.log("Validation passed.");

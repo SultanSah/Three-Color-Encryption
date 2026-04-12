@@ -1,0 +1,7 @@
+interface:
+  display_name: "PrismSeal Agent"
+  short_description: "Run PrismSeal tri-color crypto via CLI."
+  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, or package tri-color content in this repository."
+
+policy:
+  allow_implicit_invocation: true
