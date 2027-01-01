@@ -813,6 +813,63 @@ code {
   width: 100%;
 }
 
+/* v7 Prism Policy */
+.policy-card {
+  margin-bottom: 16px;
+}
+
+.policy-grid {
+  margin-top: 8px;
+  align-items: start;
+}
+
+.policy-card .policy-hint {
+  margin: 0 0 14px;
+}
+
+.policy-card .field-note code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.policy-text {
+  min-height: 300px;
+  font-family: Consolas, "SFMono-Regular", monospace;
+  font-size: 0.82rem;
+  line-height: 1.62;
+}
+
+.policy-example {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: Consolas, "SFMono-Regular", monospace;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.policy-example code {
+  color: var(--text-main);
+  font-size: inherit;
+}
+
+.policy-card .policy-grid .field {
+  margin-bottom: 12px;
+}
+
+.policy-card .status-box {
+  margin: 12px 0;
+}
+
+.policy-card .button-row {
+  margin-top: 10px;
+}
+
 /* v5 Human Wall 2.0: WebAuthn passkey PRF */
 .passkey-gate-fields {
   margin: -6px 0 14px;

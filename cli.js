@@ -23,6 +23,7 @@ import {
   MAX_STREAM_FILE_BYTES,
   TRI_COLOR_PACKET_VERSION_V4,
   TRI_COLOR_PACKET_VERSION_V5,
+  TRI_COLOR_PACKET_VERSION_V7,
   buildBatchExportEntries,
   buildBatchZipBytes,
   buildExportPage,
@@ -69,7 +70,7 @@ const VALUE_OPTIONS = new Set([
   "old-passphrase", "old-passphrase-file", "kdf", "memory-kib", "parallelism",
   "chunk-size", "new-color", "new-colors", "card-code", "card-file",
   "credential-file", "participant-file", "threshold", "label", "json-out",
-  "passkey-file"
+  "passkey-file", "policy-file"
 ]);
 const ALLOWED_OPTIONS_BY_COMMAND = {
   help: new Set(["help"]),
@@ -77,7 +78,8 @@ const ALLOWED_OPTIONS_BY_COMMAND = {
   encrypt: new Set([
     "help", "color", "colors", "text", "text-file", "stdin", "title", "format",
     "iterations", "kdf", "memory-kib", "parallelism", "passphrase", "passphrase-file",
-    "card-code", "card-file", "passkey-file", "out", "html-out", "force"
+    "card-code", "card-file", "passkey-file", "participant-file", "policy-file",
+    "out", "html-out", "force"
   ]),
   batch: new Set([
     "help", "color", "colors", "text", "input-file", "stdin", "prefix", "format",
@@ -153,7 +155,7 @@ function printUsage() {
 Usage:
   node cli.js help
   node cli.js version
-  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2|v3|v4|v5] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--card-code <PSPC1-...> | --card-file <file>] [--passkey-file <json>] [--out <packet.json>] [--html-out <page.html>] [--force]
+  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2|v3|v4|v5|v7] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--card-code <PSPC1-...> | --card-file <file>] [--passkey-file <json>] [--participant-file <json> ... --policy-file <json>] [--out <packet.json>] [--html-out <page.html>] [--force]
   node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
   node cli.js decrypt [--color <hex> --color <hex> --color <hex>] (--input <json> | --input-file <file> | --stdin) [--passphrase <text> | --passphrase-file <file>] [--card-code <PSPC1-...> | --card-file <file>] [--passkey-file <json>] [--credential-file <json> ...]
   node cli.js card generate --out <card.html> [--json-out <card.json>] [--label <name>] [--force]
@@ -171,12 +173,14 @@ Notes:
   - v4 human-gate packets are single-packet artifacts: batch/file/rotate/migrate commands do not apply. Decrypt v4 single packets with --card-code/--card-file, or quorum packets with repeated --credential-file JSON files ({colors, passphrase, shareIndex, cardCode or cardFile}).
   - v5 is Human Wall 2.0: v5 packets and streaming v5 .pseal files add an optional passkey PRF factor per human share (gate schema prism-seal-human-gate/v2). Supply --passkey-file <json> for single packets/files; the JSON contains credentialId, salt, rpId, and prf (32-byte base64). Quorum v5 is selected automatically when any participant JSON has a passkey object or passkeyFile (participant/credential fields: passkey or passkeyFile). v5 quorum uses --credential-file with passkey inside each file. v5 .pseal files are single-share and support --card-code/--card-file, optional passphrase, and optional passkey. rotate-file still accepts only v2/v3 containers.
   - v6 adds k-of-n quorum streaming files: use \`encrypt-file --format v6 --threshold <k> --participant-file <json> ...\` (at least 2 participants; each participant JSON has label, colors, passphrase, cardCode/cardFile, and optional passkey/passkeyFile). Decrypt v6 files with repeated \`--credential-file <json>\` (fields: colors, passphrase, shareIndex, cardCode/cardFile, optional passkey/passkeyFile). v6 files use gate schema prism-seal-human-gate/v2 and per-share optional passkey; top-level color/card/passkey/passphrase flags are rejected for v6 (put factors in participant/credential JSON). v5 single-share files remain unchanged. rotate-file rejects v5/v6.
+  - v7 adds Prism Policy (prism-policy/v1): \`encrypt --format v7 --participant-file <json> ... --policy-file <json>\` (no top-level --color needed; 1-16 participant JSON files, each with label, colors, passphrase, cardCode/cardFile, optional passkey/passkeyFile). The policy file is a JSON definition \`{schema:"prism-policy/v1", clauses:[{id,label?,threshold,members:[1,2,3]}, ...]}\` (1-8 clauses, <=64 member slots, every human referenced); any one clause whose threshold of member shares is supplied unlocks the packet. Decrypt v7 with repeated \`--credential-file <json>\` (fields: colors, passphrase, shareIndex, cardCode/cardFile, optional passkey/passkeyFile). For v7 encrypt, top-level color/card/passkey/passphrase flags (and PRISMSEAL_PASSPHRASE) are rejected; for v7 decrypt with --credential-file, top-level --color/--colors are accepted but ignored, while card/passkey/global passphrase flags are rejected. batch/migrate/rotate reject v7 packets; v7 export pages work locally. v7 is a packet format only (not a file format).
   - --kdf argon2id is the default; --kdf pbkdf2 selects PBKDF2-HMAC-SHA256 (600000-2000000 iterations). For Argon2id, --iterations sets t (2-10), --memory-kib sets m (19456-262144 KiB), and --parallelism sets p (1-4).
   - Passphrases: --passphrase / --passphrase-file, or the PRISMSEAL_PASSPHRASE environment variable. rotate/rotate-file use --old-passphrase or --passphrase for the source and --new-passphrase for the output; when --new-passphrase is omitted, the old passphrase is kept.
   - encrypt and batch write packet/batch JSON to stdout; decrypt writes structured JSON to stdout.
   - v3 batches are limited to 20 items and a KDF work budget (Argon2id: sum memoryKiB*iterations <= 1,000,000; PBKDF2: iterations plus the 600,000-iteration MAC <= 32,000,000). Legacy v2: 50 items / 32,000,000 PBKDF2 iterations; legacy v1: 200 items / 50,000,000 iterations.
   - migrate re-encrypts v1/v2 packets, batches, or exported pages as v3; v3 input is verified and reused unless --force/--title/--prefix requires a rebuild. Batches too large for one v3 envelope are split into multiple v3 envelope parts (file outputs use .part-N suffixes). Use rotate to change the three colors or the passphrase.
   - encrypt-file streams v3, v5, and v6 files up to 16 GiB in 1 MiB chunks (--chunk-size 65536-4194304; at most 16384 chunks); decrypt-file handles v2, v3, v5, and v6 .pseal containers. Use --format v2 to write a legacy in-memory v2 container (64 MiB limit). File metadata is encrypted inside the .pseal payload. v5 files require --format v5 plus --card-code/--card-file and accept --passkey-file; v6 files require participant files and --threshold.
+  - Participant and credential JSON files are strict: unknown fields (e.g. a misspelled "passPhrase"), non-string passphrase/label/cardCode/cardFile values, and non-array/non-string colors entries are rejected rather than silently ignored.
   - All commands refuse to overwrite existing outputs unless --force is supplied.
   - Use --stdin to stream text input directly from a pipeline. Passphrases, card codes, and card files are offline secrets; avoid placing them in shell history, logs, or cloud-synced folders when possible.
 `);
@@ -305,10 +309,10 @@ function resolveFormat(options) {
   if (format === undefined || format === "v3") {
     return "v3";
   }
-  if (format === "v1" || format === "v2" || format === "v4" || format === "v5") {
+  if (format === "v1" || format === "v2" || format === "v4" || format === "v5" || format === "v7") {
     return format;
   }
-  throw new Error("--format must be v1, v2, v3, v4, or v5.");
+  throw new Error("--format must be v1, v2, v3, v4, v5, or v7.");
 }
 
 function parseIterationsOption(options) {
@@ -420,6 +424,12 @@ function resolveEncryptOptions(options, format) {
   const hasCardFlag =
     getOption(options, "card-code") !== undefined ||
     getOption(options, "card-file") !== undefined;
+  const hasPolicyOrParticipants =
+    getOption(options, "participant-file") !== undefined ||
+    getOption(options, "policy-file") !== undefined;
+  if (format !== "v7" && hasPolicyOrParticipants) {
+    throw new Error("--participant-file and --policy-file are only supported with --format v7.");
+  }
 
   if (format === "v1") {
     if (iterations !== undefined) {
@@ -495,6 +505,46 @@ function resolveEncryptOptions(options, format) {
       result.passkey = passkey;
     }
     return result;
+  }
+
+  if (format === "v7") {
+    const hasTopLevelColorInput =
+      getOption(options, "color") !== undefined ||
+      getOption(options, "colors") !== undefined;
+    const hasGlobalPassphrase =
+      hasPassphraseFlags ||
+      (typeof process.env.PRISMSEAL_PASSPHRASE === "string" &&
+        process.env.PRISMSEAL_PASSPHRASE.length > 0);
+    if (hasTopLevelColorInput || hasCardFlag || hasPasskeyFlag || hasGlobalPassphrase) {
+      throw new Error(
+        "--format v7 reads human factors from participant files; do not pass top-level colors, card flags, --passkey-file, or passphrase flags/PRISMSEAL_PASSPHRASE."
+      );
+    }
+    const participantFiles = getOptionList(options, "participant-file");
+    if (participantFiles.length < 1) {
+      throw new Error(
+        "--format v7 requires at least one --participant-file <json> (one per human share, up to 16)."
+      );
+    }
+    const participants = participantFiles.map((filePath) => {
+      if (typeof filePath !== "string") {
+        throw new Error("--participant-file requires a path.");
+      }
+      return resolveParticipantFile(filePath);
+    });
+    const policyFile = getOption(options, "policy-file");
+    if (!policyFile || policyFile === true) {
+      throw new Error(
+        "--format v7 requires --policy-file <json> containing a prism-policy/v1 definition."
+      );
+    }
+    const { parsed: policy } = readJsonObjectFile(policyFile, "Policy file");
+    return {
+      version: "v7",
+      participants,
+      policy,
+      ...resolveKdfOptions(options)
+    };
   }
 
   if (hasPasskeyFlag) {
@@ -606,8 +656,40 @@ function readJsonObjectFile(filePath, label) {
   return { parsed, resolvedPath };
 }
 
+function rejectUnknownJsonFields(parsed, allowedKeys, label, resolvedPath) {
+  const unknownKeys = Object.keys(parsed).filter((key) => !allowedKeys.has(key));
+  if (unknownKeys.length > 0) {
+    throw new Error(
+      label + " contains unknown field(s): " + unknownKeys.map((key) => JSON.stringify(key)).join(", ") +
+        " in " + resolvedPath + ". Check field spelling; passkey must be an object or passkeyFile a path."
+    );
+  }
+}
+
+function requireOptionalStringField(parsed, key, label, resolvedPath) {
+  if (parsed[key] !== undefined && typeof parsed[key] !== "string") {
+    throw new Error(
+      label + " field \"" + key + "\" must be a string: " + resolvedPath
+    );
+  }
+}
+
 function resolveParticipantFile(filePath) {
   const { parsed, resolvedPath } = readJsonObjectFile(filePath, "Participant file");
+  rejectUnknownJsonFields(parsed, new Set([
+    "label", "color", "colors", "passphrase", "cardCode", "cardFile",
+    "passkey", "passkeyFile", "kdf", "iterations", "memoryKiB", "parallelism"
+  ]), "Participant file", resolvedPath);
+  for (const key of ["label", "color", "passphrase", "cardCode", "cardFile"]) {
+    requireOptionalStringField(parsed, key, "Participant file", resolvedPath);
+  }
+  if (parsed.colors !== undefined) {
+    if (!Array.isArray(parsed.colors) || !parsed.colors.every((value) => typeof value === "string")) {
+      throw new Error(
+        "Participant file field \"colors\" must be an array of three hex strings: " + resolvedPath
+      );
+    }
+  }
   const colors = Array.isArray(parsed.colors)
     ? parsed.colors
     : (typeof parsed.color === "string" ? parsed.color.split(",").map((item) => item.trim()).filter(Boolean) : null);
@@ -624,9 +706,9 @@ function resolveParticipantFile(filePath) {
     throw new Error("Participant file " + resolvedPath + " requires cardCode or cardFile.");
   }
   const participant = {
-    label: typeof parsed.label === "string" ? parsed.label : "",
+    label: parsed.label === undefined ? "" : parsed.label,
     colors,
-    passphrase: typeof parsed.passphrase === "string" ? parsed.passphrase : "",
+    passphrase: parsed.passphrase === undefined ? "" : parsed.passphrase,
     cardCode: normalizePrismCardCode(cardCode)
   };
   for (const key of ["kdf", "iterations", "memoryKiB", "parallelism"]) {
@@ -643,6 +725,20 @@ function resolveParticipantFile(filePath) {
 
 function resolveCredentialFile(filePath) {
   const { parsed, resolvedPath } = readJsonObjectFile(filePath, "Credential file");
+  rejectUnknownJsonFields(parsed, new Set([
+    "color", "colors", "passphrase", "cardCode", "cardFile",
+    "passkey", "passkeyFile", "shareIndex"
+  ]), "Credential file", resolvedPath);
+  for (const key of ["color", "passphrase", "cardCode", "cardFile"]) {
+    requireOptionalStringField(parsed, key, "Credential file", resolvedPath);
+  }
+  if (parsed.colors !== undefined) {
+    if (!Array.isArray(parsed.colors) || !parsed.colors.every((value) => typeof value === "string")) {
+      throw new Error(
+        "Credential file field \"colors\" must be an array of three hex strings: " + resolvedPath
+      );
+    }
+  }
   const colors = Array.isArray(parsed.colors)
     ? parsed.colors
     : (typeof parsed.color === "string" ? parsed.color.split(",").map((item) => item.trim()).filter(Boolean) : null);
@@ -660,7 +756,7 @@ function resolveCredentialFile(filePath) {
   }
   const credential = {
     colors,
-    passphrase: typeof parsed.passphrase === "string" ? parsed.passphrase : "",
+    passphrase: parsed.passphrase === undefined ? "" : parsed.passphrase,
     cardCode: normalizePrismCardCode(cardCode),
     ...(parsed.shareIndex !== undefined ? { shareIndex: parsed.shareIndex } : {})
   };
@@ -871,8 +967,8 @@ function writeBatchPages(pagesDir, envelopeOrEnvelopes, { force = true } = {}) {
 }
 
 async function runEncrypt(options) {
-  const colors = resolveColors(options);
   const format = resolveFormat(options);
+  const colors = format === "v7" ? null : resolveColors(options);
   const force = getBooleanOption(options, "force");
   const packetOptions = resolveEncryptOptions(options, format);
   const plainText = await readTextSource(options, {
@@ -899,8 +995,8 @@ async function runEncrypt(options) {
 async function runBatch(options) {
   const colors = resolveColors(options);
   const format = resolveFormat(options);
-  if (format === "v4" || format === "v5") {
-    throw new Error("v4/v5 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only.");
+  if (format === "v4" || format === "v5" || format === "v7") {
+    throw new Error("v4/v5/v7 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only.");
   }
   const force = getBooleanOption(options, "force");
   const batchOptions = resolveEncryptOptions(options, format);
@@ -964,9 +1060,6 @@ async function runDecrypt(options) {
   const hasColorsOption =
     getOption(options, "color") !== undefined ||
     getOption(options, "colors") !== undefined;
-  const colors = credentialFiles.length === 0 || hasColorsOption
-    ? resolveColors(options)
-    : null;
   const passphrase = resolvePassphraseOption(options);
   const cardCode = resolveCardCodeFromOptions(options);
   const passkey = resolvePasskeyFromOption(options);
@@ -988,10 +1081,22 @@ async function runDecrypt(options) {
   }, MAX_SOURCE_BYTES);
   const source = parseDecryptSource(rawInput);
   const sourcePackets = collectDecryptSourcePackets(source);
+  const hasV7Packet = sourcePackets.some(
+    (packet) => packet.version === TRI_COLOR_PACKET_VERSION_V7
+  );
+  if (hasV7Packet && credentials.length === 0) {
+    throw new Error(
+      "v7 policy packets require repeated --credential-file JSON files (one per supplied human share)."
+    );
+  }
+  const colors = credentialFiles.length === 0 || hasColorsOption
+    ? resolveColors(options)
+    : null;
   const hasHumanGatePacket = sourcePackets.some(
     (packet) =>
       packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
-      packet.version === TRI_COLOR_PACKET_VERSION_V5
+      packet.version === TRI_COLOR_PACKET_VERSION_V5 ||
+      packet.version === TRI_COLOR_PACKET_VERSION_V7
   );
   const hasPasskeyShare = sourcePackets.some(
     (packet) =>

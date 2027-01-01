@@ -17,6 +17,7 @@ export const TRI_COLOR_PACKET_VERSION_V2 = "tri-color-cipher/v2";
 export const TRI_COLOR_PACKET_VERSION = "tri-color-cipher/v3";
 export const TRI_COLOR_PACKET_VERSION_V4 = "tri-color-cipher/v4";
 export const TRI_COLOR_PACKET_VERSION_V5 = "tri-color-cipher/v5";
+export const TRI_COLOR_PACKET_VERSION_V7 = "tri-color-cipher/v7";
 export const TRI_COLOR_BATCH_VERSION_V1 = "tri-color-cipher-batch/v1";
 export const TRI_COLOR_BATCH_VERSION_V2 = "tri-color-cipher-batch/v2";
 export const TRI_COLOR_BATCH_VERSION = "tri-color-cipher-batch/v3";
@@ -57,6 +58,9 @@ export const MAX_V3_BATCH_ITEMS = 20;
 export const MAX_V3_BATCH_ARGON2_WORK = 1000000;
 export const PRISM_HUMAN_GATE_SCHEMA = "prism-seal-human-gate/v1";
 export const PRISM_HUMAN_GATE_SCHEMA_V2 = "prism-seal-human-gate/v2";
+export const PRISM_POLICY_SCHEMA = "prism-policy/v1";
+export const MAX_POLICY_CLAUSES = 8;
+export const MAX_POLICY_MEMBERS = 64;
 export const MAX_V4_SHARES = 16;
 export const MAX_V4_ARGON2_WORK = 16000000;
 export const MAX_V4_PBKDF2_WORK = 64000000;
@@ -404,6 +408,33 @@ export function validatePacket(packet) {
       title: requireString(packet.title, "Packet title", MAX_PACKET_TITLE_LENGTH),
       createdAt: requireIsoDate(packet.createdAt, "Packet createdAt"),
       gate: validateV5Gate(packet.gate),
+      packetSalt: requireBase64Field(packet.packetSalt, "Packet packetSalt", 32, 32),
+      iv: requireBase64Field(packet.iv, "Packet iv", 12, 12),
+      mixedColor: requireHexColor(packet.mixedColor, "Packet mixedColor"),
+      lightTone: requireHexColor(packet.lightTone, "Packet lightTone"),
+      darkTone: requireHexColor(packet.darkTone, "Packet darkTone"),
+      packetId: (() => {
+        if (typeof packet.packetId !== "string" || !/^[0-9a-f]{16}$/.test(packet.packetId)) {
+          throw new Error("Packet packetId has an invalid format.");
+        }
+        return packet.packetId;
+      })(),
+      cipherText: requireBase64Field(packet.cipherText, "Packet cipherText", 16, MAX_PACKET_BYTES)
+    };
+  }
+
+  if (packet.version === TRI_COLOR_PACKET_VERSION_V7) {
+    const humans = validateV7PolicyHumans(packet.humans);
+    if (typeof packet.policyId !== "string" || !/^[0-9a-f]{16}$/.test(packet.policyId)) {
+      throw new Error("Packet policyId has an invalid format.");
+    }
+    return {
+      version: packet.version,
+      title: requireString(packet.title, "Packet title", MAX_PACKET_TITLE_LENGTH),
+      createdAt: requireIsoDate(packet.createdAt, "Packet createdAt"),
+      humans,
+      policyId: packet.policyId,
+      policy: validateV7Policy(packet.policy, humans.length),
       packetSalt: requireBase64Field(packet.packetSalt, "Packet packetSalt", 32, 32),
       iv: requireBase64Field(packet.iv, "Packet iv", 12, 12),
       mixedColor: requireHexColor(packet.mixedColor, "Packet mixedColor"),
@@ -1468,6 +1499,86 @@ async function deriveV6FileSurface(rawKeyBytes, saltBytes, ivBytes) {
   };
 }
 
+function buildV7AuthenticatedData(context, fields) {
+  return TEXT_ENCODER.encode(JSON.stringify(["PrismSealAAD", "v7", context, ...fields]));
+}
+
+function buildV7KeyMaterial(canonicalColors, triSkeleton, passphrase, cardSecretBase64, prfBase64) {
+  return JSON.stringify([
+    "PrismSeal:key-material",
+    "v7",
+    ...canonicalColors,
+    triSkeleton,
+    normalizePassphrase(passphrase),
+    cardSecretBase64,
+    prfBase64 === null || prfBase64 === undefined ? null : prfBase64
+  ]);
+}
+
+async function deriveV7RawKey(colors, kdf, passphrase, cardSecretBase64, prfBase64) {
+  const canonical = canonicalizeColors(colors);
+  const triSkeleton = buildTriSkeleton(canonical);
+  const material = buildV7KeyMaterial(
+    canonical,
+    triSkeleton,
+    passphrase,
+    cardSecretBase64,
+    prfBase64
+  );
+  const salt = base64ToBytes(kdf.salt);
+  if (kdf.name === "argon2id") {
+    const result = await argon2idAsync(TEXT_ENCODER.encode(material), salt, {
+      m: kdf.memoryKiB,
+      t: kdf.iterations,
+      p: kdf.parallelism,
+      dkLen: 32
+    });
+    return new Uint8Array(result);
+  }
+  const cryptoApi = getCryptoOrThrow();
+  const baseKey = await cryptoApi.subtle.importKey(
+    "raw",
+    TEXT_ENCODER.encode(material),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await cryptoApi.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: kdf.iterations,
+      hash: "SHA-256"
+    },
+    baseKey,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
+async function deriveV7Surface(rawKeyBytes, saltBytes, ivBytes) {
+  const cryptoApi = getCryptoOrThrow();
+  const material = new Uint8Array([
+    ...TEXT_ENCODER.encode("PrismSeal:v7:surface|"),
+    ...toUint8Array(rawKeyBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(saltBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(ivBytes)
+  ]);
+  const digest = new Uint8Array(await cryptoApi.subtle.digest("SHA-256", material));
+  const mixedColor = rgbToHex(
+    48 + (digest[0] % 112),
+    48 + (digest[1] % 112),
+    48 + (digest[2] % 112)
+  );
+  return {
+    mixedColor,
+    lightTone: mixWithWhite(mixedColor, 0.28),
+    darkTone: mixWithBlack(mixedColor, 0.5)
+  };
+}
+
 function v5ShareDescriptorFields(share) {
   const passkey = share.passkey || null;
   return [
@@ -1580,6 +1691,295 @@ function validateV5Gate(gate) {
     total,
     shares
   };
+}
+
+function validatePolicyDefinition(policy, totalHumans) {
+  requirePlainObject(policy, "Prism policy");
+  if (policy.schema !== PRISM_POLICY_SCHEMA) {
+    throw new Error("Unsupported or invalid prism policy schema.");
+  }
+  requireIntegerInRange(totalHumans, "Policy human count", 1, MAX_V4_SHARES);
+  if (
+    !Array.isArray(policy.clauses) ||
+    policy.clauses.length < 1 ||
+    policy.clauses.length > MAX_POLICY_CLAUSES
+  ) {
+    throw new Error(
+      "Prism policy must define between 1 and " + MAX_POLICY_CLAUSES + " clauses."
+    );
+  }
+  const seenIds = new Set();
+  const usedHumans = new Set();
+  let totalMembers = 0;
+  const clauses = policy.clauses.map((clause) => {
+    requirePlainObject(clause, "Policy clause");
+    if (
+      typeof clause.id !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(clause.id)
+    ) {
+      throw new Error(
+        "Policy clause id must be 1-32 characters of letters, digits, underscores, or hyphens, starting with a letter or digit."
+      );
+    }
+    if (seenIds.has(clause.id)) {
+      throw new Error("Prism policy clause ids must be unique.");
+    }
+    seenIds.add(clause.id);
+    const label = clause.label === undefined || clause.label === null ? clause.id : clause.label;
+    if (typeof label !== "string") {
+      throw new Error("Policy clause label must be a string.");
+    }
+    requireString(label, "Policy clause label", 64);
+    if (/[\u0000-\u001F\u007F]/.test(label)) {
+      throw new Error("Policy clause label cannot contain control characters.");
+    }
+    if (
+      !Array.isArray(clause.members) ||
+      clause.members.length < 1 ||
+      clause.members.length > totalHumans
+    ) {
+      throw new Error(
+        "Policy clause " + clause.id + " members must contain between 1 and " + totalHumans + " human indices."
+      );
+    }
+    const seenMembers = new Set();
+    const members = clause.members.map((rawIndex) => {
+      const index = requireIntegerInRange(
+        rawIndex,
+        "Policy clause member index",
+        1,
+        totalHumans
+      );
+      if (seenMembers.has(index)) {
+        throw new Error(
+          "Policy clause " + clause.id + " contains duplicate member index " + index + "."
+        );
+      }
+      seenMembers.add(index);
+      usedHumans.add(index);
+      return index;
+    });
+    const threshold = requireIntegerInRange(
+      clause.threshold,
+      "Policy clause threshold",
+      1,
+      members.length
+    );
+    totalMembers += members.length;
+    if (totalMembers > MAX_POLICY_MEMBERS) {
+      throw new Error(
+        "Prism policy exceeds the maximum of " + MAX_POLICY_MEMBERS + " clause-member slots."
+      );
+    }
+    return { id: clause.id, label, threshold, members };
+  });
+  for (let index = 1; index <= totalHumans; index += 1) {
+    if (!usedHumans.has(index)) {
+      throw new Error(
+        "Prism policy must reference every human share at least once (missing index " + index + ")."
+      );
+    }
+  }
+  return { schema: policy.schema, clauses };
+}
+
+export function validatePrismPolicy(policy, totalHumans) {
+  return validatePolicyDefinition(policy, totalHumans);
+}
+
+function validateV7PolicyHuman(human, total, expectedIndex) {
+  requirePlainObject(human, "Policy human share");
+  const index = requireIntegerInRange(human.index, "Policy human index", 1, total);
+  if (index !== expectedIndex) {
+    throw new Error("Policy human shares must be ordered by index from 1 to total.");
+  }
+  const label = requireString(human.label, "Policy human label", 64);
+  if (/[\u0000-\u001F\u007F]/.test(label)) {
+    throw new Error("Policy human label cannot contain control characters.");
+  }
+  if (typeof human.hasPassphrase !== "boolean") {
+    throw new Error("Policy human hasPassphrase must be a boolean.");
+  }
+  return {
+    index,
+    label,
+    kdf: validateV3Kdf(human.kdf),
+    hasPassphrase: human.hasPassphrase,
+    passkey: human.passkey === undefined || human.passkey === null
+      ? null
+      : validateV5Passkey(human.passkey)
+  };
+}
+
+function validateV7PolicyHumans(humans) {
+  if (!Array.isArray(humans) || humans.length < 1 || humans.length > MAX_V4_SHARES) {
+    throw new Error("A v7 policy packet requires between 1 and " + MAX_V4_SHARES + " human shares.");
+  }
+  const normalized = humans.map((human, position) =>
+    validateV7PolicyHuman(human, humans.length, position + 1)
+  );
+  let argon2Work = 0;
+  let pbkdf2Work = 0;
+  for (const human of normalized) {
+    if (human.kdf.name === "argon2id") {
+      argon2Work += human.kdf.memoryKiB * human.kdf.iterations;
+    } else {
+      pbkdf2Work += human.kdf.iterations;
+    }
+  }
+  if (argon2Work > MAX_V4_ARGON2_WORK || pbkdf2Work > MAX_V4_PBKDF2_WORK) {
+    throw new Error("Human gate exceeds the aggregate KDF work budget.");
+  }
+  return normalized;
+}
+
+function validateV7Policy(policy, totalHumans) {
+  requirePlainObject(policy, "Prism policy");
+  if (policy.schema !== PRISM_POLICY_SCHEMA) {
+    throw new Error("Unsupported or invalid prism policy schema.");
+  }
+  if (
+    !Array.isArray(policy.clauses) ||
+    policy.clauses.length < 1 ||
+    policy.clauses.length > MAX_POLICY_CLAUSES
+  ) {
+    throw new Error(
+      "Prism policy must define between 1 and " + MAX_POLICY_CLAUSES + " clauses."
+    );
+  }
+  const rawClauses = policy.clauses.map((clause) => {
+    requirePlainObject(clause, "Policy clause");
+    if (!Array.isArray(clause.members)) {
+      throw new Error("Policy clause members must be an array.");
+    }
+    const indices = clause.members.map((member) => {
+      requirePlainObject(member, "Policy clause member");
+      const index = requireIntegerInRange(
+        member.index,
+        "Policy clause member index",
+        1,
+        totalHumans
+      );
+      requireBase64Field(member.wrapIv, "Policy clause member wrapIv", 12, 12);
+      requireBase64Field(member.wrappedShare, "Policy clause member wrappedShare", 48, 48);
+      return index;
+    });
+    return {
+      id: clause.id,
+      label: clause.label,
+      threshold: clause.threshold,
+      members: indices
+    };
+  });
+  const definition = validatePolicyDefinition(
+    { schema: policy.schema, clauses: rawClauses },
+    totalHumans
+  );
+  return {
+    schema: definition.schema,
+    clauses: definition.clauses.map((clause, clauseIndex) => ({
+      id: clause.id,
+      label: clause.label,
+      threshold: clause.threshold,
+      members: clause.members.map((index, memberIndex) => {
+        const rawMember = policy.clauses[clauseIndex].members[memberIndex];
+        return {
+          index,
+          wrapIv: rawMember.wrapIv,
+          wrappedShare: rawMember.wrappedShare
+        };
+      })
+    }))
+  };
+}
+
+function canonicalPolicyDefinition(policy) {
+  return [
+    policy.schema,
+    policy.clauses.map((clause) => [
+      clause.id,
+      clause.label,
+      clause.threshold,
+      clause.members.map((member) => (typeof member === "object" ? member.index : member))
+    ])
+  ];
+}
+
+async function derivePolicyId(policy) {
+  const cryptoApi = getCryptoOrThrow();
+  const digest = new Uint8Array(
+    await cryptoApi.subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode(
+        "PrismSeal:v7:policy-id|" + JSON.stringify(canonicalPolicyDefinition(policy))
+      )
+    )
+  );
+  return bytesToHex(digest).slice(0, 16);
+}
+
+function policyParticipantAadFields(human) {
+  const passkey = human.passkey || null;
+  return [
+    human.index,
+    human.label,
+    ...v3KdfAadFields(human.kdf),
+    human.hasPassphrase,
+    passkey ? passkey.credentialId : null,
+    passkey ? passkey.salt : null,
+    passkey ? passkey.rpId : null
+  ];
+}
+
+function policyClauseMemberAadFields(
+  packetId,
+  policyId,
+  policy,
+  clause,
+  position,
+  human,
+  wrapIv
+) {
+  return [
+    packetId,
+    policyId,
+    policy.schema,
+    clause.id,
+    clause.label,
+    clause.threshold,
+    clause.members.map((member) => member.index),
+    position,
+    ...policyParticipantAadFields(human),
+    wrapIv
+  ];
+}
+
+function v7PacketAadFields(packet) {
+  return [
+    TRI_COLOR_PACKET_VERSION_V7,
+    packet.title,
+    packet.createdAt,
+    packet.packetId,
+    packet.policyId,
+    packet.policy.schema,
+    packet.policy.clauses.map((clause) => [
+      clause.id,
+      clause.label,
+      clause.threshold,
+      clause.members.map((member, index) => [
+        index + 1,
+        member.index,
+        member.wrapIv,
+        member.wrappedShare
+      ])
+    ]),
+    packet.humans.map((human) => policyParticipantAadFields(human)),
+    packet.packetSalt,
+    packet.iv,
+    packet.mixedColor,
+    packet.lightTone,
+    packet.darkTone
+  ];
 }
 
 function assertBatchWorkBudget(packets, extraIterations = 0, maxTotal = MAX_BATCH_TOTAL_ITERATIONS) {
@@ -1902,7 +2302,7 @@ async function encryptPacketV3(plainText, title, colors, options = {}) {
 
 export async function encryptPacket(plainText, title, colors, options = {}) {
   const requested = options.version === undefined ? "v3" : options.version;
-  if (requested !== "v1" && requested !== "v2" && requested !== "v3" && requested !== "v4" && requested !== "v5") {
+  if (requested !== "v1" && requested !== "v2" && requested !== "v3" && requested !== "v4" && requested !== "v5" && requested !== "v7") {
     throw new Error("Unsupported encrypt format: " + options.version);
   }
   if (requested === "v1") {
@@ -1922,6 +2322,9 @@ export async function encryptPacket(plainText, title, colors, options = {}) {
   if (requested === "v5") {
     return encryptPacketV5(plainText, title, colors, options);
   }
+  if (requested === "v7") {
+    return encryptPolicyPacket(plainText, title, options.participants, options.policy, options);
+  }
   return encryptPacketV3(plainText, title, colors, options);
 }
 
@@ -1932,6 +2335,9 @@ export async function decryptPacket(packet, colors, options = {}) {
   }
   if (safePacket.version === TRI_COLOR_PACKET_VERSION_V5) {
     return decryptPacketV5(safePacket, colors, options);
+  }
+  if (safePacket.version === TRI_COLOR_PACKET_VERSION_V7) {
+    return decryptPacketV7(safePacket, colors, options);
   }
   const cryptoApi = getCryptoOrThrow();
   const iv = base64ToBytes(safePacket.iv);
@@ -2647,6 +3053,398 @@ async function decryptPacketV5(packet, colors, options = {}) {
   }
 }
 
+function buildPrismPolicySpecs(participants, options = {}) {
+  const list = Array.isArray(participants) ? participants : [];
+  if (list.length < 1 || list.length > MAX_V4_SHARES) {
+    throw new Error("Prism policy requires between 1 and " + MAX_V4_SHARES + " human participants.");
+  }
+  let argon2Work = 0;
+  let pbkdf2Work = 0;
+  const specs = list.map((participant, index) => {
+    if (!participant || typeof participant !== "object" || Array.isArray(participant)) {
+      throw new Error("Each policy participant must be an object.");
+    }
+    const canonicalColors = canonicalizeColors(participant.colors);
+    const cardSecretBase64 = resolveCardSecretBase64(participant);
+    const passphrase = normalizePassphrase(participant.passphrase);
+    const kdfConfig = resolveV3KdfConfig({ ...options, ...participant });
+    const label = normalizeShareLabel(participant.label, index + 1);
+    const passkey = resolveV5EncryptPasskey(participant.passkey);
+    if (kdfConfig.name === "argon2id") {
+      argon2Work += kdfConfig.memoryKiB * kdfConfig.iterations;
+    } else {
+      pbkdf2Work += kdfConfig.iterations;
+    }
+    return { canonicalColors, passphrase, cardSecretBase64, kdfConfig, label, passkey };
+  });
+  if (argon2Work > MAX_V4_ARGON2_WORK || pbkdf2Work > MAX_V4_PBKDF2_WORK) {
+    throw new Error("Human gate exceeds the aggregate KDF work budget.");
+  }
+  return specs;
+}
+
+function preparePrismPolicySetup(participants, policyDefinition, options = {}) {
+  const specs = buildPrismPolicySpecs(participants, options);
+  const policy = validatePolicyDefinition(policyDefinition, specs.length);
+  for (const clause of policy.clauses) {
+    if (clause.threshold > 1) {
+      assertDistinctQuorumFactors(
+        clause.members.map((index) => specs[index - 1]),
+        clause.threshold
+      );
+    }
+  }
+  return { specs, policy };
+}
+
+export function validatePrismPolicySetup(participants, policyDefinition, options = {}) {
+  return preparePrismPolicySetup(participants, policyDefinition, options).policy;
+}
+
+export async function encryptPolicyPacket(plainText, title, participants, policyDefinition, options = {}) {
+  const resolvedPlainText = String(plainText ?? "");
+  if (!resolvedPlainText.trim()) {
+    throw new Error("The plaintext content cannot be empty.");
+  }
+  if (TEXT_ENCODER.encode(resolvedPlainText).length > MAX_PACKET_BYTES - 16) {
+    throw new Error("The plaintext exceeds the packet size limit.");
+  }
+  const resolvedTitle = String(title ?? "").trim() || DEFAULT_SINGLE_TITLE;
+  requireString(resolvedTitle, "Packet title", MAX_PACKET_TITLE_LENGTH);
+  const { specs, policy } = preparePrismPolicySetup(participants, policyDefinition, options);
+
+  const cryptoApi = getCryptoOrThrow();
+  const contentKey = cryptoApi.getRandomValues(new Uint8Array(32));
+  const packetSalt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const iv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const packetSaltBase64 = bytesToBase64(packetSalt);
+  const ivBase64 = bytesToBase64(iv);
+  const packetIdDigest = new Uint8Array(
+    await cryptoApi.subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode("PrismSeal:v7:packet-id|" + packetSaltBase64 + "|" + ivBase64)
+    )
+  );
+  const packetId = bytesToHex(packetIdDigest).slice(0, 16);
+  const policyId = await derivePolicyId(policy);
+  const surface = await deriveV7Surface(contentKey, packetSalt, iv);
+  const createdAt = new Date().toISOString();
+
+  const humans = [];
+  const humanKeys = [];
+  for (let index = 0; index < specs.length; index += 1) {
+    const spec = specs[index];
+    const salt = cryptoApi.getRandomValues(new Uint8Array(32));
+    const kdf = spec.kdfConfig.name === "argon2id"
+      ? {
+        name: "argon2id",
+        salt: bytesToBase64(salt),
+        memoryKiB: spec.kdfConfig.memoryKiB,
+        iterations: spec.kdfConfig.iterations,
+        parallelism: spec.kdfConfig.parallelism
+      }
+      : {
+        name: "pbkdf2-sha256",
+        salt: bytesToBase64(salt),
+        iterations: spec.kdfConfig.iterations
+      };
+    const human = {
+      index: index + 1,
+      label: spec.label,
+      kdf,
+      hasPassphrase: spec.passphrase.length > 0,
+      passkey: spec.passkey ? spec.passkey.descriptor : null
+    };
+    const rawKey = await deriveV7RawKey(
+      spec.canonicalColors,
+      kdf,
+      spec.passphrase,
+      spec.cardSecretBase64,
+      spec.passkey ? spec.passkey.prfBase64 : null
+    );
+    humans.push(human);
+    humanKeys.push(await importRawAesKeyV2(rawKey, ["encrypt"]));
+  }
+
+  const packetPolicy = {
+    schema: policy.schema,
+    clauses: policy.clauses.map((clause) => ({
+      id: clause.id,
+      label: clause.label,
+      threshold: clause.threshold,
+      members: clause.members.map((index) => ({
+        index,
+        wrapIv: "",
+        wrappedShare: ""
+      }))
+    }))
+  };
+
+  for (let clauseIndex = 0; clauseIndex < packetPolicy.clauses.length; clauseIndex += 1) {
+    const clause = packetPolicy.clauses[clauseIndex];
+    const clauseShares = splitSecretBytes(contentKey, clause.threshold, clause.members.length);
+    for (let position = 0; position < clause.members.length; position += 1) {
+      const member = clause.members[position];
+      const human = humans[member.index - 1];
+      const wrapIv = cryptoApi.getRandomValues(new Uint8Array(12));
+      member.wrapIv = bytesToBase64(wrapIv);
+      const shareAad = buildV7AuthenticatedData(
+        "clause",
+        policyClauseMemberAadFields(
+          packetId,
+          policyId,
+          packetPolicy,
+          clause,
+          position + 1,
+          human,
+          member.wrapIv
+        )
+      );
+      const wrapped = await cryptoApi.subtle.encrypt(
+        { name: "AES-GCM", iv: wrapIv, additionalData: shareAad },
+        humanKeys[member.index - 1],
+        clauseShares[position].bytes
+      );
+      member.wrappedShare = bytesToBase64(new Uint8Array(wrapped));
+    }
+  }
+
+  const packet = {
+    version: TRI_COLOR_PACKET_VERSION_V7,
+    title: resolvedTitle,
+    createdAt,
+    humans,
+    policyId,
+    policy: packetPolicy,
+    packetSalt: packetSaltBase64,
+    iv: ivBase64,
+    mixedColor: surface.mixedColor,
+    lightTone: surface.lightTone,
+    darkTone: surface.darkTone,
+    packetId,
+    cipherText: ""
+  };
+  const payloadAad = buildV7AuthenticatedData("packet", v7PacketAadFields(packet));
+  const payloadKey = await importRawAesKeyV2(contentKey, ["encrypt"]);
+  const cipherBuffer = await cryptoApi.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: payloadAad },
+    payloadKey,
+    TEXT_ENCODER.encode(resolvedPlainText)
+  );
+  packet.cipherText = bytesToBase64(new Uint8Array(cipherBuffer));
+  return validatePacket(packet);
+}
+
+async function decryptPacketV7(packet, colors, options = {}) {
+  const normalizedOptions = options && typeof options === "object" && !Array.isArray(options)
+    ? options
+    : (typeof options === "string" ? { passphrase: options } : {});
+  const credentials = Array.isArray(normalizedOptions.credentials)
+    ? normalizedOptions.credentials
+    : [{
+      colors,
+      passphrase: normalizedOptions.passphrase,
+      cardCode: normalizedOptions.cardCode,
+      cardSecret: normalizedOptions.cardSecret,
+      passkey: normalizedOptions.passkey,
+      shareIndex: normalizedOptions.shareIndex
+    }];
+  if (credentials.length === 0) {
+    throw new Error("A v7 policy packet requires human credentials.");
+  }
+  const humans = packet.humans;
+  const clauses = packet.policy.clauses;
+  const cryptoApi = getCryptoOrThrow();
+  const clauseShares = clauses.map(() => new Map());
+  const resolvedHumans = new Set();
+  let cardMissing = false;
+  let passphraseMissing = false;
+  let passkeyMissing = false;
+  let firstCredentialError = null;
+
+  for (const rawCredential of credentials) {
+    if (!rawCredential || typeof rawCredential !== "object" || Array.isArray(rawCredential)) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Each human credential must be an object.");
+      }
+      continue;
+    }
+    const credentialColors = rawCredential.colors !== undefined ? rawCredential.colors : colors;
+    if (!credentialColors) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Each human credential requires its three colors.");
+      }
+      continue;
+    }
+    let shareIndex = rawCredential.shareIndex;
+    if (shareIndex === undefined) {
+      if (humans.length === 1) {
+        shareIndex = 1;
+      } else {
+        if (!firstCredentialError) {
+          firstCredentialError = new Error(
+            "Provide shareIndex for each credential of a v7 policy packet."
+          );
+        }
+        continue;
+      }
+    }
+    if (!Number.isInteger(shareIndex) || shareIndex < 1 || shareIndex > humans.length) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Share index is out of range for this v7 policy packet.");
+      }
+      continue;
+    }
+    if (resolvedHumans.has(shareIndex)) {
+      continue;
+    }
+    if (!hasCardCredentialInput(rawCredential)) {
+      cardMissing = true;
+      continue;
+    }
+    const human = humans[shareIndex - 1];
+    if (
+      human.passkey &&
+      (!rawCredential.passkey ||
+        typeof rawCredential.passkey !== "object" ||
+        Array.isArray(rawCredential.passkey))
+    ) {
+      passkeyMissing = true;
+      continue;
+    }
+    let wrapKey;
+    try {
+      const passphrase = normalizePassphrase(rawCredential.passphrase);
+      if (human.hasPassphrase && !passphrase) {
+        passphraseMissing = true;
+        continue;
+      }
+      const effectivePassphrase = human.hasPassphrase ? passphrase : "";
+      const cardSecretBase64 = resolveCardSecretBase64(rawCredential);
+      const prfBase64 = resolveV5CredentialPasskey(rawCredential.passkey, human.passkey);
+      const canonicalColors = canonicalizeColors(credentialColors);
+      const rawKey = await deriveV7RawKey(
+        canonicalColors,
+        human.kdf,
+        effectivePassphrase,
+        cardSecretBase64,
+        prfBase64
+      );
+      wrapKey = await importRawAesKeyV2(rawKey, ["decrypt"]);
+    } catch (error) {
+      if (!firstCredentialError) {
+        firstCredentialError = error;
+      }
+      continue;
+    }
+    let resolved = false;
+    for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex += 1) {
+      const clause = clauses[clauseIndex];
+      for (let memberIndex = 0; memberIndex < clause.members.length; memberIndex += 1) {
+        const member = clause.members[memberIndex];
+        if (member.index !== shareIndex) {
+          continue;
+        }
+        try {
+          const shareAad = buildV7AuthenticatedData(
+            "clause",
+            policyClauseMemberAadFields(
+              packet.packetId,
+              packet.policyId,
+              packet.policy,
+              clause,
+              memberIndex + 1,
+              human,
+              member.wrapIv
+            )
+          );
+          const shareBuffer = await cryptoApi.subtle.decrypt(
+            {
+              name: "AES-GCM",
+              iv: base64ToBytes(member.wrapIv),
+              additionalData: shareAad
+            },
+            wrapKey,
+            base64ToBytes(member.wrappedShare)
+          );
+          const shareBytes = new Uint8Array(shareBuffer);
+          if (shareBytes.length === 32) {
+            clauseShares[clauseIndex].set(memberIndex + 1, shareBytes);
+            resolved = true;
+          }
+        } catch (_) {
+          // Wrong factors or a damaged member wrap; other clauses/credentials may still work.
+        }
+      }
+    }
+    if (resolved) {
+      resolvedHumans.add(shareIndex);
+    }
+  }
+
+  const payloadAad = buildV7AuthenticatedData("packet", v7PacketAadFields(packet));
+  let payloadAttempted = false;
+  for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex += 1) {
+    const clause = clauses[clauseIndex];
+    const available = [...clauseShares[clauseIndex].entries()].sort((left, right) => left[0] - right[0]);
+    if (available.length < clause.threshold) {
+      continue;
+    }
+    payloadAttempted = true;
+    const chosen = available.slice(0, clause.threshold).map(([position, bytes]) => ({
+      index: position,
+      bytes
+    }));
+    const contentKey = combineSecretShares(chosen);
+    try {
+      const payloadKey = await importRawAesKeyV2(contentKey, ["decrypt"]);
+      const plainBuffer = await cryptoApi.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: base64ToBytes(packet.iv),
+          additionalData: payloadAad
+        },
+        payloadKey,
+        base64ToBytes(packet.cipherText)
+      );
+      return TEXT_DECODER.decode(plainBuffer);
+    } catch (_) {
+      // Try another satisfied clause (any one clause should reconstruct the same CEK).
+    }
+  }
+
+  if (cardMissing) {
+    throw new Error(
+      humans.length === 1
+        ? "A Prism Card is required to decrypt this v7 policy packet."
+        : "A Prism Card is required for one or more human shares of this v7 policy packet."
+    );
+  }
+  if (passkeyMissing) {
+    throw new Error(
+      humans.length === 1
+        ? "Passkey verification is required to decrypt this v7 policy packet."
+        : "Passkey verification is required for one or more human shares of this v7 policy packet."
+    );
+  }
+  if (passphraseMissing) {
+    throw new Error(
+      humans.length === 1
+        ? "A passphrase is required to decrypt this v7 policy packet."
+        : "A passphrase is required for one or more human shares of this v7 policy packet."
+    );
+  }
+  if (resolvedHumans.size === 0 && firstCredentialError) {
+    throw firstCredentialError;
+  }
+  if (payloadAttempted) {
+    throw new Error(
+      "Decryption failed. Check that the three colors, passphrases, Prism Cards, passkey verifications, and policy clauses match the packet."
+    );
+  }
+  throw new Error("Not enough valid human shares to satisfy any policy clause.");
+}
+
 export function validateBatchEnvelope(envelope) {
   requirePlainObject(envelope, "Batch envelope");
 
@@ -2657,10 +3455,11 @@ export function validateBatchEnvelope(envelope) {
         packet &&
         typeof packet === "object" &&
         (packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
-          packet.version === TRI_COLOR_PACKET_VERSION_V5)
+          packet.version === TRI_COLOR_PACKET_VERSION_V5 ||
+          packet.version === TRI_COLOR_PACKET_VERSION_V7)
     )
   ) {
-    throw new Error("v4/v5 human-gate packets cannot be placed in batch envelopes.");
+    throw new Error("v4/v5/v7 human-gate packets cannot be placed in batch envelopes.");
   }
 
   if (envelope.version === TRI_COLOR_BATCH_VERSION_V1) {
@@ -2776,11 +3575,12 @@ export async function buildBatchEnvelope(packets, prefix, colors, options = {}) 
     normalized.some(
       (packet) =>
         packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
-        packet.version === TRI_COLOR_PACKET_VERSION_V5
+        packet.version === TRI_COLOR_PACKET_VERSION_V5 ||
+        packet.version === TRI_COLOR_PACKET_VERSION_V7
     )
   ) {
     throw new Error(
-      "v4/v5 human-gate packets are single-packet artifacts and cannot be placed in batch envelopes."
+      "v4/v5/v7 human-gate packets are single-packet artifacts and cannot be placed in batch envelopes."
     );
   }
   const batchTitle = String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE;
@@ -2897,9 +3697,9 @@ export async function encryptBatchItems(items, prefix, colors, options = {}) {
     throw new Error("Batch input cannot be empty.");
   }
   const requested = options.version === undefined ? "v3" : options.version;
-  if (requested === "v4" || requested === "v5") {
+  if (requested === "v4" || requested === "v5" || requested === "v7") {
     throw new Error(
-      "v4/v5 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only."
+      "v4/v5/v7 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only."
     );
   }
   if (requested !== "v1" && requested !== "v2" && requested !== "v3") {
@@ -3078,7 +3878,7 @@ export function resolvePacketCollection(source) {
     const packets = source.map(validatePacket);
     if (packets.some((packet) => packet.version !== TRI_COLOR_PACKET_VERSION_V1)) {
       throw new Error(
-        "Only legacy v1 packet arrays are accepted. v2/v3 packets must be supplied inside a signed batch envelope, and v4/v5 human-gate packets are single artifacts."
+        "Only legacy v1 packet arrays are accepted. v2/v3 packets must be supplied inside a signed batch envelope, and v4/v5/v7 human-gate packets are single artifacts."
       );
     }
     assertBatchWorkBudget(packets, 0, MAX_LEGACY_BATCH_TOTAL_ITERATIONS);
@@ -3095,7 +3895,8 @@ export function resolvePacketCollection(source) {
       source.version === TRI_COLOR_PACKET_VERSION_V2 ||
       source.version === TRI_COLOR_PACKET_VERSION ||
       source.version === TRI_COLOR_PACKET_VERSION_V4 ||
-      source.version === TRI_COLOR_PACKET_VERSION_V5
+      source.version === TRI_COLOR_PACKET_VERSION_V5 ||
+      source.version === TRI_COLOR_PACKET_VERSION_V7
     )
   ) {
     return {
@@ -3220,11 +4021,12 @@ export async function migrateCollection(source, colors, options = {}) {
     collection.packets.some(
       (packet) =>
         packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
-        packet.version === TRI_COLOR_PACKET_VERSION_V5
+        packet.version === TRI_COLOR_PACKET_VERSION_V5 ||
+        packet.version === TRI_COLOR_PACKET_VERSION_V7
     )
   ) {
     throw new Error(
-      "v4/v5 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new human-gate packet."
+      "v4/v5/v7 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new human-gate packet."
     );
   }
   const force = Boolean(options.force);
@@ -3331,11 +4133,12 @@ export async function rotateCollection(source, oldColors, newColors, options = {
     collection.packets.some(
       (packet) =>
         packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
-        packet.version === TRI_COLOR_PACKET_VERSION_V5
+        packet.version === TRI_COLOR_PACKET_VERSION_V5 ||
+        packet.version === TRI_COLOR_PACKET_VERSION_V7
     )
   ) {
     throw new Error(
-      "v4/v5 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new human-gate packet."
+      "v4/v5/v7 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new human-gate packet."
     );
   }
   const oldPassphrase = normalizePassphrase(
@@ -3683,6 +4486,8 @@ function buildStandaloneDecryptRuntimeSource(packetVersion) {
     constants +
       "\nconst TRI_COLOR_PACKET_VERSION_V5 = " +
       JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) +
+      ";\nconst TRI_COLOR_PACKET_VERSION_V7 = " +
+      JSON.stringify(TRI_COLOR_PACKET_VERSION_V7) +
       ";"
   ];
   if (isV3) {
@@ -3714,6 +4519,7 @@ function buildStandaloneV4DecryptRuntimeSource() {
     "const ARGON2_MAX_ITERATIONS = " + JSON.stringify(ARGON2_MAX_ITERATIONS) + ";",
     "const ARGON2_MAX_PARALLELISM = " + JSON.stringify(ARGON2_MAX_PARALLELISM) + ";",
     "const TRI_COLOR_PACKET_VERSION_V5 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V7 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V7) + ";",
     "const PRISM_HUMAN_GATE_SCHEMA = " + JSON.stringify(PRISM_HUMAN_GATE_SCHEMA) + ";",
     "const MAX_V4_SHARES = " + JSON.stringify(MAX_V4_SHARES) + ";",
     "const MAX_V4_ARGON2_WORK = " + JSON.stringify(MAX_V4_ARGON2_WORK) + ";",
@@ -3948,6 +4754,7 @@ function buildStandaloneV5DecryptRuntimeSource() {
     "const TRI_COLOR_PACKET_VERSION = " + JSON.stringify(TRI_COLOR_PACKET_VERSION) + ";",
     "const TRI_COLOR_PACKET_VERSION_V4 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V4) + ";",
     "const TRI_COLOR_PACKET_VERSION_V5 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V7 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V7) + ";",
     "const PBKDF2_ITERATIONS_V1 = " + JSON.stringify(PBKDF2_ITERATIONS_V1) + ";",
     "const PBKDF2_ITERATIONS_V2 = " + JSON.stringify(PBKDF2_ITERATIONS_V2) + ";",
     "const MIN_PBKDF2_ITERATIONS_V1 = " + JSON.stringify(MIN_PBKDF2_ITERATIONS_V1) + ";",
@@ -4217,6 +5024,306 @@ ${STANDALONE_V5_DECRYPT_RUNTIME_SOURCE}
 </html>`;
 }
 
+function buildStandaloneV7DecryptRuntimeSource() {
+  const constants = [
+    "const packet = JSON.parse(document.getElementById(\"tri-color-packet\").textContent);",
+    "const TEXT_ENCODER = new TextEncoder();",
+    "const TEXT_DECODER = new TextDecoder();",
+    "const TRI_COLOR_PACKET_VERSION_V1 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V1) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V2 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V2) + ";",
+    "const TRI_COLOR_PACKET_VERSION = " + JSON.stringify(TRI_COLOR_PACKET_VERSION) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V4 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V4) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V5 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V7 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V7) + ";",
+    "const PBKDF2_ITERATIONS_V1 = " + JSON.stringify(PBKDF2_ITERATIONS_V1) + ";",
+    "const PBKDF2_ITERATIONS_V2 = " + JSON.stringify(PBKDF2_ITERATIONS_V2) + ";",
+    "const MIN_PBKDF2_ITERATIONS_V1 = " + JSON.stringify(MIN_PBKDF2_ITERATIONS_V1) + ";",
+    "const MAX_PBKDF2_ITERATIONS = " + JSON.stringify(MAX_PBKDF2_ITERATIONS) + ";",
+    "const MAX_PACKET_TITLE_LENGTH = " + JSON.stringify(MAX_PACKET_TITLE_LENGTH) + ";",
+    "const MAX_LEGACY_TITLE_LENGTH = " + JSON.stringify(MAX_LEGACY_TITLE_LENGTH) + ";",
+    "const MAX_PACKET_BYTES = " + JSON.stringify(MAX_PACKET_BYTES) + ";",
+    "const ARGON2_MIN_MEMORY_KIB = " + JSON.stringify(ARGON2_MIN_MEMORY_KIB) + ";",
+    "const ARGON2_MAX_MEMORY_KIB = " + JSON.stringify(ARGON2_MAX_MEMORY_KIB) + ";",
+    "const ARGON2_MIN_ITERATIONS = " + JSON.stringify(ARGON2_MIN_ITERATIONS) + ";",
+    "const ARGON2_MAX_ITERATIONS = " + JSON.stringify(ARGON2_MAX_ITERATIONS) + ";",
+    "const ARGON2_MAX_PARALLELISM = " + JSON.stringify(ARGON2_MAX_PARALLELISM) + ";",
+    "const PRISM_HUMAN_GATE_SCHEMA = " + JSON.stringify(PRISM_HUMAN_GATE_SCHEMA) + ";",
+    "const PRISM_HUMAN_GATE_SCHEMA_V2 = " + JSON.stringify(PRISM_HUMAN_GATE_SCHEMA_V2) + ";",
+    "const PRISM_POLICY_SCHEMA = " + JSON.stringify(PRISM_POLICY_SCHEMA) + ";",
+    "const MAX_POLICY_CLAUSES = " + JSON.stringify(MAX_POLICY_CLAUSES) + ";",
+    "const MAX_POLICY_MEMBERS = " + JSON.stringify(MAX_POLICY_MEMBERS) + ";",
+    "const MAX_V4_SHARES = " + JSON.stringify(MAX_V4_SHARES) + ";",
+    "const MAX_V4_ARGON2_WORK = " + JSON.stringify(MAX_V4_ARGON2_WORK) + ";",
+    "const MAX_V4_PBKDF2_WORK = " + JSON.stringify(MAX_V4_PBKDF2_WORK) + ";",
+    "const V4_CARD_SECRET_BYTES = " + JSON.stringify(V4_CARD_SECRET_BYTES) + ";",
+    "const V5_PRF_BYTES = " + JSON.stringify(V5_PRF_BYTES) + ";",
+    "const PRISM_CARD_ALPHABET = " + JSON.stringify("0123456789ABCDEFGHJKMNPQRSTVWXYZ") + ";",
+    "const PRISM_CARD_CODE_PREFIX = \"PSPC1\";",
+    "const PRISM_CARD_SECRET_BYTES = 20;",
+    "const PRISM_CARD_SCHEMA = \"prism-card/v1\";"
+  ].join("\n");
+  const functions = [
+    getCryptoOrThrow,
+    toUint8Array,
+    normalizeHex,
+    canonicalizeColors,
+    colorToTrits,
+    buildTriSkeleton,
+    buildPassword,
+    buildAdditionalAuthenticatedData,
+    buildV2AuthenticatedData,
+    buildV3AuthenticatedData,
+    buildV4AuthenticatedData,
+    buildV5AuthenticatedData,
+    buildV7AuthenticatedData,
+    normalizePassphrase,
+    buildV3KeyMaterial,
+    buildV4KeyMaterial,
+    buildV5KeyMaterial,
+    buildV7KeyMaterial,
+    validateV3Kdf,
+    v3KdfAadFields,
+    v3PacketAadFields,
+    bytesToBase64,
+    base64ToBytes,
+    requirePlainObject,
+    requireString,
+    requireIsoDate,
+    requireHexColor,
+    requireIntegerInRange,
+    requireBase64Field,
+    prismCardCrc32,
+    prismCardBase32Decode,
+    prismCardChecksumChars,
+    prismCardFormatRaw,
+    normalizePrismCardCode,
+    parsePrismCardCode,
+    resolveCardSecretBase64,
+    hasCardCredentialInput,
+    v5Base64UrlToBytes,
+    v5NormalizePrfBase64,
+    validateV5Passkey,
+    resolveV5CredentialPasskey,
+    gf256Mul,
+    gf256Pow,
+    gf256Inv,
+    combineSecretShares,
+    v5ShareDescriptorFields,
+    v5GateAadFields,
+    v5PacketAadFields,
+    v5ShareAadFields,
+    validateV4Share,
+    validateV4Gate,
+    validateV5Share,
+    validateV5Gate,
+    validatePolicyDefinition,
+    validateV7PolicyHuman,
+    validateV7PolicyHumans,
+    validateV7Policy,
+    policyParticipantAadFields,
+    policyClauseMemberAadFields,
+    v7PacketAadFields,
+    validatePacket,
+    deriveLegacyKey,
+    deriveRawKeyV2,
+    importRawAesKeyV2,
+    deriveKey,
+    deriveV7RawKey,
+    decryptPacketV7
+  ].map((fn) => fn.toString());
+  const handler = [
+    "document.getElementById(\"decryptButton\").addEventListener(\"click\", async () => {",
+    "  const statusBox = document.getElementById(\"statusBox\");",
+    "  const outputBox = document.getElementById(\"outputBox\");",
+    "  outputBox.style.display = \"none\";",
+    "  outputBox.textContent = \"\";",
+    "  statusBox.className = \"status\";",
+    "  try {",
+    "    const rows = Array.from(document.querySelectorAll(\"[data-share-index]\"));",
+    "    const credentials = [];",
+    "    for (const row of rows) {",
+    "      const shareIndex = Number(row.getAttribute(\"data-share-index\"));",
+    "      const colors = [",
+    "        row.querySelector(\".share-color-one\").value,",
+    "        row.querySelector(\".share-color-two\").value,",
+    "        row.querySelector(\".share-color-three\").value",
+    "      ];",
+    "      if (!colors.every((value) => String(value || \"\").trim().length > 0)) continue;",
+    "      const cardCodeField = row.querySelector(\".share-card-code\");",
+    "      const passphraseField = row.querySelector(\".share-passphrase\");",
+    "      const credential = {",
+    "        colors,",
+    "        passphrase: passphraseField ? passphraseField.value : \"\",",
+    "        cardCode: cardCodeField ? cardCodeField.value : \"\",",
+    "        shareIndex",
+    "      };",
+    "      if (row.getAttribute(\"data-passkey\") === \"true\") {",
+    "        const prfField = row.querySelector(\".share-prf\");",
+    "        const prf = prfField ? prfField.value.trim() : \"\";",
+    "        if (prf) {",
+    "          credential.passkey = {",
+    "            prf,",
+    "            credentialId: row.getAttribute(\"data-passkey-id\") || undefined",
+    "          };",
+    "        }",
+    "      }",
+    "      credentials.push(credential);",
+    "    }",
+    "    if (credentials.length === 0) {",
+    "      throw new Error(\"Enter three colors for at least one human share.\");",
+    "    }",
+    "    const safePacket = validatePacket(packet);",
+    "    const plainText = await decryptPacketV7(safePacket, null, { credentials });",
+    "    statusBox.textContent = \"Policy clause satisfied. The supplied human factors match this policy page.\";",
+    "    statusBox.classList.add(\"success\");",
+    "    outputBox.style.display = \"block\";",
+    "    outputBox.textContent = plainText;",
+    "  } catch (error) {",
+    "    statusBox.textContent = \"Decryption failed: \" + error.message;",
+    "    statusBox.classList.add(\"error\");",
+    "  }",
+    "});"
+  ].join("\n");
+  return [constants, ARGON2_RUNTIME_SOURCE, functions.join("\n\n"), handler].join("\n\n");
+}
+
+const STANDALONE_V7_DECRYPT_RUNTIME_SOURCE = buildStandaloneV7DecryptRuntimeSource();
+
+function buildV7ExportPage(safePacket) {
+  const escapedTitle = escapeHtml(safePacket.title);
+  const packetJson = safeJson(safePacket);
+  const humans = safePacket.humans;
+  const clauses = safePacket.policy.clauses;
+  const humanLabels = new Map(humans.map((human) => [human.index, human.label]));
+  const passkeyCount = humans.filter((human) => human.passkey).length;
+  const clauseSummaries = clauses.map((clause) => {
+    const memberLabels = clause.members.map((member) => escapeHtml(humanLabels.get(member.index) || ("#" + member.index))).join(", ");
+    return `${escapeHtml(clause.label)} (${escapeHtml(clause.id)}): ${clause.threshold} of ${clause.members.length} humans — ${memberLabels}`;
+  }).join("<br>");
+  const humanRows = humans.map((human) => {
+    const passkeyBlock = human.passkey
+      ? `<div class="field">
+            <label>Passkey PRF output for ${escapeHtml(human.label)} (base64, 32 bytes)</label>
+            <input class="share-prf" type="text" placeholder="Base64 PRF output from the matching passkey" autocomplete="off" spellcheck="false">
+            <div class="passkey-note">Passkey credential <code>${escapeHtml(human.passkey.credentialId)}</code> · rpId <code>${escapeHtml(human.passkey.rpId)}</code>. Exported files cannot invoke WebAuthn directly (passkeys are origin-bound): open the PrismSeal workbench on the matching origin, unlock with this passkey, or paste a PRF output obtained there.</div>
+          </div>`
+      : "";
+    return `
+        <section class="share" data-share-index="${human.index}" data-passkey="${human.passkey ? "true" : "false"}" data-passkey-id="${human.passkey ? escapeHtml(human.passkey.credentialId) : ""}">
+          <div class="share-head">
+            <strong>${escapeHtml(human.label)}</strong>
+            <span>Human ${human.index} / ${humans.length}${human.hasPassphrase ? " · passphrase required" : ""}${human.passkey ? " · passkey required" : ""}</span>
+          </div>
+          <div class="share-grid">
+            <div class="field"><label>Color 1</label><input class="share-color-one" type="text" placeholder="#RRGGBB" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label>Color 2</label><input class="share-color-two" type="text" placeholder="#RRGGBB" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label>Color 3</label><input class="share-color-three" type="text" placeholder="#RRGGBB" autocomplete="off" spellcheck="false"></div>
+          </div>
+          ${human.hasPassphrase
+            ? `<div class="field"><label>Passphrase for ${escapeHtml(human.label)}</label><input class="share-passphrase" type="password" placeholder="Optional fourth secret" autocomplete="off"></div>`
+            : `<input class="share-passphrase" type="hidden" value="">`}
+          <div class="field"><label>Prism Card code for ${escapeHtml(human.label)}</label><input class="share-card-code" type="text" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"></div>
+          ${passkeyBlock}
+        </section>`;
+  }).join("");
+  const policyText = clauses.length + " ceremony clause" + (clauses.length === 1 ? "" : "s") +
+    " · " + humans.length + " human" + (humans.length === 1 ? "" : "s") +
+    (passkeyCount > 0 ? " · " + passkeyCount + " passkey share(s)" : "");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapedTitle}</title>
+  <style>
+    :root {
+      --mix: ${safePacket.mixedColor};
+      --light: ${safePacket.lightTone};
+      --dark: ${safePacket.darkTone};
+      --text: #faf7f1;
+      --muted: rgba(250, 247, 241, 0.78);
+      --font-ui: "Aptos", "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      --font-display: "Palatino Linotype", "Book Antiqua", "Songti SC", serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; min-height: 100%; font-family: var(--font-ui); color: var(--text);
+      background:
+        radial-gradient(circle at 12% 16%, rgba(255,255,255,0.16), transparent 22%),
+        radial-gradient(circle at 82% 18%, rgba(255,255,255,0.1), transparent 26%),
+        linear-gradient(135deg, var(--dark), var(--mix) 54%, var(--light));
+    }
+    body { display: grid; place-items: center; padding: 24px; }
+    .sheet { width: min(1060px, 100%); overflow: hidden; border-radius: 32px; border: 1px solid rgba(255,255,255,0.12); background: rgba(8,14,24,0.38); backdrop-filter: blur(18px); box-shadow: 0 30px 80px rgba(0,0,0,0.35); }
+    .wrap { display: grid; grid-template-columns: 1fr 1.08fr; }
+    .hero { padding: 34px 30px; }
+    .eyebrow { text-transform: uppercase; letter-spacing: 0.2em; font-size: 11px; color: var(--muted); }
+    h1 { margin: 14px 0 18px; font-family: var(--font-display); font-size: clamp(28px, 4vw, 46px); line-height: 1.08; }
+    .hero p { color: var(--muted); line-height: 1.7; font-size: 14px; }
+    .facts { display: grid; gap: 12px; margin-top: 22px; }
+    .fact { border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 12px 14px; background: rgba(8,14,24,0.26); }
+    .fact strong { display: block; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+    .fact span { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-word; line-height: 1.6; }
+    .panel { padding: 34px 30px; background: rgba(8,14,24,0.24); border-left: 1px solid rgba(255,255,255,0.1); }
+    .panel h2 { margin: 0 0 10px; font-size: 20px; }
+    .panel > p { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .share { border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 14px 14px 12px; margin-bottom: 12px; background: rgba(8,14,24,0.28); }
+    .share-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 10px; }
+    .share-head strong { font-size: 14px; overflow-wrap: anywhere; }
+    .share-head span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .share-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .field { display: grid; gap: 5px; margin-top: 9px; }
+    .field label { font-size: 11px; color: var(--muted); }
+    .passkey-note { color: rgba(250,247,241,0.58); font-size: 11px; line-height: 1.55; word-break: break-word; }
+    .passkey-note code { font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
+    input { width: 100%; padding: 10px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(0,0,0,0.22); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+    input:focus { border-color: rgba(255,255,255,0.58); box-shadow: 0 0 0 3px rgba(255,255,255,0.1); }
+    button { width: 100%; margin-top: 14px; border: 0; border-radius: 999px; padding: 13px 18px; font-weight: 700; font-size: 14px; cursor: pointer; color: #0b1622; background: linear-gradient(135deg, #ffffff, #c7dbff 55%, #8fb2ea); }
+    .status, .output { margin-top: 14px; padding: 13px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.18); background: rgba(8,14,24,0.32); line-height: 1.65; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+    .status.success { color: #a7ebc4; border-color: rgba(154,230,191,0.35); }
+    .status.error { color: #ffb0ab; border-color: rgba(255,158,147,0.35); }
+    .output { display: none; }
+    .meta { margin-top: 14px; color: rgba(250,247,241,0.58); font-size: 12px; line-height: 1.65; }
+    @media (max-width: 880px) { .wrap { grid-template-columns: 1fr; } .panel { border-left: 0; border-top: 1px solid rgba(255,255,255,0.1); } }
+    @media (max-width: 560px) { .share-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="wrap">
+      <section class="hero">
+        <div class="eyebrow">PrismSeal Export Page · Prism Policy v7</div>
+        <h1>${escapedTitle}</h1>
+        <p>This v7 packet is sealed behind a Prism Policy: any one satisfied ceremony clause unlocks it. Each human share needs its own three colors, optional passphrase, offline Prism Card code, and — if marked — a passkey PRF output released by user verification.</p>
+        <div class="facts">
+          <article class="fact"><strong>Mixed Color</strong><span>${safePacket.mixedColor}</span></article>
+          <article class="fact"><strong>Created At</strong><span>${escapeHtml(safePacket.createdAt)}</span></article>
+          <article class="fact"><strong>Policy</strong><span>${escapeHtml(policyText)}</span></article>
+          <article class="fact"><strong>Policy ID</strong><span>${escapeHtml(safePacket.policyId)}</span></article>
+          <article class="fact"><strong>Clauses</strong><span>${clauseSummaries}</span></article>
+          <article class="fact"><strong>Packet ID</strong><span>${escapeHtml(safePacket.packetId)}</span></article>
+        </div>
+      </section>
+      <aside class="panel">
+        <h2>Satisfy a policy clause</h2>
+        <p>Fill in the complete human shares needed to satisfy any one clause below (for example, the required number of members of one clause). Inputs are processed locally for this page only; nothing is uploaded.</p>
+        ${humanRows}
+        <button id="decryptButton" type="button">Decrypt with human shares</button>
+        <div class="status" id="statusBox">Waiting for human credentials. Any one satisfied policy clause can unlock this page.</div>
+        <div class="output" id="outputBox"></div>
+        <div class="meta">If decryption fails, verify the exact three colors, passphrase (if any), Prism Card code, and passkey PRF output (if required) for each human, and check that at least one policy clause is satisfied. Passkeys are origin-bound; exported files cannot call WebAuthn directly, so for passkey shares use the PrismSeal workbench on the origin that created the passkey, or paste a PRF output obtained there.</div>
+      </aside>
+    </div>
+  </div>
+  <script id="tri-color-packet" type="application/json">${packetJson}</script>
+  <script>
+${STANDALONE_V7_DECRYPT_RUNTIME_SOURCE}
+  </script>
+</body>
+</html>`;
+}
+
 export function buildExportPage(packet) {
   const safePacket = validatePacket(packet);
   if (safePacket.version === TRI_COLOR_PACKET_VERSION_V4) {
@@ -4224,6 +5331,9 @@ export function buildExportPage(packet) {
   }
   if (safePacket.version === TRI_COLOR_PACKET_VERSION_V5) {
     return buildV5ExportPage(safePacket);
+  }
+  if (safePacket.version === TRI_COLOR_PACKET_VERSION_V7) {
+    return buildV7ExportPage(safePacket);
   }
   const escapedTitle = escapeHtml(safePacket.title);
   const packetJson = safeJson(safePacket);

@@ -1591,3 +1591,259 @@ test("CLI v6 quorum streaming files encrypt and decrypt with k-of-n human shares
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("CLI v7 Prism Policy packets encrypt and decrypt when any policy clause is satisfied", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-v7-"));
+  try {
+    const cardPaths = [];
+    for (let index = 1; index <= 4; index += 1) {
+      const cardJson = path.join(temp, "card" + index + ".json");
+      const generated = runCli([
+        "card", "generate", "--label", "Policy " + index,
+        "--out", path.join(temp, "card" + index + ".html"),
+        "--json-out", cardJson
+      ]);
+      assert.equal(generated.status, 0, generated.stderr);
+      cardPaths.push(cardJson);
+    }
+    const passkey = {
+      credentialId: Buffer.from("cli-v7-credential-01").toString("base64url"),
+      salt: Buffer.alloc(32, 5).toString("base64"),
+      rpId: "localhost",
+      prf: Buffer.alloc(32, 9).toString("base64")
+    };
+    const passkeyPath = path.join(temp, "passkey.json");
+    fs.writeFileSync(passkeyPath, JSON.stringify(passkey), "utf8");
+    const colorSets = [
+      colors,
+      ["#112233", "#445566", "#778899"],
+      ["#AA3355", "#33AA77", "#3366CC"],
+      ["#FF8800", "#0088FF", "#8800FF"]
+    ];
+    const participantSpecs = [
+      { label: "Alice", colors: colorSets[0], passphrase: "alice pass", cardFile: cardPaths[0], passkeyFile: passkeyPath },
+      { label: "Bob", colors: colorSets[1], passphrase: "bob pass", cardFile: cardPaths[1] },
+      { label: "Carol", colors: colorSets[2], passphrase: "", cardFile: cardPaths[2] },
+      { label: "Dave", colors: colorSets[3], passphrase: "dave pass", cardFile: cardPaths[3] }
+    ];
+    const participantPaths = participantSpecs.map((participant, index) => {
+      const filePath = path.join(temp, "participant" + (index + 1) + ".json");
+      fs.writeFileSync(filePath, JSON.stringify(participant), "utf8");
+      return filePath;
+    });
+    const policy = {
+      schema: "prism-policy/v1",
+      clauses: [
+        { id: "board", label: "Board", threshold: 2, members: [1, 2, 3] },
+        { id: "chair-legal", label: "Chair + Legal", threshold: 2, members: [1, 4] }
+      ]
+    };
+    const policyPath = path.join(temp, "policy.json");
+    fs.writeFileSync(policyPath, JSON.stringify(policy), "utf8");
+    const packetPath = path.join(temp, "policy.v7.json");
+    const htmlPath = path.join(temp, "policy.v7.html");
+
+    const missingPolicy = runCli([
+      "encrypt", "--format", "v7",
+      "--participant-file", participantPaths[0],
+      "--text", "x", "--out", packetPath
+    ]);
+    assert.notEqual(missingPolicy.status, 0);
+    assert.match(missingPolicy.stderr, /requires --policy-file/);
+    const missingParticipants = runCli([
+      "encrypt", "--format", "v7", "--policy-file", policyPath,
+      "--text", "x", "--out", packetPath
+    ]);
+    assert.notEqual(missingParticipants.status, 0);
+    assert.match(missingParticipants.stderr, /requires at least one --participant-file/);
+    const topLevelColors = runCli([
+      "encrypt", ...colorArgs, "--format", "v7",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--text", "x", "--out", packetPath
+    ]);
+    assert.notEqual(topLevelColors.status, 0);
+    assert.match(topLevelColors.stderr, /reads human factors from participant files/);
+    const topLevelCard = runCli([
+      "encrypt", "--format", "v7",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--card-file", cardPaths[0],
+      "--text", "x", "--out", packetPath
+    ]);
+    assert.notEqual(topLevelCard.status, 0);
+    assert.match(topLevelCard.stderr, /reads human factors from participant files/);
+    const invalidPolicyPath = path.join(temp, "invalid-policy.json");
+    fs.writeFileSync(invalidPolicyPath, JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [{ id: "board", threshold: 2, members: [1, 2, 3] }]
+    }), "utf8");
+    const invalidPolicy = runCli([
+      "encrypt", "--format", "v7",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--participant-file", participantPaths[2],
+      "--participant-file", participantPaths[3],
+      "--policy-file", invalidPolicyPath,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--text", "x", "--out", packetPath
+    ]);
+    assert.notEqual(invalidPolicy.status, 0);
+    assert.match(invalidPolicy.stderr, /must reference every human share/);
+    const duplicatePolicyPath = path.join(temp, "duplicate-policy.json");
+    fs.writeFileSync(duplicatePolicyPath, JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [{ id: "pair", threshold: 2, members: [1, 2] }]
+    }), "utf8");
+    const duplicateParticipant = runCli([
+      "encrypt", "--format", "v7",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[0],
+      "--policy-file", duplicatePolicyPath,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--text", "x", "--out", packetPath
+    ]);
+    assert.notEqual(duplicateParticipant.status, 0);
+    assert.match(duplicateParticipant.stderr, /same Prism Card secret/);
+
+    const numericPassphrasePath = path.join(temp, "participant-numeric-passphrase.json");
+    fs.writeFileSync(numericPassphrasePath, JSON.stringify({
+      label: "Alice",
+      colors: colorSets[0],
+      passphrase: 12345,
+      cardFile: cardPaths[0]
+    }), "utf8");
+    const typoPassphrasePath = path.join(temp, "participant-typo-passphrase.json");
+    fs.writeFileSync(typoPassphrasePath, JSON.stringify({
+      label: "Bob",
+      colors: colorSets[1],
+      passPhrase: "typo-secret",
+      cardFile: cardPaths[1]
+    }), "utf8");
+    for (const [badPath, pattern] of [
+      [numericPassphrasePath, /field "passphrase" must be a string/],
+      [typoPassphrasePath, /unknown field\(s\): "passPhrase"/]
+    ]) {
+      const rejected = runCli([
+        "encrypt", "--format", "v7",
+        "--participant-file", badPath,
+        "--participant-file", participantPaths[1],
+        "--policy-file", duplicatePolicyPath,
+        "--kdf", "pbkdf2", "--iterations", "600000",
+        "--text", "x", "--out", packetPath
+      ]);
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stderr, pattern);
+      assert.equal(fs.existsSync(packetPath), false);
+    }
+
+    const encrypted = runCli([
+      "encrypt", "--format", "v7",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--participant-file", participantPaths[2],
+      "--participant-file", participantPaths[3],
+      "--policy-file", policyPath,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--title", "CLI Policy",
+      "--text", "v7 cli policy secret",
+      "--out", packetPath, "--html-out", htmlPath
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    const packet = JSON.parse(encrypted.stdout);
+    assert.equal(packet.version, "tri-color-cipher/v7");
+    assert.match(packet.policyId, /^[0-9a-f]{16}$/);
+    assert.deepEqual(packet.policy.clauses.map((clause) => clause.id), ["board", "chair-legal"]);
+    assert.equal(JSON.stringify(packet).includes("v7 cli policy secret"), false);
+    assert.equal(JSON.stringify(packet).includes(passkey.prf), false);
+    const html = fs.readFileSync(htmlPath, "utf8");
+    assert.ok(html.includes("Prism Policy v7"));
+    assert.ok(html.includes("Chair + Legal"));
+    assert.equal(html.includes("v7 cli policy secret"), false);
+    assert.equal(html.includes(passkey.prf), false);
+
+    const credentialSpecs = participantSpecs.map((participant, index) => ({
+      colors: participant.colors,
+      passphrase: participant.passphrase,
+      cardFile: participant.cardFile,
+      ...(index === 0 ? { passkeyFile: passkeyPath } : {}),
+      shareIndex: index + 1
+    }));
+    const credentialPaths = credentialSpecs.map((credential, index) => {
+      const filePath = path.join(temp, "credential" + (index + 1) + ".json");
+      fs.writeFileSync(filePath, JSON.stringify(credential), "utf8");
+      return filePath;
+    });
+    const decryptWith = (indexes) => runCli([
+      "decrypt",
+      ...indexes.flatMap((index) => ["--credential-file", credentialPaths[index - 1]]),
+      "--input-file", packetPath
+    ]);
+    for (const indexes of [[1, 2], [1, 4], [2, 3]]) {
+      const decrypted = decryptWith(indexes);
+      assert.equal(decrypted.status, 0, decrypted.stderr);
+      assert.equal(JSON.parse(decrypted.stdout).results[0].content, "v7 cli policy secret");
+    }
+    const insufficient = decryptWith([2]);
+    assert.notEqual(insufficient.status, 0);
+    assert.match(insufficient.stderr, /Not enough valid human shares to satisfy any policy clause/);
+    const noCredentials = runCli([
+      "decrypt", ...colorArgs, "--card-file", cardPaths[0],
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(noCredentials.status, 0);
+    assert.match(noCredentials.stderr, /v7 policy packets require repeated --credential-file/);
+    const topLevelPassphraseWithCredentials = runCli([
+      "decrypt",
+      "--credential-file", credentialPaths[1],
+      "--passphrase", "bob pass",
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(topLevelPassphraseWithCredentials.status, 0);
+    assert.match(topLevelPassphraseWithCredentials.stderr, /Do not combine --credential-file with --passphrase/);
+    const credentialWithoutPasskeyPath = path.join(temp, "credential1-no-passkey.json");
+    fs.writeFileSync(credentialWithoutPasskeyPath, JSON.stringify({
+      colors: colorSets[0],
+      passphrase: "alice pass",
+      cardFile: cardPaths[0],
+      shareIndex: 1
+    }), "utf8");
+    const missingPasskey = runCli([
+      "decrypt",
+      "--credential-file", credentialWithoutPasskeyPath,
+      "--credential-file", credentialPaths[1],
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(missingPasskey.status, 0);
+    assert.match(missingPasskey.stderr, /Passkey verification is required/);
+    const badCredentialPath = path.join(temp, "credential-bad-passphrase.json");
+    fs.writeFileSync(badCredentialPath, JSON.stringify({
+      colors: colorSets[0],
+      passphrase: 999,
+      cardFile: cardPaths[0],
+      shareIndex: 1
+    }), "utf8");
+    const badCredential = runCli([
+      "decrypt",
+      "--credential-file", badCredentialPath,
+      "--credential-file", credentialPaths[1],
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(badCredential.status, 0);
+    assert.match(badCredential.stderr, /Credential file field "passphrase" must be a string/);
+    const batchV7 = runCli(["batch", ...colorArgs, "--format", "v7", "--text", "A | one"]);
+    assert.notEqual(batchV7.status, 0);
+    assert.match(batchV7.stderr, /single-packet artifacts/);
+    const migrateV7 = runCli(["migrate", ...colorArgs, "--input-file", packetPath]);
+    assert.notEqual(migrateV7.status, 0);
+    assert.match(migrateV7.stderr, /not supported by migrate\/rotate/);
+    const rotateV7 = runCli([
+      "rotate", ...colorArgs, "--new-colors", "#112233,#445566,#778899",
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(rotateV7.status, 0);
+    assert.match(rotateV7.stderr, /not supported by migrate\/rotate/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
