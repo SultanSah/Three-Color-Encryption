@@ -789,6 +789,46 @@ code {
   margin: -6px 0 14px;
 }
 
+/* v5 Human Wall 2.0: WebAuthn passkey PRF */
+.passkey-gate-fields {
+  margin: -6px 0 14px;
+}
+
+.passkey-gate-fields .check-row {
+  margin-bottom: 10px;
+}
+
+.passkey-note {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-left: 3px solid rgba(239, 186, 112, 0.55);
+  border-radius: 0 12px 12px 0;
+  background: rgba(239, 186, 112, 0.06);
+}
+
+.passkey-note.is-danger {
+  border-left-color: rgba(255, 158, 147, 0.7);
+  background: rgba(255, 158, 147, 0.07);
+  color: var(--danger);
+}
+
+.file-human-note {
+  margin: -6px 0 14px;
+}
+
+.check-row.is-disabled {
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.check-row input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+.check-row input[type="checkbox"]:disabled + span {
+  color: var(--text-muted);
+}
+
 .active-card-box {
   margin: 12px 0 4px;
   padding: 12px 14px;

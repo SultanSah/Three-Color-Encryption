@@ -16,11 +16,13 @@ export const TRI_COLOR_PACKET_VERSION_V1 = "tri-color-cipher/v1";
 export const TRI_COLOR_PACKET_VERSION_V2 = "tri-color-cipher/v2";
 export const TRI_COLOR_PACKET_VERSION = "tri-color-cipher/v3";
 export const TRI_COLOR_PACKET_VERSION_V4 = "tri-color-cipher/v4";
+export const TRI_COLOR_PACKET_VERSION_V5 = "tri-color-cipher/v5";
 export const TRI_COLOR_BATCH_VERSION_V1 = "tri-color-cipher-batch/v1";
 export const TRI_COLOR_BATCH_VERSION_V2 = "tri-color-cipher-batch/v2";
 export const TRI_COLOR_BATCH_VERSION = "tri-color-cipher-batch/v3";
 export const TRI_COLOR_FILE_VERSION_V2 = "tri-color-file/v2";
 export const TRI_COLOR_FILE_VERSION = "tri-color-file/v3";
+export const TRI_COLOR_FILE_VERSION_V5 = "tri-color-file/v5";
 export const PBKDF2_ITERATIONS_V1 = 210000;
 export const PBKDF2_ITERATIONS_V2 = 600000;
 export const PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_V2;
@@ -52,10 +54,12 @@ export const ARGON2_MAX_PARALLELISM = 4;
 export const MAX_V3_BATCH_ITEMS = 20;
 export const MAX_V3_BATCH_ARGON2_WORK = 1000000;
 export const PRISM_HUMAN_GATE_SCHEMA = "prism-seal-human-gate/v1";
+export const PRISM_HUMAN_GATE_SCHEMA_V2 = "prism-seal-human-gate/v2";
 export const MAX_V4_SHARES = 16;
 export const MAX_V4_ARGON2_WORK = 16000000;
 export const MAX_V4_PBKDF2_WORK = 64000000;
 export const V4_CARD_SECRET_BYTES = 20;
+export const V5_PRF_BYTES = 32;
 export const DEFAULT_FILE_CHUNK_SIZE = 1024 * 1024;
 export const MIN_FILE_CHUNK_SIZE = 64 * 1024;
 export const MAX_FILE_CHUNK_SIZE = 4 * 1024 * 1024;
@@ -377,6 +381,27 @@ export function validatePacket(packet) {
       title: requireString(packet.title, "Packet title", MAX_PACKET_TITLE_LENGTH),
       createdAt: requireIsoDate(packet.createdAt, "Packet createdAt"),
       gate: validateV4Gate(packet.gate),
+      packetSalt: requireBase64Field(packet.packetSalt, "Packet packetSalt", 32, 32),
+      iv: requireBase64Field(packet.iv, "Packet iv", 12, 12),
+      mixedColor: requireHexColor(packet.mixedColor, "Packet mixedColor"),
+      lightTone: requireHexColor(packet.lightTone, "Packet lightTone"),
+      darkTone: requireHexColor(packet.darkTone, "Packet darkTone"),
+      packetId: (() => {
+        if (typeof packet.packetId !== "string" || !/^[0-9a-f]{16}$/.test(packet.packetId)) {
+          throw new Error("Packet packetId has an invalid format.");
+        }
+        return packet.packetId;
+      })(),
+      cipherText: requireBase64Field(packet.cipherText, "Packet cipherText", 16, MAX_PACKET_BYTES)
+    };
+  }
+
+  if (packet.version === TRI_COLOR_PACKET_VERSION_V5) {
+    return {
+      version: packet.version,
+      title: requireString(packet.title, "Packet title", MAX_PACKET_TITLE_LENGTH),
+      createdAt: requireIsoDate(packet.createdAt, "Packet createdAt"),
+      gate: validateV5Gate(packet.gate),
       packetSalt: requireBase64Field(packet.packetSalt, "Packet packetSalt", 32, 32),
       iv: requireBase64Field(packet.iv, "Packet iv", 12, 12),
       mixedColor: requireHexColor(packet.mixedColor, "Packet mixedColor"),
@@ -1147,6 +1172,300 @@ function validateV4Gate(gate) {
   };
 }
 
+function buildV5AuthenticatedData(context, fields) {
+  return TEXT_ENCODER.encode(JSON.stringify(["PrismSealAAD", "v5", context, ...fields]));
+}
+
+function v5Base64UrlToBytes(text) {
+  const padded = text.replace(/-/g, "+").replace(/_/g, "/") +
+    "=".repeat((4 - (text.length % 4)) % 4);
+  return base64ToBytes(padded);
+}
+
+function v5NormalizePrfBase64(value) {
+  let bytes;
+  if (value instanceof Uint8Array) {
+    bytes = value;
+  } else if (value instanceof ArrayBuffer) {
+    bytes = new Uint8Array(value);
+  } else if (ArrayBuffer.isView(value)) {
+    bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      throw new Error("Passkey PRF output is required.");
+    }
+    try {
+      bytes = base64ToBytes(trimmed);
+    } catch (_) {
+      throw new Error("Passkey PRF output must be valid base64.");
+    }
+  } else {
+    throw new Error("Passkey PRF output is required (32 bytes, base64 or bytes).");
+  }
+  if (bytes.length !== V5_PRF_BYTES) {
+    throw new Error("Passkey PRF output must be exactly " + V5_PRF_BYTES + " bytes.");
+  }
+  return bytesToBase64(bytes);
+}
+
+function validateV5Passkey(passkey) {
+  requirePlainObject(passkey, "Passkey factor");
+  const credentialId = passkey.credentialId;
+  if (
+    typeof credentialId !== "string" ||
+    credentialId.length < 8 ||
+    credentialId.length > 1366 ||
+    !/^[A-Za-z0-9_-]+$/.test(credentialId)
+  ) {
+    throw new Error("Passkey credentialId must be unpadded base64url (8-1366 chars).");
+  }
+  let credentialBytes;
+  try {
+    credentialBytes = v5Base64UrlToBytes(credentialId);
+  } catch (_) {
+    throw new Error("Passkey credentialId must be valid unpadded base64url.");
+  }
+  if (credentialBytes.length < 8 || credentialBytes.length > 1024) {
+    throw new Error("Passkey credentialId has an invalid byte length.");
+  }
+  const salt = requireBase64Field(passkey.salt, "Passkey salt", 32, 32);
+  const rpId = passkey.rpId;
+  if (
+    typeof rpId !== "string" ||
+    rpId.length < 1 ||
+    rpId.length > 253 ||
+    !/^[A-Za-z0-9.-]+$/.test(rpId) ||
+    rpId.startsWith(".") ||
+    rpId.endsWith(".") ||
+    rpId.includes("..")
+  ) {
+    throw new Error("Passkey rpId must be a valid hostname.");
+  }
+  return { credentialId, salt, rpId };
+}
+
+function resolveV5EncryptPasskey(passkey) {
+  if (passkey === undefined || passkey === null) {
+    return null;
+  }
+  const descriptor = validateV5Passkey(passkey);
+  return {
+    descriptor,
+    prfBase64: v5NormalizePrfBase64(passkey.prf)
+  };
+}
+
+function resolveV5CredentialPasskey(passkey, expectedDescriptor) {
+  if (expectedDescriptor === undefined || expectedDescriptor === null) {
+    return null;
+  }
+  if (passkey === undefined || passkey === null) {
+    throw new Error("Passkey verification is required for this share.");
+  }
+  if (typeof passkey !== "object" || Array.isArray(passkey)) {
+    throw new Error("Passkey credential must be an object.");
+  }
+  if (
+    typeof passkey.credentialId === "string" &&
+    passkey.credentialId.length > 0 &&
+    passkey.credentialId !== expectedDescriptor.credentialId
+  ) {
+    throw new Error("Passkey credentialId does not match this share.");
+  }
+  return v5NormalizePrfBase64(passkey.prf);
+}
+
+function buildV5KeyMaterial(canonicalColors, triSkeleton, passphrase, cardSecretBase64, prfBase64) {
+  return JSON.stringify([
+    "PrismSeal:key-material",
+    "v5",
+    ...canonicalColors,
+    triSkeleton,
+    normalizePassphrase(passphrase),
+    cardSecretBase64,
+    prfBase64 === null || prfBase64 === undefined ? null : prfBase64
+  ]);
+}
+
+async function deriveV5RawKey(colors, kdf, passphrase, cardSecretBase64, prfBase64) {
+  const canonical = canonicalizeColors(colors);
+  const triSkeleton = buildTriSkeleton(canonical);
+  const material = buildV5KeyMaterial(
+    canonical,
+    triSkeleton,
+    passphrase,
+    cardSecretBase64,
+    prfBase64
+  );
+  const salt = base64ToBytes(kdf.salt);
+  if (kdf.name === "argon2id") {
+    const result = await argon2idAsync(TEXT_ENCODER.encode(material), salt, {
+      m: kdf.memoryKiB,
+      t: kdf.iterations,
+      p: kdf.parallelism,
+      dkLen: 32
+    });
+    return new Uint8Array(result);
+  }
+  const cryptoApi = getCryptoOrThrow();
+  const baseKey = await cryptoApi.subtle.importKey(
+    "raw",
+    TEXT_ENCODER.encode(material),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await cryptoApi.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: kdf.iterations,
+      hash: "SHA-256"
+    },
+    baseKey,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
+async function deriveV5Surface(rawKeyBytes, saltBytes, ivBytes) {
+  const cryptoApi = getCryptoOrThrow();
+  const material = new Uint8Array([
+    ...TEXT_ENCODER.encode("PrismSeal:v5:surface|"),
+    ...toUint8Array(rawKeyBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(saltBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(ivBytes)
+  ]);
+  const digest = new Uint8Array(await cryptoApi.subtle.digest("SHA-256", material));
+  const mixedColor = rgbToHex(
+    48 + (digest[0] % 112),
+    48 + (digest[1] % 112),
+    48 + (digest[2] % 112)
+  );
+  return {
+    mixedColor,
+    lightTone: mixWithWhite(mixedColor, 0.28),
+    darkTone: mixWithBlack(mixedColor, 0.5)
+  };
+}
+
+function v5ShareDescriptorFields(share) {
+  const passkey = share.passkey || null;
+  return [
+    share.index,
+    share.label,
+    ...v3KdfAadFields(share.kdf),
+    share.hasPassphrase,
+    share.wrapIv,
+    share.wrappedShare,
+    passkey ? passkey.credentialId : null,
+    passkey ? passkey.salt : null,
+    passkey ? passkey.rpId : null
+  ];
+}
+
+function v5GateAadFields(gate) {
+  return [
+    gate.schema,
+    gate.threshold,
+    gate.total,
+    gate.shares.map((share) => v5ShareDescriptorFields(share))
+  ];
+}
+
+function v5PacketAadFields(packet) {
+  return [
+    TRI_COLOR_PACKET_VERSION_V5,
+    packet.title,
+    packet.createdAt,
+    packet.packetId,
+    packet.packetSalt,
+    packet.iv,
+    packet.mixedColor,
+    packet.lightTone,
+    packet.darkTone,
+    ...v5GateAadFields(packet.gate)
+  ];
+}
+
+function v5ShareAadFields(containerId, gate, share) {
+  const passkey = share.passkey || null;
+  return [
+    containerId,
+    gate.schema,
+    gate.threshold,
+    gate.total,
+    share.index,
+    share.label,
+    ...v3KdfAadFields(share.kdf),
+    share.hasPassphrase,
+    share.wrapIv,
+    passkey ? passkey.credentialId : null,
+    passkey ? passkey.salt : null,
+    passkey ? passkey.rpId : null
+  ];
+}
+
+function validateV5Share(share, total, expectedIndex) {
+  requirePlainObject(share, "Human gate share");
+  const index = requireIntegerInRange(share.index, "Share index", 1, total);
+  if (index !== expectedIndex) {
+    throw new Error("Human gate shares must be ordered by index from 1 to total.");
+  }
+  const label = requireString(share.label, "Share label", 64);
+  if (/[\u0000-\u001F\u007F]/.test(label)) {
+    throw new Error("Share label cannot contain control characters.");
+  }
+  if (typeof share.hasPassphrase !== "boolean") {
+    throw new Error("Share hasPassphrase must be a boolean.");
+  }
+  return {
+    index,
+    label,
+    kdf: validateV3Kdf(share.kdf),
+    hasPassphrase: share.hasPassphrase,
+    wrapIv: requireBase64Field(share.wrapIv, "Share wrapIv", 12, 12),
+    wrappedShare: requireBase64Field(share.wrappedShare, "Share wrappedShare", 48, 48),
+    passkey: share.passkey === undefined || share.passkey === null
+      ? null
+      : validateV5Passkey(share.passkey)
+  };
+}
+
+function validateV5Gate(gate) {
+  requirePlainObject(gate, "Human gate");
+  if (gate.schema !== PRISM_HUMAN_GATE_SCHEMA_V2) {
+    throw new Error("Unsupported or invalid human gate schema.");
+  }
+  const total = requireIntegerInRange(gate.total, "Human gate total", 1, MAX_V4_SHARES);
+  const threshold = requireIntegerInRange(gate.threshold, "Human gate threshold", 1, total);
+  if (!Array.isArray(gate.shares) || gate.shares.length !== total) {
+    throw new Error("Human gate shares must match the declared total.");
+  }
+  const shares = gate.shares.map((share, position) => validateV5Share(share, total, position + 1));
+  let argon2Work = 0;
+  let pbkdf2Work = 0;
+  for (const share of shares) {
+    if (share.kdf.name === "argon2id") {
+      argon2Work += share.kdf.memoryKiB * share.kdf.iterations;
+    } else {
+      pbkdf2Work += share.kdf.iterations;
+    }
+  }
+  if (argon2Work > MAX_V4_ARGON2_WORK || pbkdf2Work > MAX_V4_PBKDF2_WORK) {
+    throw new Error("Human gate exceeds the aggregate KDF work budget.");
+  }
+  return {
+    schema: gate.schema,
+    threshold,
+    total,
+    shares
+  };
+}
+
 function assertBatchWorkBudget(packets, extraIterations = 0, maxTotal = MAX_BATCH_TOTAL_ITERATIONS) {
   const total = packets.reduce((sum, packet) => sum + packet.iterations, 0) + extraIterations;
   if (!Number.isFinite(total) || total > maxTotal) {
@@ -1467,7 +1786,7 @@ async function encryptPacketV3(plainText, title, colors, options = {}) {
 
 export async function encryptPacket(plainText, title, colors, options = {}) {
   const requested = options.version === undefined ? "v3" : options.version;
-  if (requested !== "v1" && requested !== "v2" && requested !== "v3" && requested !== "v4") {
+  if (requested !== "v1" && requested !== "v2" && requested !== "v3" && requested !== "v4" && requested !== "v5") {
     throw new Error("Unsupported encrypt format: " + options.version);
   }
   if (requested === "v1") {
@@ -1484,6 +1803,9 @@ export async function encryptPacket(plainText, title, colors, options = {}) {
   if (requested === "v4") {
     return encryptPacketV4(plainText, title, colors, options);
   }
+  if (requested === "v5") {
+    return encryptPacketV5(plainText, title, colors, options);
+  }
   return encryptPacketV3(plainText, title, colors, options);
 }
 
@@ -1491,6 +1813,9 @@ export async function decryptPacket(packet, colors, options = {}) {
   const safePacket = validatePacket(packet);
   if (safePacket.version === TRI_COLOR_PACKET_VERSION_V4) {
     return decryptPacketV4(safePacket, colors, options);
+  }
+  if (safePacket.version === TRI_COLOR_PACKET_VERSION_V5) {
+    return decryptPacketV5(safePacket, colors, options);
   }
   const cryptoApi = getCryptoOrThrow();
   const iv = base64ToBytes(safePacket.iv);
@@ -1857,16 +2182,367 @@ async function decryptPacketV4(packet, colors, options = {}) {
   }
 }
 
+async function encryptPacketV5WithShares(plainText, title, shareSpecs, options = {}) {
+  const resolvedPlainText = String(plainText ?? "");
+  if (!resolvedPlainText.trim()) {
+    throw new Error("The plaintext content cannot be empty.");
+  }
+  if (TEXT_ENCODER.encode(resolvedPlainText).length > MAX_PACKET_BYTES - 16) {
+    throw new Error("The plaintext exceeds the packet size limit.");
+  }
+  const resolvedTitle = String(title ?? "").trim() || DEFAULT_SINGLE_TITLE;
+  requireString(resolvedTitle, "Packet title", MAX_PACKET_TITLE_LENGTH);
+  const total = shareSpecs.length;
+  if (total < 1 || total > MAX_V4_SHARES) {
+    throw new Error("Human gate requires between 1 and " + MAX_V4_SHARES + " shares.");
+  }
+  const threshold = options.threshold === undefined ? total : options.threshold;
+  requireIntegerInRange(threshold, "Quorum threshold", 1, total);
+  let argon2Work = 0;
+  let pbkdf2Work = 0;
+  for (const spec of shareSpecs) {
+    if (!spec || !spec.canonicalColors || !spec.cardSecretBase64 || !spec.kdfConfig) {
+      throw new Error("Invalid human share specification.");
+    }
+    if (spec.kdfConfig.name === "argon2id") {
+      argon2Work += spec.kdfConfig.memoryKiB * spec.kdfConfig.iterations;
+    } else {
+      pbkdf2Work += spec.kdfConfig.iterations;
+    }
+  }
+  if (argon2Work > MAX_V4_ARGON2_WORK || pbkdf2Work > MAX_V4_PBKDF2_WORK) {
+    throw new Error("Human gate exceeds the aggregate KDF work budget.");
+  }
+
+  const cryptoApi = getCryptoOrThrow();
+  const contentKey = cryptoApi.getRandomValues(new Uint8Array(32));
+  const secretShares = splitSecretBytes(contentKey, threshold, total);
+  const packetSalt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const iv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const packetSaltBase64 = bytesToBase64(packetSalt);
+  const ivBase64 = bytesToBase64(iv);
+  const packetIdDigest = new Uint8Array(
+    await cryptoApi.subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode("PrismSeal:v5:packet-id|" + packetSaltBase64 + "|" + ivBase64)
+    )
+  );
+  const packetId = bytesToHex(packetIdDigest).slice(0, 16);
+  const surface = await deriveV5Surface(contentKey, packetSalt, iv);
+  const createdAt = new Date().toISOString();
+  const gateHeader = {
+    schema: PRISM_HUMAN_GATE_SCHEMA_V2,
+    threshold,
+    total
+  };
+  const shares = [];
+
+  for (let position = 0; position < total; position += 1) {
+    const spec = shareSpecs[position];
+    const salt = cryptoApi.getRandomValues(new Uint8Array(32));
+    const kdf = spec.kdfConfig.name === "argon2id"
+      ? {
+        name: "argon2id",
+        salt: bytesToBase64(salt),
+        memoryKiB: spec.kdfConfig.memoryKiB,
+        iterations: spec.kdfConfig.iterations,
+        parallelism: spec.kdfConfig.parallelism
+      }
+      : {
+        name: "pbkdf2-sha256",
+        salt: bytesToBase64(salt),
+        iterations: spec.kdfConfig.iterations
+      };
+    const wrapIv = cryptoApi.getRandomValues(new Uint8Array(12));
+    const share = {
+      index: position + 1,
+      label: normalizeShareLabel(spec.label, position + 1),
+      kdf,
+      hasPassphrase: spec.passphrase.length > 0,
+      wrapIv: bytesToBase64(wrapIv),
+      wrappedShare: "",
+      passkey: spec.passkey ? spec.passkey.descriptor : null
+    };
+    const rawKey = await deriveV5RawKey(
+      spec.canonicalColors,
+      kdf,
+      spec.passphrase,
+      spec.cardSecretBase64,
+      spec.passkey ? spec.passkey.prfBase64 : null
+    );
+    const wrapKey = await importRawAesKeyV2(rawKey, ["encrypt"]);
+    const shareAad = buildV5AuthenticatedData("share", v5ShareAadFields(packetId, gateHeader, share));
+    const wrapped = await cryptoApi.subtle.encrypt(
+      { name: "AES-GCM", iv: wrapIv, additionalData: shareAad },
+      wrapKey,
+      secretShares[position].bytes
+    );
+    share.wrappedShare = bytesToBase64(new Uint8Array(wrapped));
+    shares.push(share);
+  }
+
+  const gate = {
+    schema: PRISM_HUMAN_GATE_SCHEMA_V2,
+    threshold,
+    total,
+    shares
+  };
+  const packet = {
+    version: TRI_COLOR_PACKET_VERSION_V5,
+    title: resolvedTitle,
+    createdAt,
+    gate,
+    packetSalt: packetSaltBase64,
+    iv: ivBase64,
+    mixedColor: surface.mixedColor,
+    lightTone: surface.lightTone,
+    darkTone: surface.darkTone,
+    packetId,
+    cipherText: ""
+  };
+  const payloadAad = buildV5AuthenticatedData("packet", v5PacketAadFields(packet));
+  const payloadKey = await importRawAesKeyV2(contentKey, ["encrypt"]);
+  const cipherBuffer = await cryptoApi.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: payloadAad },
+    payloadKey,
+    TEXT_ENCODER.encode(resolvedPlainText)
+  );
+  packet.cipherText = bytesToBase64(new Uint8Array(cipherBuffer));
+  return packet;
+}
+
+export async function encryptPacketV5(plainText, title, colors, options = {}) {
+  const canonicalColors = canonicalizeColors(colors);
+  const cardSecretBase64 = resolveCardSecretBase64(options);
+  const passphrase = normalizePassphrase(options.passphrase);
+  const kdfConfig = resolveV3KdfConfig(options);
+  const label = normalizeShareLabel(options.label, 1);
+  const passkey = resolveV5EncryptPasskey(options.passkey);
+  return encryptPacketV5WithShares(
+    plainText,
+    title,
+    [{ canonicalColors, passphrase, cardSecretBase64, kdfConfig, label, passkey }],
+    { threshold: 1 }
+  );
+}
+
+export async function encryptQuorumPacketV5(plainText, title, participants, options = {}) {
+  const list = Array.isArray(participants) ? participants : [];
+  if (list.length < 1 || list.length > MAX_V4_SHARES) {
+    throw new Error("Quorum requires between 1 and " + MAX_V4_SHARES + " participants.");
+  }
+  const specs = list.map((participant, index) => {
+    if (!participant || typeof participant !== "object" || Array.isArray(participant)) {
+      throw new Error("Each quorum participant must be an object.");
+    }
+    const canonicalColors = canonicalizeColors(participant.colors);
+    const cardSecretBase64 = resolveCardSecretBase64(participant);
+    const passphrase = normalizePassphrase(participant.passphrase);
+    const kdfConfig = resolveV3KdfConfig({ ...options, ...participant });
+    const label = normalizeShareLabel(participant.label, index + 1);
+    const passkey = resolveV5EncryptPasskey(participant.passkey);
+    return { canonicalColors, passphrase, cardSecretBase64, kdfConfig, label, passkey };
+  });
+  const threshold = options.threshold === undefined ? specs.length : options.threshold;
+  requireIntegerInRange(threshold, "Quorum threshold", 1, specs.length);
+  return encryptPacketV5WithShares(plainText, title, specs, { threshold });
+}
+
+async function decryptPacketV5(packet, colors, options = {}) {
+  const normalizedOptions = options && typeof options === "object" && !Array.isArray(options)
+    ? options
+    : (typeof options === "string" ? { passphrase: options } : {});
+  const credentials = Array.isArray(normalizedOptions.credentials)
+    ? normalizedOptions.credentials
+    : [{
+      colors,
+      passphrase: normalizedOptions.passphrase,
+      cardCode: normalizedOptions.cardCode,
+      cardSecret: normalizedOptions.cardSecret,
+      passkey: normalizedOptions.passkey,
+      shareIndex: normalizedOptions.shareIndex
+    }];
+  if (credentials.length === 0) {
+    throw new Error("A v5 human-gate packet requires human credentials.");
+  }
+  const gate = packet.gate;
+  const cryptoApi = getCryptoOrThrow();
+  const unwrapped = new Map();
+  let cardMissing = false;
+  let passphraseMissing = false;
+  let passkeyMissing = false;
+  let firstCredentialError = null;
+
+  for (const rawCredential of credentials) {
+    if (!rawCredential || typeof rawCredential !== "object" || Array.isArray(rawCredential)) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Each human credential must be an object.");
+      }
+      continue;
+    }
+    const credentialColors = rawCredential.colors !== undefined ? rawCredential.colors : colors;
+    if (!credentialColors) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Each human credential requires its three colors.");
+      }
+      continue;
+    }
+    let shareIndex = rawCredential.shareIndex;
+    if (shareIndex === undefined) {
+      if (gate.total === 1) {
+        shareIndex = 1;
+      } else {
+        if (!firstCredentialError) {
+          firstCredentialError = new Error(
+            "Provide shareIndex for each credential of a multi-human v5 packet."
+          );
+        }
+        continue;
+      }
+    }
+    if (!Number.isInteger(shareIndex) || shareIndex < 1 || shareIndex > gate.total) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Share index is out of range for this v5 packet.");
+      }
+      continue;
+    }
+    if (unwrapped.has(shareIndex)) {
+      continue;
+    }
+    if (!hasCardCredentialInput(rawCredential)) {
+      cardMissing = true;
+      continue;
+    }
+    const share = gate.shares[shareIndex - 1];
+    if (
+      share.passkey &&
+      (!rawCredential.passkey ||
+        typeof rawCredential.passkey !== "object" ||
+        Array.isArray(rawCredential.passkey))
+    ) {
+      passkeyMissing = true;
+      continue;
+    }
+    let key;
+    let shareAad;
+    try {
+      const passphrase = normalizePassphrase(rawCredential.passphrase);
+      if (share.hasPassphrase && !passphrase) {
+        passphraseMissing = true;
+        continue;
+      }
+      const effectivePassphrase = share.hasPassphrase ? passphrase : "";
+      const cardSecretBase64 = resolveCardSecretBase64(rawCredential);
+      const prfBase64 = resolveV5CredentialPasskey(rawCredential.passkey, share.passkey);
+      const canonicalColors = canonicalizeColors(credentialColors);
+      const rawKey = await deriveV5RawKey(
+        canonicalColors,
+        share.kdf,
+        effectivePassphrase,
+        cardSecretBase64,
+        prfBase64
+      );
+      key = await importRawAesKeyV2(rawKey, ["decrypt"]);
+      shareAad = buildV5AuthenticatedData(
+        "share",
+        v5ShareAadFields(packet.packetId, gate, share)
+      );
+    } catch (error) {
+      if (!firstCredentialError) {
+        firstCredentialError = error;
+      }
+      continue;
+    }
+    try {
+      const shareBuffer = await cryptoApi.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: base64ToBytes(share.wrapIv),
+          additionalData: shareAad
+        },
+        key,
+        base64ToBytes(share.wrappedShare)
+      );
+      const shareBytes = new Uint8Array(shareBuffer);
+      if (shareBytes.length === 32) {
+        unwrapped.set(shareIndex, { index: shareIndex, bytes: shareBytes });
+      }
+    } catch (_) {
+      // Wrong credentials for this share; continue with other credentials.
+    }
+  }
+
+  if (unwrapped.size < gate.threshold) {
+    if (cardMissing) {
+      if (gate.total === 1 && unwrapped.size === 0) {
+        throw new Error("A Prism Card is required to decrypt this v5 packet.");
+      }
+      throw new Error("A Prism Card is required for each human share of this v5 packet.");
+    }
+    if (gate.total === 1 && unwrapped.size === 0) {
+      if (passphraseMissing) {
+        throw new Error("A passphrase is required for this v5 packet.");
+      }
+      if (passkeyMissing) {
+        throw new Error("Passkey verification is required for this v5 packet.");
+      }
+      if (firstCredentialError) {
+        throw firstCredentialError;
+      }
+      throw new Error(
+        "Decryption failed. Check that the three colors, passphrase, Prism Card, and passkey verification match the packet."
+      );
+    }
+    if (passkeyMissing) {
+      throw new Error("Passkey verification is required for one or more human shares of this v5 packet.");
+    }
+    if (unwrapped.size === 0 && firstCredentialError) {
+      throw firstCredentialError;
+    }
+    throw new Error(
+      "Not enough valid human shares to decrypt this v5 packet (" +
+        gate.threshold + " of " + gate.total + " required)."
+    );
+  }
+
+  const chosen = [...unwrapped.values()]
+    .sort((left, right) => left.index - right.index)
+    .slice(0, gate.threshold);
+  const contentKey = combineSecretShares(chosen);
+  const payloadAad = buildV5AuthenticatedData("packet", v5PacketAadFields(packet));
+  try {
+    const payloadKey = await importRawAesKeyV2(contentKey, ["decrypt"]);
+    const plainBuffer = await cryptoApi.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: base64ToBytes(packet.iv),
+        additionalData: payloadAad
+      },
+      payloadKey,
+      base64ToBytes(packet.cipherText)
+    );
+    return TEXT_DECODER.decode(plainBuffer);
+  } catch (_) {
+    throw new Error(
+      "Decryption failed. Check that the three colors, passphrases, Prism Cards, and passkey verifications match the packet and its human gate."
+    );
+  }
+}
+
 export function validateBatchEnvelope(envelope) {
   requirePlainObject(envelope, "Batch envelope");
 
   if (
     Array.isArray(envelope.packets) &&
     envelope.packets.some(
-      (packet) => packet && typeof packet === "object" && packet.version === TRI_COLOR_PACKET_VERSION_V4
+      (packet) =>
+        packet &&
+        typeof packet === "object" &&
+        (packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
+          packet.version === TRI_COLOR_PACKET_VERSION_V5)
     )
   ) {
-    throw new Error("v4 human-gate packets cannot be placed in batch envelopes.");
+    throw new Error("v4/v5 human-gate packets cannot be placed in batch envelopes.");
   }
 
   if (envelope.version === TRI_COLOR_BATCH_VERSION_V1) {
@@ -1978,9 +2654,15 @@ export async function buildBatchEnvelope(packets, prefix, colors, options = {}) 
   }
 
   const normalized = list.map(validatePacket);
-  if (normalized.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V4)) {
+  if (
+    normalized.some(
+      (packet) =>
+        packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
+        packet.version === TRI_COLOR_PACKET_VERSION_V5
+    )
+  ) {
     throw new Error(
-      "v4 human-gate packets are single-packet artifacts and cannot be placed in batch envelopes."
+      "v4/v5 human-gate packets are single-packet artifacts and cannot be placed in batch envelopes."
     );
   }
   const batchTitle = String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE;
@@ -2097,9 +2779,9 @@ export async function encryptBatchItems(items, prefix, colors, options = {}) {
     throw new Error("Batch input cannot be empty.");
   }
   const requested = options.version === undefined ? "v3" : options.version;
-  if (requested === "v4") {
+  if (requested === "v4" || requested === "v5") {
     throw new Error(
-      "v4 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only."
+      "v4/v5 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only."
     );
   }
   if (requested !== "v1" && requested !== "v2" && requested !== "v3") {
@@ -2278,7 +2960,7 @@ export function resolvePacketCollection(source) {
     const packets = source.map(validatePacket);
     if (packets.some((packet) => packet.version !== TRI_COLOR_PACKET_VERSION_V1)) {
       throw new Error(
-        "Only legacy v1 packet arrays are accepted. v2/v3 packets must be supplied inside a signed batch envelope, and v4 human-gate packets are single artifacts."
+        "Only legacy v1 packet arrays are accepted. v2/v3 packets must be supplied inside a signed batch envelope, and v4/v5 human-gate packets are single artifacts."
       );
     }
     assertBatchWorkBudget(packets, 0, MAX_LEGACY_BATCH_TOTAL_ITERATIONS);
@@ -2294,7 +2976,8 @@ export function resolvePacketCollection(source) {
       source.version === TRI_COLOR_PACKET_VERSION_V1 ||
       source.version === TRI_COLOR_PACKET_VERSION_V2 ||
       source.version === TRI_COLOR_PACKET_VERSION ||
-      source.version === TRI_COLOR_PACKET_VERSION_V4
+      source.version === TRI_COLOR_PACKET_VERSION_V4 ||
+      source.version === TRI_COLOR_PACKET_VERSION_V5
     )
   ) {
     return {
@@ -2415,9 +3098,15 @@ export async function decryptCollection(source, colors, options = {}) {
 
 export async function migrateCollection(source, colors, options = {}) {
   const collection = resolvePacketCollection(source);
-  if (collection.packets.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V4)) {
+  if (
+    collection.packets.some(
+      (packet) =>
+        packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
+        packet.version === TRI_COLOR_PACKET_VERSION_V5
+    )
+  ) {
     throw new Error(
-      "v4 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new v4 packet."
+      "v4/v5 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new human-gate packet."
     );
   }
   const force = Boolean(options.force);
@@ -2520,9 +3209,15 @@ export async function migrateCollection(source, colors, options = {}) {
 
 export async function rotateCollection(source, oldColors, newColors, options = {}) {
   const collection = resolvePacketCollection(source);
-  if (collection.packets.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V4)) {
+  if (
+    collection.packets.some(
+      (packet) =>
+        packet.version === TRI_COLOR_PACKET_VERSION_V4 ||
+        packet.version === TRI_COLOR_PACKET_VERSION_V5
+    )
+  ) {
     throw new Error(
-      "v4 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new v4 packet."
+      "v4/v5 human-gate packets are not supported by migrate/rotate. Decrypt them with their human shares and create a new human-gate packet."
     );
   }
   const oldPassphrase = normalizePassphrase(
@@ -2866,7 +3561,12 @@ function buildStandaloneDecryptRuntimeSource(packetVersion) {
     "  }",
     "});"
   ].join("\n");
-  const parts = [constants];
+  const parts = [
+    constants +
+      "\nconst TRI_COLOR_PACKET_VERSION_V5 = " +
+      JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) +
+      ";"
+  ];
   if (isV3) {
     parts.push(ARGON2_RUNTIME_SOURCE);
   }
@@ -2895,6 +3595,7 @@ function buildStandaloneV4DecryptRuntimeSource() {
     "const ARGON2_MIN_ITERATIONS = " + JSON.stringify(ARGON2_MIN_ITERATIONS) + ";",
     "const ARGON2_MAX_ITERATIONS = " + JSON.stringify(ARGON2_MAX_ITERATIONS) + ";",
     "const ARGON2_MAX_PARALLELISM = " + JSON.stringify(ARGON2_MAX_PARALLELISM) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V5 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) + ";",
     "const PRISM_HUMAN_GATE_SCHEMA = " + JSON.stringify(PRISM_HUMAN_GATE_SCHEMA) + ";",
     "const MAX_V4_SHARES = " + JSON.stringify(MAX_V4_SHARES) + ";",
     "const MAX_V4_ARGON2_WORK = " + JSON.stringify(MAX_V4_ARGON2_WORK) + ";",
@@ -3119,10 +3820,292 @@ ${STANDALONE_V4_DECRYPT_RUNTIME_SOURCE}
 </html>`;
 }
 
+function buildStandaloneV5DecryptRuntimeSource() {
+  const constants = [
+    "const packet = JSON.parse(document.getElementById(\"tri-color-packet\").textContent);",
+    "const TEXT_ENCODER = new TextEncoder();",
+    "const TEXT_DECODER = new TextDecoder();",
+    "const TRI_COLOR_PACKET_VERSION_V1 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V1) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V2 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V2) + ";",
+    "const TRI_COLOR_PACKET_VERSION = " + JSON.stringify(TRI_COLOR_PACKET_VERSION) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V4 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V4) + ";",
+    "const TRI_COLOR_PACKET_VERSION_V5 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V5) + ";",
+    "const PBKDF2_ITERATIONS_V1 = " + JSON.stringify(PBKDF2_ITERATIONS_V1) + ";",
+    "const PBKDF2_ITERATIONS_V2 = " + JSON.stringify(PBKDF2_ITERATIONS_V2) + ";",
+    "const MIN_PBKDF2_ITERATIONS_V1 = " + JSON.stringify(MIN_PBKDF2_ITERATIONS_V1) + ";",
+    "const MAX_PBKDF2_ITERATIONS = " + JSON.stringify(MAX_PBKDF2_ITERATIONS) + ";",
+    "const MAX_PACKET_TITLE_LENGTH = " + JSON.stringify(MAX_PACKET_TITLE_LENGTH) + ";",
+    "const MAX_LEGACY_TITLE_LENGTH = " + JSON.stringify(MAX_LEGACY_TITLE_LENGTH) + ";",
+    "const MAX_PACKET_BYTES = " + JSON.stringify(MAX_PACKET_BYTES) + ";",
+    "const ARGON2_MIN_MEMORY_KIB = " + JSON.stringify(ARGON2_MIN_MEMORY_KIB) + ";",
+    "const ARGON2_MAX_MEMORY_KIB = " + JSON.stringify(ARGON2_MAX_MEMORY_KIB) + ";",
+    "const ARGON2_MIN_ITERATIONS = " + JSON.stringify(ARGON2_MIN_ITERATIONS) + ";",
+    "const ARGON2_MAX_ITERATIONS = " + JSON.stringify(ARGON2_MAX_ITERATIONS) + ";",
+    "const ARGON2_MAX_PARALLELISM = " + JSON.stringify(ARGON2_MAX_PARALLELISM) + ";",
+    "const PRISM_HUMAN_GATE_SCHEMA = " + JSON.stringify(PRISM_HUMAN_GATE_SCHEMA) + ";",
+    "const PRISM_HUMAN_GATE_SCHEMA_V2 = " + JSON.stringify(PRISM_HUMAN_GATE_SCHEMA_V2) + ";",
+    "const MAX_V4_SHARES = " + JSON.stringify(MAX_V4_SHARES) + ";",
+    "const MAX_V4_ARGON2_WORK = " + JSON.stringify(MAX_V4_ARGON2_WORK) + ";",
+    "const MAX_V4_PBKDF2_WORK = " + JSON.stringify(MAX_V4_PBKDF2_WORK) + ";",
+    "const V4_CARD_SECRET_BYTES = " + JSON.stringify(V4_CARD_SECRET_BYTES) + ";",
+    "const V5_PRF_BYTES = " + JSON.stringify(V5_PRF_BYTES) + ";",
+    "const PRISM_CARD_ALPHABET = " + JSON.stringify("0123456789ABCDEFGHJKMNPQRSTVWXYZ") + ";",
+    "const PRISM_CARD_CODE_PREFIX = \"PSPC1\";",
+    "const PRISM_CARD_SECRET_BYTES = 20;",
+    "const PRISM_CARD_SCHEMA = \"prism-card/v1\";"
+  ].join("\n");
+  const functions = [
+    getCryptoOrThrow,
+    toUint8Array,
+    normalizeHex,
+    canonicalizeColors,
+    colorToTrits,
+    buildTriSkeleton,
+    buildPassword,
+    buildAdditionalAuthenticatedData,
+    buildV2AuthenticatedData,
+    buildV3AuthenticatedData,
+    buildV4AuthenticatedData,
+    buildV5AuthenticatedData,
+    normalizePassphrase,
+    buildV3KeyMaterial,
+    buildV4KeyMaterial,
+    buildV5KeyMaterial,
+    validateV3Kdf,
+    v3KdfAadFields,
+    v3PacketAadFields,
+    bytesToBase64,
+    base64ToBytes,
+    requirePlainObject,
+    requireString,
+    requireIsoDate,
+    requireHexColor,
+    requireIntegerInRange,
+    requireBase64Field,
+    prismCardCrc32,
+    prismCardBase32Decode,
+    prismCardChecksumChars,
+    prismCardFormatRaw,
+    normalizePrismCardCode,
+    parsePrismCardCode,
+    resolveCardSecretBase64,
+    hasCardCredentialInput,
+    v5Base64UrlToBytes,
+    v5NormalizePrfBase64,
+    validateV5Passkey,
+    resolveV5CredentialPasskey,
+    gf256Mul,
+    gf256Pow,
+    gf256Inv,
+    combineSecretShares,
+    v5ShareDescriptorFields,
+    v5GateAadFields,
+    v5PacketAadFields,
+    v5ShareAadFields,
+    validateV4Share,
+    validateV4Gate,
+    validateV5Share,
+    validateV5Gate,
+    validatePacket,
+    deriveLegacyKey,
+    deriveRawKeyV2,
+    importRawAesKeyV2,
+    deriveKey,
+    deriveV5RawKey,
+    decryptPacketV5,
+    decryptPacket
+  ].map((fn) => fn.toString());
+  const handler = [
+    "document.getElementById(\"decryptButton\").addEventListener(\"click\", async () => {",
+    "  const statusBox = document.getElementById(\"statusBox\");",
+    "  const outputBox = document.getElementById(\"outputBox\");",
+    "  outputBox.style.display = \"none\";",
+    "  outputBox.textContent = \"\";",
+    "  statusBox.className = \"status\";",
+    "  try {",
+    "    const rows = Array.from(document.querySelectorAll(\"[data-share-index]\"));",
+    "    const credentials = [];",
+    "    for (const row of rows) {",
+    "      const shareIndex = Number(row.getAttribute(\"data-share-index\"));",
+    "      const colors = [",
+    "        row.querySelector(\".share-color-one\").value,",
+    "        row.querySelector(\".share-color-two\").value,",
+    "        row.querySelector(\".share-color-three\").value",
+    "      ];",
+    "      if (!colors.every((value) => String(value || \"\").trim().length > 0)) continue;",
+    "      const cardCodeField = row.querySelector(\".share-card-code\");",
+    "      const passphraseField = row.querySelector(\".share-passphrase\");",
+    "      const credential = {",
+    "        colors,",
+    "        passphrase: passphraseField ? passphraseField.value : \"\",",
+    "        cardCode: cardCodeField ? cardCodeField.value : \"\",",
+    "        shareIndex",
+    "      };",
+    "      if (row.getAttribute(\"data-passkey\") === \"true\") {",
+    "        const prfField = row.querySelector(\".share-prf\");",
+    "        const prf = prfField ? prfField.value.trim() : \"\";",
+    "        if (prf) {",
+    "          credential.passkey = {",
+    "            prf,",
+    "            credentialId: row.getAttribute(\"data-passkey-id\") || undefined",
+    "          };",
+    "        }",
+    "      }",
+    "      credentials.push(credential);",
+    "    }",
+    "    if (credentials.length === 0) {",
+    "      throw new Error(\"Enter three colors for at least one human share.\");",
+    "    }",
+    "    const plainText = await decryptPacket(packet, null, { credentials });",
+    "    statusBox.textContent = \"Human gate cleared. The colors, passphrases, Prism Cards, and passkey verifications match this page.\";",
+    "    statusBox.classList.add(\"success\");",
+    "    outputBox.style.display = \"block\";",
+    "    outputBox.textContent = plainText;",
+    "  } catch (error) {",
+    "    statusBox.textContent = \"Decryption failed: \" + error.message;",
+    "    statusBox.classList.add(\"error\");",
+    "  }",
+    "});"
+  ].join("\n");
+  return [constants, ARGON2_RUNTIME_SOURCE, functions.join("\n\n"), handler].join("\n\n");
+}
+
+const STANDALONE_V5_DECRYPT_RUNTIME_SOURCE = buildStandaloneV5DecryptRuntimeSource();
+
+function buildV5ExportPage(safePacket) {
+  const escapedTitle = escapeHtml(safePacket.title);
+  const packetJson = safeJson(safePacket);
+  const gate = safePacket.gate;
+  const passkeyShares = gate.shares.filter((share) => share.passkey).length;
+  const shareRows = gate.shares.map((share) => {
+    const passkeyBlock = share.passkey
+      ? `<div class="field">
+            <label>Passkey PRF output for ${escapeHtml(share.label)} (base64, 32 bytes)</label>
+            <input class="share-prf" type="text" placeholder="Base64 PRF output from the matching passkey" autocomplete="off" spellcheck="false">
+            <div class="passkey-note">Passkey credential <code>${escapeHtml(share.passkey.credentialId)}</code> · rpId <code>${escapeHtml(share.passkey.rpId)}</code>. Exported files cannot invoke WebAuthn directly (passkeys are origin-bound): open the PrismSeal workbench on the matching origin, unlock with this passkey, or paste a PRF output obtained there.</div>
+          </div>`
+      : "";
+    return `
+        <section class="share" data-share-index="${share.index}" data-passkey="${share.passkey ? "true" : "false"}" data-passkey-id="${share.passkey ? escapeHtml(share.passkey.credentialId) : ""}">
+          <div class="share-head">
+            <strong>${escapeHtml(share.label)}</strong>
+            <span>Share ${share.index} / ${gate.total}${share.hasPassphrase ? " · passphrase required" : ""}${share.passkey ? " · passkey required" : ""}</span>
+          </div>
+          <div class="share-grid">
+            <div class="field"><label>Color 1</label><input class="share-color-one" type="text" placeholder="#RRGGBB" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label>Color 2</label><input class="share-color-two" type="text" placeholder="#RRGGBB" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label>Color 3</label><input class="share-color-three" type="text" placeholder="#RRGGBB" autocomplete="off" spellcheck="false"></div>
+          </div>
+          ${share.hasPassphrase
+            ? `<div class="field"><label>Passphrase for ${escapeHtml(share.label)}</label><input class="share-passphrase" type="password" placeholder="Optional fourth secret" autocomplete="off"></div>`
+            : `<input class="share-passphrase" type="hidden" value="">`}
+          <div class="field"><label>Prism Card code for ${escapeHtml(share.label)}</label><input class="share-card-code" type="text" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"></div>
+          ${passkeyBlock}
+        </section>`;
+  }).join("");
+  const gateText = gate.threshold === 1 && gate.total === 1
+    ? "1 human · 1 Prism Card" + (passkeyShares > 0 ? " · passkey PRF" : "")
+    : gate.threshold + " of " + gate.total + " humans" + (passkeyShares > 0 ? " · " + passkeyShares + " passkey share(s)" : "");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapedTitle}</title>
+  <style>
+    :root {
+      --mix: ${safePacket.mixedColor};
+      --light: ${safePacket.lightTone};
+      --dark: ${safePacket.darkTone};
+      --text: #faf7f1;
+      --muted: rgba(250, 247, 241, 0.78);
+      --font-ui: "Aptos", "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      --font-display: "Palatino Linotype", "Book Antiqua", "Songti SC", serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; min-height: 100%; font-family: var(--font-ui); color: var(--text);
+      background:
+        radial-gradient(circle at 12% 16%, rgba(255,255,255,0.16), transparent 22%),
+        radial-gradient(circle at 82% 18%, rgba(255,255,255,0.1), transparent 26%),
+        linear-gradient(135deg, var(--dark), var(--mix) 54%, var(--light));
+    }
+    body { display: grid; place-items: center; padding: 24px; }
+    .sheet { width: min(1060px, 100%); overflow: hidden; border-radius: 32px; border: 1px solid rgba(255,255,255,0.12); background: rgba(8,14,24,0.38); backdrop-filter: blur(18px); box-shadow: 0 30px 80px rgba(0,0,0,0.35); }
+    .wrap { display: grid; grid-template-columns: 1fr 1.08fr; }
+    .hero { padding: 34px 30px; }
+    .eyebrow { text-transform: uppercase; letter-spacing: 0.2em; font-size: 11px; color: var(--muted); }
+    h1 { margin: 14px 0 18px; font-family: var(--font-display); font-size: clamp(28px, 4vw, 46px); line-height: 1.08; }
+    .hero p { color: var(--muted); line-height: 1.7; font-size: 14px; }
+    .facts { display: grid; gap: 12px; margin-top: 22px; }
+    .fact { border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 12px 14px; background: rgba(8,14,24,0.26); }
+    .fact strong { display: block; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+    .fact span { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
+    .panel { padding: 34px 30px; background: rgba(8,14,24,0.24); border-left: 1px solid rgba(255,255,255,0.1); }
+    .panel h2 { margin: 0 0 10px; font-size: 20px; }
+    .panel > p { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .share { border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 14px 14px 12px; margin-bottom: 12px; background: rgba(8,14,24,0.28); }
+    .share-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 10px; }
+    .share-head strong { font-size: 14px; overflow-wrap: anywhere; }
+    .share-head span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .share-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .field { display: grid; gap: 5px; margin-top: 9px; }
+    .field label { font-size: 11px; color: var(--muted); }
+    .passkey-note { color: rgba(250,247,241,0.58); font-size: 11px; line-height: 1.55; word-break: break-word; }
+    .passkey-note code { font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
+    input { width: 100%; padding: 10px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(0,0,0,0.22); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+    input:focus { border-color: rgba(255,255,255,0.58); box-shadow: 0 0 0 3px rgba(255,255,255,0.1); }
+    button { width: 100%; margin-top: 14px; border: 0; border-radius: 999px; padding: 13px 18px; font-weight: 700; font-size: 14px; cursor: pointer; color: #0b1622; background: linear-gradient(135deg, #ffffff, #c7dbff 55%, #8fb2ea); }
+    .status, .output { margin-top: 14px; padding: 13px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.18); background: rgba(8,14,24,0.32); line-height: 1.65; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+    .status.success { color: #a7ebc4; border-color: rgba(154,230,191,0.35); }
+    .status.error { color: #ffb0ab; border-color: rgba(255,158,147,0.35); }
+    .output { display: none; }
+    .meta { margin-top: 14px; color: rgba(250,247,241,0.58); font-size: 12px; line-height: 1.65; }
+    @media (max-width: 880px) { .wrap { grid-template-columns: 1fr; } .panel { border-left: 0; border-top: 1px solid rgba(255,255,255,0.1); } }
+    @media (max-width: 560px) { .share-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="wrap">
+      <section class="hero">
+        <div class="eyebrow">PrismSeal Export Page · Human Wall v5</div>
+        <h1>${escapedTitle}</h1>
+        <p>This v5 packet is sealed behind a human gate. Each human share needs its own three colors, optional passphrase, offline Prism Card code, and — if marked — a passkey PRF output released by user verification. Remote agents that do not possess these factors cannot clear the gate.</p>
+        <div class="facts">
+          <article class="fact"><strong>Mixed Color</strong><span>${safePacket.mixedColor}</span></article>
+          <article class="fact"><strong>Created At</strong><span>${escapeHtml(safePacket.createdAt)}</span></article>
+          <article class="fact"><strong>Human Gate</strong><span>${gateText}</span></article>
+          <article class="fact"><strong>Packet ID</strong><span>${safePacket.packetId}</span></article>
+        </div>
+      </section>
+      <aside class="panel">
+        <h2>Clear the human gate</h2>
+        <p>Fill in any ${gate.threshold} of the ${gate.total} share${gate.total === 1 ? "" : "s"} below. Share inputs are processed locally for this page only; nothing is uploaded.</p>
+        ${shareRows}
+        <button id="decryptButton" type="button">Decrypt with human shares</button>
+        <div class="status" id="statusBox">Waiting for human credentials. A Prism Card code looks like PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX.</div>
+        <div class="output" id="outputBox"></div>
+        <div class="meta">If decryption fails, verify the exact three colors, passphrase (if any), Prism Card code, and passkey PRF output (if required) for each share. Passkeys are origin-bound; exported files cannot call WebAuthn directly, so for passkey shares use the PrismSeal workbench on the origin that created the passkey, or paste a PRF output obtained there.</div>
+      </aside>
+    </div>
+  </div>
+  <script id="tri-color-packet" type="application/json">${packetJson}</script>
+  <script>
+${STANDALONE_V5_DECRYPT_RUNTIME_SOURCE}
+  </script>
+</body>
+</html>`;
+}
+
 export function buildExportPage(packet) {
   const safePacket = validatePacket(packet);
   if (safePacket.version === TRI_COLOR_PACKET_VERSION_V4) {
     return buildV4ExportPage(safePacket);
+  }
+  if (safePacket.version === TRI_COLOR_PACKET_VERSION_V5) {
+    return buildV5ExportPage(safePacket);
   }
   const escapedTitle = escapeHtml(safePacket.title);
   const packetJson = safeJson(safePacket);
@@ -3425,8 +4408,10 @@ export function buildBatchZipBytes(envelope) {
 
 export const FILE_MAGIC_V2_TEXT = "PRISMSEALFILEv2\n";
 export const FILE_MAGIC_V3_TEXT = "PRISMSEALFILEv3\n";
+export const FILE_MAGIC_V5_TEXT = "PRISMSEALFILEv5\n";
 const FILE_MAGIC_BYTES_V2 = TEXT_ENCODER.encode(FILE_MAGIC_V2_TEXT);
 const FILE_MAGIC_BYTES_V3 = TEXT_ENCODER.encode(FILE_MAGIC_V3_TEXT);
+const FILE_MAGIC_BYTES_V5 = TEXT_ENCODER.encode(FILE_MAGIC_V5_TEXT);
 const MAX_FILENAME_LENGTH = 255;
 const MAX_MIME_TYPE_LENGTH = 255;
 
@@ -4038,6 +5023,418 @@ async function decryptFileContainerV3(containerBytes, colors, options = {}) {
   throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
 }
 
+function buildV5ChunkAad(header, kind, index, isFinal) {
+  return buildV5AuthenticatedData("chunk", [
+    "file",
+    header.version,
+    header.fileId,
+    header.packetSalt,
+    header.iv,
+    header.mixedColor,
+    header.lightTone,
+    header.darkTone,
+    header.chunkSize,
+    ...v5GateAadFields(header.gate),
+    kind,
+    index,
+    isFinal
+  ]);
+}
+
+function validateV5FileHeader(header) {
+  requirePlainObject(header, "File header");
+  if (header.version !== TRI_COLOR_FILE_VERSION_V5) {
+    throw new Error("Unsupported or invalid tri-color file container.");
+  }
+  const gate = validateV5Gate(header.gate);
+  if (gate.total !== 1 || gate.threshold !== 1) {
+    throw new Error("v5 file containers support a single human share only.");
+  }
+  return {
+    version: header.version,
+    gate,
+    packetSalt: requireBase64Field(header.packetSalt, "File packetSalt", 32, 32),
+    iv: requireBase64Field(header.iv, "File iv", 12, 12),
+    mixedColor: requireHexColor(header.mixedColor, "File mixedColor"),
+    lightTone: requireHexColor(header.lightTone, "File lightTone"),
+    darkTone: requireHexColor(header.darkTone, "File darkTone"),
+    fileId: (() => {
+      if (typeof header.fileId !== "string" || !/^[0-9a-f]{16}$/.test(header.fileId)) {
+        throw new Error("File fileId has an invalid format.");
+      }
+      return header.fileId;
+    })(),
+    chunkSize: requireIntegerInRange(
+      header.chunkSize,
+      "File chunkSize",
+      MIN_FILE_CHUNK_SIZE,
+      MAX_FILE_CHUNK_SIZE
+    )
+  };
+}
+
+export function parseFileHeaderV5(containerBytes) {
+  const bytes = toUint8Array(containerBytes);
+  if (bytes.length < FILE_MAGIC_BYTES_V5.length + 4) {
+    throw new Error("Invalid tri-color file container magic.");
+  }
+  if (!hasMagicPrefix(bytes, FILE_MAGIC_BYTES_V5)) {
+    throw new Error("Invalid tri-color file container magic.");
+  }
+  let offset = FILE_MAGIC_BYTES_V5.length;
+  const headerLength = readUint32BigEndian(bytes, offset);
+  offset += 4;
+  if (
+    headerLength < 2 ||
+    headerLength > MAX_FILE_METADATA_BYTES ||
+    offset + headerLength > bytes.length
+  ) {
+    throw new Error("Invalid tri-color file header length.");
+  }
+  let parsedHeader;
+  try {
+    parsedHeader = JSON.parse(TEXT_DECODER.decode(bytes.subarray(offset, offset + headerLength)));
+  } catch (_) {
+    throw new Error("Invalid tri-color file header JSON.");
+  }
+  const header = validateV5FileHeader(parsedHeader);
+  return {
+    header,
+    headerLength: offset + headerLength
+  };
+}
+
+export async function createFileEncryptorV5(colors, options = {}) {
+  const canonicalColors = canonicalizeColors(colors);
+  const cardSecretBase64 = resolveCardSecretBase64(options);
+  const passphrase = normalizePassphrase(options.passphrase);
+  const kdfConfig = resolveV3KdfConfig(options);
+  const passkey = resolveV5EncryptPasskey(options.passkey);
+  const chunkSize = options.chunkSize === undefined ? DEFAULT_FILE_CHUNK_SIZE : options.chunkSize;
+  requireIntegerInRange(chunkSize, "File chunkSize", MIN_FILE_CHUNK_SIZE, MAX_FILE_CHUNK_SIZE);
+  const cryptoApi = getCryptoOrThrow();
+  const contentKey = cryptoApi.getRandomValues(new Uint8Array(32));
+  const packetSalt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const iv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const packetSaltBase64 = bytesToBase64(packetSalt);
+  const ivBase64 = bytesToBase64(iv);
+  const fileIdDigest = new Uint8Array(
+    await cryptoApi.subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode("PrismSeal:v5:file-id|" + packetSaltBase64 + "|" + ivBase64)
+    )
+  );
+  const fileId = bytesToHex(fileIdDigest).slice(0, 16);
+  const surface = await deriveV5Surface(contentKey, packetSalt, iv);
+  const salt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const kdf = kdfConfig.name === "argon2id"
+    ? {
+      name: "argon2id",
+      salt: bytesToBase64(salt),
+      memoryKiB: kdfConfig.memoryKiB,
+      iterations: kdfConfig.iterations,
+      parallelism: kdfConfig.parallelism
+    }
+    : {
+      name: "pbkdf2-sha256",
+      salt: bytesToBase64(salt),
+      iterations: kdfConfig.iterations
+    };
+  const wrapIv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const share = {
+    index: 1,
+    label: normalizeShareLabel(options.label, 1),
+    kdf,
+    hasPassphrase: passphrase.length > 0,
+    wrapIv: bytesToBase64(wrapIv),
+    wrappedShare: "",
+    passkey: passkey ? passkey.descriptor : null
+  };
+  const gateHeader = {
+    schema: PRISM_HUMAN_GATE_SCHEMA_V2,
+    threshold: 1,
+    total: 1
+  };
+  const rawKey = await deriveV5RawKey(
+    canonicalColors,
+    kdf,
+    passphrase,
+    cardSecretBase64,
+    passkey ? passkey.prfBase64 : null
+  );
+  const wrapKey = await importRawAesKeyV2(rawKey, ["encrypt"]);
+  const shareAad = buildV5AuthenticatedData("share", v5ShareAadFields(fileId, gateHeader, share));
+  const wrapped = await cryptoApi.subtle.encrypt(
+    { name: "AES-GCM", iv: wrapIv, additionalData: shareAad },
+    wrapKey,
+    contentKey
+  );
+  share.wrappedShare = bytesToBase64(new Uint8Array(wrapped));
+  const gate = {
+    schema: PRISM_HUMAN_GATE_SCHEMA_V2,
+    threshold: 1,
+    total: 1,
+    shares: [share]
+  };
+  const header = {
+    version: TRI_COLOR_FILE_VERSION_V5,
+    gate,
+    packetSalt: packetSaltBase64,
+    iv: ivBase64,
+    mixedColor: surface.mixedColor,
+    lightTone: surface.lightTone,
+    darkTone: surface.darkTone,
+    fileId,
+    chunkSize
+  };
+  const safeHeader = validateV5FileHeader(header);
+  const headerJsonBytes = TEXT_ENCODER.encode(JSON.stringify(safeHeader));
+  if (headerJsonBytes.length > MAX_FILE_METADATA_BYTES) {
+    throw new Error("File header is too large.");
+  }
+  const headerBytes = concatUint8Arrays([
+    FILE_MAGIC_BYTES_V5,
+    writeUint32BigEndian(headerJsonBytes.length),
+    headerJsonBytes
+  ]);
+  const key = await importRawAesKeyV2(contentKey, ["encrypt"]);
+  const baseIv = iv;
+
+  return {
+    header: safeHeader,
+    headerBytes,
+    fileId,
+    packetId: fileId,
+    chunkSize,
+    async encryptRecord(kind, index, isFinal, plaintextBytes) {
+      validateFileRecordArgs(chunkSize, kind, index, isFinal);
+      const plainBytes = toUint8Array(plaintextBytes);
+      const maxPlain = kind === "meta" ? MAX_FILE_METADATA_BYTES : chunkSize;
+      if (plainBytes.length > maxPlain) {
+        throw new Error("File record exceeds the maximum size of " + maxPlain + " bytes.");
+      }
+      const counter = kind === "meta" ? 0 : 1 + index;
+      const nonce = deriveFileRecordNonce(baseIv, counter);
+      const aad = buildV5ChunkAad(safeHeader, kind, index, isFinal);
+      const cipherBuffer = await cryptoApi.subtle.encrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aad },
+        key,
+        plainBytes
+      );
+      const cipherBytes = new Uint8Array(cipherBuffer);
+      return concatUint8Arrays([writeUint32BigEndian(cipherBytes.length), cipherBytes]);
+    }
+  };
+}
+
+export async function createFileDecryptorV5(header, colors, options = {}) {
+  const safeHeader = validateV5FileHeader(header);
+  const gate = safeHeader.gate;
+  const share = gate.shares[0];
+  let credential;
+  if (options && Array.isArray(options.credentials)) {
+    credential = options.credentials[0];
+  } else {
+    credential = options && typeof options === "object" ? options : {};
+  }
+  if (!credential || typeof credential !== "object" || Array.isArray(credential)) {
+    throw new Error("A v5 human-gate file requires human credentials.");
+  }
+  const credentialColors = credential.colors !== undefined ? credential.colors : colors;
+  if (!credentialColors) {
+    throw new Error("A v5 human-gate file requires the three colors.");
+  }
+  if (!hasCardCredentialInput(credential)) {
+    throw new Error("A Prism Card is required to decrypt this v5 file.");
+  }
+  const passphrase = normalizePassphrase(credential.passphrase);
+  if (share.hasPassphrase && !passphrase) {
+    throw new Error("A passphrase is required to decrypt this v5 file.");
+  }
+  if (
+    share.passkey &&
+    (!credential.passkey ||
+      typeof credential.passkey !== "object" ||
+      Array.isArray(credential.passkey))
+  ) {
+    throw new Error("Passkey verification is required to decrypt this v5 file.");
+  }
+  const effectivePassphrase = share.hasPassphrase ? passphrase : "";
+  const cardSecretBase64 = resolveCardSecretBase64(credential);
+  let prfBase64;
+  try {
+    prfBase64 = resolveV5CredentialPasskey(credential.passkey, share.passkey);
+  } catch (error) {
+    throw new Error("Passkey verification failed: " + error.message);
+  }
+  const canonicalColors = canonicalizeColors(credentialColors);
+  const rawKey = await deriveV5RawKey(
+    canonicalColors,
+    share.kdf,
+    effectivePassphrase,
+    cardSecretBase64,
+    prfBase64
+  );
+  const wrapKey = await importRawAesKeyV2(rawKey, ["decrypt"]);
+  const shareAad = buildV5AuthenticatedData("share", v5ShareAadFields(safeHeader.fileId, gate, share));
+  let contentKey;
+  try {
+    const wrappedBuffer = await getCryptoOrThrow().subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: base64ToBytes(share.wrapIv),
+        additionalData: shareAad
+      },
+      wrapKey,
+      base64ToBytes(share.wrappedShare)
+    );
+    contentKey = new Uint8Array(wrappedBuffer);
+  } catch (_) {
+    throw new Error(
+      "File decryption failed. Check that the three colors, passphrase, Prism Card, and passkey verification match the container and it has not been modified."
+    );
+  }
+  if (contentKey.length !== 32) {
+    throw new Error("Invalid decrypted v5 file content key.");
+  }
+  const cryptoApi = getCryptoOrThrow();
+  const chunkKey = await importRawAesKeyV2(contentKey, ["decrypt"]);
+  const baseIv = base64ToBytes(safeHeader.iv);
+  const chunkSize = safeHeader.chunkSize;
+  return {
+    header: safeHeader,
+    chunkSize,
+    fileId: safeHeader.fileId,
+    packetId: safeHeader.fileId,
+    async decryptRecord(kind, index, isFinal, framedRecordBytes) {
+      validateFileRecordArgs(chunkSize, kind, index, isFinal);
+      const framed = toUint8Array(framedRecordBytes);
+      if (framed.length < 4 + 16) {
+        throw new Error("Invalid tri-color file record.");
+      }
+      const cipherLength = readUint32BigEndian(framed, 0);
+      if (cipherLength < 16 || cipherLength !== framed.length - 4) {
+        throw new Error("Invalid tri-color file record length.");
+      }
+      const maxCipher = (kind === "meta" ? MAX_FILE_METADATA_BYTES : chunkSize) + 16;
+      if (cipherLength > maxCipher) {
+        throw new Error("Invalid tri-color file record length.");
+      }
+      const counter = kind === "meta" ? 0 : 1 + index;
+      const nonce = deriveFileRecordNonce(baseIv, counter);
+      const aad = buildV5ChunkAad(safeHeader, kind, index, isFinal);
+      try {
+        const plainBuffer = await cryptoApi.subtle.decrypt(
+          { name: "AES-GCM", iv: nonce, additionalData: aad },
+          chunkKey,
+          framed.subarray(4)
+        );
+        return new Uint8Array(plainBuffer);
+      } catch (_) {
+        throw new Error(
+          "File decryption failed. Check that the three colors, passphrase, Prism Card, and passkey verification match the container and it has not been modified."
+        );
+      }
+    }
+  };
+}
+
+async function encryptFileContainerV5(fileBytes, filename, mimeType, colors, options = {}) {
+  const rawBytes = toUint8Array(fileBytes);
+  if (rawBytes.length > MAX_STREAM_FILE_BYTES) {
+    throw new Error("File exceeds the supported size limit of " + MAX_STREAM_FILE_BYTES + " bytes.");
+  }
+  const encryptor = await createFileEncryptorV5(colors, options);
+  const chunkSize = encryptor.chunkSize;
+  const chunkCount = Math.max(1, Math.ceil(rawBytes.length / chunkSize));
+  if (chunkCount > MAX_FILE_CHUNKS) {
+    throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+  }
+  const metadata = buildFileMetadata(filename, mimeType, options.title);
+  const metadataBytes = encodeFileMetadata(metadata);
+  const parts = [
+    encryptor.headerBytes,
+    await encryptor.encryptRecord("meta", 0, false, metadataBytes)
+  ];
+  for (let index = 0; index < chunkCount; index += 1) {
+    const start = index * chunkSize;
+    const chunk = rawBytes.subarray(start, Math.min(rawBytes.length, start + chunkSize));
+    parts.push(await encryptor.encryptRecord("data", index, index === chunkCount - 1, chunk));
+  }
+  return concatUint8Arrays(parts);
+}
+
+async function decryptFileContainerV5(containerBytes, colors, options = {}) {
+  const bytes = toUint8Array(containerBytes);
+  const { header, headerLength } = parseFileHeaderV5(bytes);
+  const decryptor = await createFileDecryptorV5(header, colors, options);
+  const totalLength = bytes.length;
+  let offset = headerLength;
+  if (offset + 4 + 16 > totalLength) {
+    throw new Error("Invalid tri-color file container.");
+  }
+  const metaLength = readUint32BigEndian(bytes, offset);
+  if (
+    metaLength < 16 ||
+    metaLength > MAX_FILE_METADATA_BYTES + 16 ||
+    offset + 4 + metaLength > totalLength
+  ) {
+    throw new Error("Invalid tri-color file metadata record length.");
+  }
+  if (offset + 4 + metaLength === totalLength) {
+    throw new Error("Invalid tri-color file container: missing data record.");
+  }
+  const metaPlain = await decryptor.decryptRecord(
+    "meta",
+    0,
+    false,
+    bytes.subarray(offset, offset + 4 + metaLength)
+  );
+  offset += 4 + metaLength;
+  let parsedMetadata;
+  try {
+    parsedMetadata = JSON.parse(TEXT_DECODER.decode(metaPlain));
+  } catch (_) {
+    throw new Error("Invalid decrypted file metadata JSON.");
+  }
+  const metadata = validateFileMetadata(parsedMetadata);
+  const dataChunks = [];
+  let totalDataBytes = 0;
+  for (let index = 0; index < MAX_FILE_CHUNKS; index += 1) {
+    if (offset + 4 > totalLength) {
+      throw new Error("Invalid tri-color file container: missing final data record.");
+    }
+    const recordLength = readUint32BigEndian(bytes, offset);
+    if (
+      recordLength < 16 ||
+      recordLength > header.chunkSize + 16 ||
+      offset + 4 + recordLength > totalLength
+    ) {
+      throw new Error("Invalid tri-color file record length.");
+    }
+    const isFinal = offset + 4 + recordLength === totalLength;
+    const framed = bytes.subarray(offset, offset + 4 + recordLength);
+    const chunkPlain = await decryptor.decryptRecord("data", index, isFinal, framed);
+    dataChunks.push(chunkPlain);
+    totalDataBytes += chunkPlain.length;
+    if (totalDataBytes > MAX_STREAM_FILE_BYTES) {
+      throw new Error("Decrypted file exceeds the supported size limit.");
+    }
+    offset += 4 + recordLength;
+    if (isFinal) {
+      if (offset !== totalLength) {
+        throw new Error("Invalid tri-color file container: trailing data.");
+      }
+      return {
+        header,
+        metadata,
+        data: concatUint8Arrays(dataChunks)
+      };
+    }
+  }
+  throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+}
+
 export async function encryptFileBytes(fileBytes, filename, mimeType, colors, options = {}) {
   const requested = options.version === undefined ? "v3" : options.version;
   if (requested === "v2") {
@@ -4045,6 +5442,9 @@ export async function encryptFileBytes(fileBytes, filename, mimeType, colors, op
   }
   if (requested === "v3") {
     return encryptFileContainerV3(fileBytes, filename, mimeType, colors, options);
+  }
+  if (requested === "v5") {
+    return encryptFileContainerV5(fileBytes, filename, mimeType, colors, options);
   }
   throw new Error("Unsupported file container version: " + options.version);
 }
@@ -4056,6 +5456,9 @@ export async function decryptFileBytes(containerBytes, colors, options = {}) {
   }
   if (hasMagicPrefix(bytes, FILE_MAGIC_BYTES_V3)) {
     return decryptFileContainerV3(bytes, colors, options);
+  }
+  if (hasMagicPrefix(bytes, FILE_MAGIC_BYTES_V5)) {
+    return decryptFileContainerV5(bytes, colors, options);
   }
   throw new Error("Invalid tri-color file container magic.");
 }

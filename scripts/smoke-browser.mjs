@@ -107,7 +107,9 @@ function startServer() {
       if (match && !settled) {
         settled = true;
         clearTimeout(timer);
-        resolve({ child, url: "http://127.0.0.1:" + match[1] + "/" });
+        // WebAuthn requires a valid RP ID domain: localhost works (127.0.0.1 is rejected
+        // with "SecurityError: This is an invalid domain"). Chrome maps localhost to 127.0.0.1.
+        resolve({ child, url: "http://localhost:" + match[1] + "/" });
       }
     });
     child.stderr.on("data", (chunk) => { output += chunk.toString("utf8"); });
@@ -192,7 +194,8 @@ class CdpClient {
     const response = await this.send("Runtime.evaluate", {
       expression,
       awaitPromise: true,
-      returnByValue: true
+      returnByValue: true,
+      userGesture: true
     });
     if (response.exceptionDetails) {
       const details = response.exceptionDetails;
@@ -246,6 +249,7 @@ try {
     "--mute-audio",
     "--hide-scrollbars",
     "--window-size=1440,1200",
+    "--host-resolver-rules=MAP localhost 127.0.0.1",
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=" + debugPort,
     "--user-data-dir=" + profileDir,
@@ -304,6 +308,21 @@ try {
     'document.readyState === "complete" && !!document.getElementById("singleEncryptBtn") && document.getElementById("mixLabel").textContent !== "#555555"',
     "app initialization"
   );
+  await cdp.send("WebAuthn.enable", { enableUI: false });
+  const virtualAuthenticator = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      hasPrf: true
+    }
+  });
+  if (!virtualAuthenticator || !virtualAuthenticator.authenticatorId) {
+    throw new Error("Could not register the WebAuthn virtual authenticator.");
+  }
+  transcript.push("WebAuthn virtual authenticator (ctap2/internal, PRF enabled) attached to " + appUrl);
 
   const expectSuccess = async (statusId, label, timeoutMs = 60000) => {
     const statusLiteral = JSON.stringify(statusId);
@@ -346,6 +365,24 @@ try {
       "quorumDecryptSource", "quorumDecryptFile", "quorumParseBtn", "quorumDecryptMeta",
       "quorumDecryptRows", "quorumDecryptBtn", "quorumDecryptStatus", "quorumDecryptOutput"
     ].every((id) => !!document.getElementById(id));
+    const v5Ids = [
+      "singlePasskeyFields", "singlePasskeyGate", "singlePasskeyActions", "v5PasskeyDownloadBtn",
+      "passkeyDecryptRow", "passkeyDecryptBtn", "passkeyDecryptNote",
+      "fileHumanGate", "filePasskeyGate", "filePasskeyRow", "filePasskeyActions", "filePasskeyDownloadBtn"
+    ].every((id) => !!document.getElementById(id));
+    const v5Init = {
+      singlePasskeyType: document.getElementById("singlePasskeyGate").type,
+      singlePasskeyDisabled: document.getElementById("singlePasskeyGate").disabled,
+      singlePasskeyHidden: document.getElementById("singlePasskeyFields").classList.contains("hidden"),
+      singlePasskeyDownloadHidden: document.getElementById("singlePasskeyActions").classList.contains("hidden"),
+      passkeyDecryptHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+      passkeyDecryptNoteHidden: document.getElementById("passkeyDecryptNote").classList.contains("hidden"),
+      passkeyDecryptDisabled: document.getElementById("passkeyDecryptBtn").disabled,
+      fileHumanGateType: document.getElementById("fileHumanGate").type,
+      filePasskeyDisabled: document.getElementById("filePasskeyGate").disabled,
+      filePasskeyRowDisabled: document.getElementById("filePasskeyRow").classList.contains("is-disabled"),
+      filePasskeyDownloadHidden: document.getElementById("filePasskeyActions").classList.contains("hidden")
+    };
     return {
       tabs,
       fileInputs,
@@ -363,7 +400,9 @@ try {
       quorumInitRows: document.querySelectorAll("#quorumParticipants .quorum-participant-row").length,
       quorumInitThreshold: document.getElementById("quorumThreshold").value,
       quorumInitMax: document.getElementById("quorumThreshold").max,
-      singleHumanGateType: document.getElementById("singleHumanGate").type
+      singleHumanGateType: document.getElementById("singleHumanGate").type,
+      v5Ids,
+      v5Init
     };
   })()`);
   if (JSON.stringify(interactiveCheck.tabs) !== JSON.stringify(["single", "batch", "decrypt", "file", "rotate", "human"])) {
@@ -403,7 +442,26 @@ try {
   ) {
     throw new Error("Human Wall panel did not initialize as expected: " + JSON.stringify(interactiveCheck).slice(0, 400));
   }
-  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; jsQR loaded");
+  if (!interactiveCheck.v5Ids) {
+    throw new Error("v5 passkey controls are missing from index.html.");
+  }
+  const v5Init = interactiveCheck.v5Init;
+  if (
+    v5Init.singlePasskeyType !== "checkbox" ||
+    !v5Init.singlePasskeyDisabled ||
+    !v5Init.singlePasskeyHidden ||
+    !v5Init.singlePasskeyDownloadHidden ||
+    !v5Init.passkeyDecryptHidden ||
+    !v5Init.passkeyDecryptNoteHidden ||
+    !v5Init.passkeyDecryptDisabled ||
+    v5Init.fileHumanGateType !== "checkbox" ||
+    !v5Init.filePasskeyDisabled ||
+    !v5Init.filePasskeyRowDisabled ||
+    !v5Init.filePasskeyDownloadHidden
+  ) {
+    throw new Error("v5 passkey controls did not start disabled/hidden: " + JSON.stringify(v5Init));
+  }
+  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; v5 passkey controls present and initially gated; jsQR loaded");
 
   // Intercept downloads (capture Blob objects and anchor names instead of writing files).
   await cdp.evaluate(`(() => {
@@ -1558,6 +1616,644 @@ try {
   );
   transcript.push("v4 scope: batch stays v3 with single gate checked, and migrate/rotate rejects v4 packets OK");
 
+  // --- v5 Human Wall 2.0: real WebAuthn PRF through the CDP virtual authenticator.
+  const v5Ui = await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("single");
+    smoke.setChecked("singleHumanGate", false);
+    const passkeyDisabledWhenOff = document.getElementById("singlePasskeyGate").disabled;
+    const fieldsHiddenWhenOff = document.getElementById("singlePasskeyFields").classList.contains("hidden");
+    const checkedAfterOff = document.getElementById("singlePasskeyGate").checked;
+    smoke.setChecked("singleHumanGate", true);
+    const passkeyEnabled = !document.getElementById("singlePasskeyGate").disabled;
+    const fieldsVisible = !document.getElementById("singlePasskeyFields").classList.contains("hidden");
+    smoke.setChecked("singlePasskeyGate", true);
+    return {
+      passkeyDisabledWhenOff,
+      fieldsHiddenWhenOff,
+      checkedAfterOff,
+      passkeyEnabled,
+      fieldsVisible,
+      passkeyChecked: document.getElementById("singlePasskeyGate").checked,
+      buttonLabel: document.getElementById("singleEncryptBtn").textContent,
+      passkeyRowLabel: document.getElementById("singlePasskeyGate").closest("label").textContent,
+      passkeyNote: document.querySelector("#singlePasskeyFields .passkey-note").textContent,
+      filePasskeyDisabled: document.getElementById("filePasskeyGate").disabled,
+      filePasskeyChecked: document.getElementById("filePasskeyGate").checked,
+      passkeyDownloadHidden: document.getElementById("singlePasskeyActions").classList.contains("hidden"),
+      passkeyDecryptHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden")
+    };
+  })()`);
+  if (
+    !v5Ui.passkeyDisabledWhenOff || !v5Ui.fieldsHiddenWhenOff || v5Ui.checkedAfterOff ||
+    !v5Ui.passkeyEnabled || !v5Ui.fieldsVisible || !v5Ui.passkeyChecked ||
+    !/v5/.test(v5Ui.buttonLabel) || !/Passkey/i.test(v5Ui.buttonLabel) ||
+    !/WebAuthn PRF/i.test(v5Ui.passkeyRowLabel) || !/Prism Card/i.test(v5Ui.passkeyRowLabel) ||
+    !/WebAuthn/.test(v5Ui.passkeyNote) || !/rpId|RP ID/i.test(v5Ui.passkeyNote) ||
+    !v5Ui.filePasskeyDisabled || v5Ui.filePasskeyChecked ||
+    !v5Ui.passkeyDownloadHidden || !v5Ui.passkeyDecryptHidden
+  ) {
+    throw new Error("v5 passkey controls did not toggle as expected: " + JSON.stringify(v5Ui).slice(0, 600));
+  }
+
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("keyKdf", "argon2id");
+    smoke.setValue("keyPassphrase", "v5-pass-1");
+    smoke.setValue("keyHexA", "#FF0033");
+    smoke.setValue("keyHexB", "#00C853");
+    smoke.setValue("keyHexC", "#2979FF");
+    smoke.clickTab("single");
+    smoke.setChecked("singleHumanGate", true);
+    smoke.setChecked("singlePasskeyGate", true);
+    smoke.setValue("singleTitle", "Smoke v5 Passkey Single");
+    smoke.setValue("singlePlain", "浏览器冒烟测试 · v5 passkey secret");
+    document.getElementById("singleEncryptBtn").click();
+  })()`);
+  await expectSuccess("singleStatus", "v5 single passkey encryption", 120000);
+  const v5SingleInfo = await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const packet = JSON.parse(document.getElementById("singlePacketOutput").value);
+    return {
+      packet,
+      serialized: document.getElementById("singlePacketOutput").value,
+      status: document.getElementById("singleStatus").textContent,
+      buttonLabel: document.getElementById("singleEncryptBtn").textContent,
+      decryptInputMatches: document.getElementById("decryptInput").value === document.getElementById("singlePacketOutput").value,
+      passkeyRowVisible: !document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+      passkeyNote: document.getElementById("passkeyDecryptNote").textContent,
+      passkeyNoteDanger: document.getElementById("passkeyDecryptNote").classList.contains("is-danger"),
+      passkeyButtonDisabled: document.getElementById("passkeyDecryptBtn").disabled,
+      downloadVisible: !document.getElementById("singlePasskeyActions").classList.contains("hidden"),
+      downloadDisabled: document.getElementById("v5PasskeyDownloadBtn").disabled
+    };
+  })()`);
+  const v5Single = v5SingleInfo.packet;
+  const v5Share = v5Single.gate && v5Single.gate.shares ? v5Single.gate.shares[0] : {};
+  if (
+    v5Single.version !== "tri-color-cipher/v5" ||
+    !v5Single.gate ||
+    v5Single.gate.schema !== "prism-seal-human-gate/v2" ||
+    v5Single.gate.threshold !== 1 ||
+    v5Single.gate.total !== 1 ||
+    v5Single.gate.shares.length !== 1 ||
+    !v5Share.passkey ||
+    !/^[A-Za-z0-9_-]{8,1366}$/.test(v5Share.passkey.credentialId || "") ||
+    v5Share.passkey.rpId !== "localhost" ||
+    !v5Share.passkey.salt ||
+    v5Share.kdf.name !== "argon2id" ||
+    v5Share.hasPassphrase !== true ||
+    v5SingleInfo.serialized.includes("浏览器冒烟测试 · v5 passkey secret") ||
+    v5SingleInfo.serialized.includes("v5-pass-1") ||
+    v5SingleInfo.serialized.includes(cards[0].code) ||
+    !/v5/.test(v5SingleInfo.status) || !/passkey/i.test(v5SingleInfo.status) ||
+    !v5SingleInfo.status.includes(cards[0].id) ||
+    !v5SingleInfo.decryptInputMatches ||
+    !v5SingleInfo.passkeyRowVisible || v5SingleInfo.passkeyNoteDanger || v5SingleInfo.passkeyButtonDisabled ||
+    !/passkey/i.test(v5SingleInfo.passkeyNote) || !/localhost/.test(v5SingleInfo.passkeyNote) ||
+    !v5SingleInfo.downloadVisible || v5SingleInfo.downloadDisabled ||
+    !/v5/.test(v5SingleInfo.buttonLabel) || !/Passkey/i.test(v5SingleInfo.buttonLabel)
+  ) {
+    throw new Error("Unexpected v5 single passkey packet/UI: " + JSON.stringify(v5SingleInfo).slice(0, 900));
+  }
+
+  await cdp.evaluate('document.getElementById("v5PasskeyDownloadBtn").click()');
+  const v5PasskeyFile = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const parsed = JSON.parse(await smoke.lastBlob.text());
+    return {
+      parsed,
+      name: smoke.lastDownload ? smoke.lastDownload.name : "",
+      status: document.getElementById("singleStatus").textContent,
+      saltBytes: atob(parsed.salt).length,
+      prfBytes: atob(parsed.prf).length
+    };
+  })()`);
+  if (
+    !v5PasskeyFile.name.endsWith(".json") ||
+    Object.keys(v5PasskeyFile.parsed).sort().join(",") !== "credentialId,prf,rpId,salt" ||
+    v5PasskeyFile.parsed.credentialId !== v5Share.passkey.credentialId ||
+    v5PasskeyFile.parsed.salt !== v5Share.passkey.salt ||
+    v5PasskeyFile.parsed.rpId !== "localhost" ||
+    v5PasskeyFile.saltBytes !== 32 ||
+    v5PasskeyFile.prfBytes !== 32 ||
+    !/WARNING/.test(v5PasskeyFile.status) || !/PRF secret/i.test(v5PasskeyFile.status) ||
+    v5SingleInfo.serialized.includes(v5PasskeyFile.parsed.prf)
+  ) {
+    throw new Error("v5 passkey JSON download invalid: " + JSON.stringify(v5PasskeyFile).slice(0, 600));
+  }
+  const v5Auto = await cdp.evaluate(`(async () => {
+    window.__smoke.clickTab("decrypt");
+    document.getElementById("decryptBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const s = document.getElementById("decryptStatus");
+    return {
+      tone: s.dataset.tone,
+      text: s.textContent,
+      outputHidden: document.getElementById("decryptOutput").classList.contains("hidden"),
+      buttonVisible: !document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+      buttonDisabled: document.getElementById("passkeyDecryptBtn").disabled
+    };
+  })()`);
+  if (
+    v5Auto.tone !== "" || !/Passkey verification required/.test(v5Auto.text) ||
+    !/使用 Passkey 验证并解密/.test(v5Auto.text) ||
+    !v5Auto.outputHidden || !v5Auto.buttonVisible || v5Auto.buttonDisabled
+  ) {
+    throw new Error("Auto-decrypt of a v5 passkey packet did not prompt cleanly: " + JSON.stringify(v5Auto).slice(0, 500));
+  }
+
+  await cdp.evaluate('document.getElementById("passkeyDecryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "success" && document.getElementById("decryptOutput").textContent === "浏览器冒烟测试 · v5 passkey secret"',
+    "v5 single passkey decryption via WebAuthn",
+    120000
+  );
+  const v5DecryptStatus = await cdp.evaluate('document.getElementById("decryptStatus").textContent');
+  if (
+    !/v5/.test(v5DecryptStatus) || !/WebAuthn PRF verified/.test(v5DecryptStatus) ||
+    !v5DecryptStatus.includes(cards[0].id)
+  ) {
+    throw new Error("Unexpected v5 passkey decrypt status: " + v5DecryptStatus);
+  }
+
+  // Missing Prism Card must be rejected before any WebAuthn ceremony starts.
+  await cdp.evaluate(`(() => {
+    document.getElementById("cardClearBtn").click();
+    document.getElementById("passkeyDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /Prism Card is required/.test(document.getElementById("decryptStatus").textContent)',
+    "v5 single passkey missing Prism Card rejection",
+    30000
+  );
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(cards[0].code)});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await expectSuccess("cardStatus", "restore Prism Card after missing-card v5 test", 30000);
+
+  // A passkey bound to another origin (rpId example.test) must fail with clear origin guidance.
+  const foreignCredentialId = Buffer.from("foreign-origin-credential").toString("base64url");
+  const foreignSalt = Buffer.alloc(32, 5).toString("base64");
+  const foreignPrf = Buffer.alloc(32, 6).toString("base64");
+  await cdp.evaluate(`(async () => {
+    const core = await import("./shared/tri-color-core.js");
+    const colors = ["#FF0033", "#00C853", "#2979FF"];
+    window.__smoke.foreignOriginJson = JSON.stringify(await core.encryptPacket("foreign-origin secret", "Foreign Origin v5", colors, {
+      version: "v5",
+      cardCode: ${JSON.stringify(cards[0].code)},
+      passphrase: "v5-pass-1",
+      kdf: "pbkdf2",
+      iterations: 600000,
+      passkey: {
+        credentialId: ${JSON.stringify(foreignCredentialId)},
+        salt: ${JSON.stringify(foreignSalt)},
+        rpId: "example.test",
+        prf: ${JSON.stringify(foreignPrf)}
+      }
+    }), null, 2);
+  })()`);
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("decryptInput", smoke.foreignOriginJson);
+    document.getElementById("decryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /Passkey origin mismatch/.test(document.getElementById("decryptStatus").textContent) && document.getElementById("decryptStatus").textContent.includes("example.test") && document.getElementById("decryptStatus").textContent.includes("localhost")',
+    "v5 passkey origin mismatch rejection",
+    30000
+  );
+  const v5ForeignUi = await cdp.evaluate(`(() => {
+    const note = document.getElementById("passkeyDecryptNote");
+    return {
+      note: note.textContent,
+      noteVisible: !note.classList.contains("hidden"),
+      noteDanger: note.classList.contains("is-danger"),
+      buttonVisible: !document.getElementById("passkeyDecryptRow").classList.contains("hidden")
+    };
+  })()`);
+  if (
+    !v5ForeignUi.noteVisible || !v5ForeignUi.noteDanger || !v5ForeignUi.buttonVisible ||
+    !/Origin mismatch/.test(v5ForeignUi.note) || !/example\.test/.test(v5ForeignUi.note)
+  ) {
+    throw new Error("Origin mismatch note was not shown clearly: " + JSON.stringify(v5ForeignUi).slice(0, 500));
+  }
+  await cdp.evaluate('document.getElementById("passkeyDecryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /Passkey decryption failed: Passkey origin mismatch/.test(document.getElementById("decryptStatus").textContent) && document.getElementById("decryptStatus").textContent.includes("example.test")',
+    "v5 passkey button origin mismatch rejection",
+    30000
+  );
+
+  // The passkey button stays hidden for v4 and for v5 packets without a passkey.
+  await cdp.evaluate(`(() => {
+    window.__smoke.setValue("decryptInput", ${JSON.stringify(JSON.stringify(v5Single, null, 2))});
+  })()`);
+  const v5Restored = await cdp.evaluate(`(() => ({
+    buttonVisible: !document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+    noteDanger: document.getElementById("passkeyDecryptNote").classList.contains("is-danger"),
+    noteHidden: document.getElementById("passkeyDecryptNote").classList.contains("hidden")
+  }))()`);
+  if (!v5Restored.buttonVisible || v5Restored.noteDanger || v5Restored.noteHidden) {
+    throw new Error("v5 passkey decrypt controls were not restored: " + JSON.stringify(v5Restored));
+  }
+  await cdp.evaluate(`(() => {
+    window.__smoke.setValue("decryptInput", ${JSON.stringify(JSON.stringify(v4Single, null, 2))});
+  })()`);
+  const v4PasskeyHidden = await cdp.evaluate(`(() => ({
+    rowHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+    noteHidden: document.getElementById("passkeyDecryptNote").classList.contains("hidden"),
+    buttonDisabled: document.getElementById("passkeyDecryptBtn").disabled
+  }))()`);
+  if (!v4PasskeyHidden.rowHidden || !v4PasskeyHidden.noteHidden || !v4PasskeyHidden.buttonDisabled) {
+    throw new Error("Passkey controls must stay hidden for v4 packets: " + JSON.stringify(v4PasskeyHidden));
+  }
+
+  await cdp.evaluate(`(async () => {
+    const core = await import("./shared/tri-color-core.js");
+    const colors = ["#FF0033", "#00C853", "#2979FF"];
+    const smoke = window.__smoke;
+    smoke.v5CardOnly = await core.encryptPacket("v5 card only secret", "V5 Card Only", colors, {
+      version: "v5",
+      cardCode: ${JSON.stringify(cards[0].code)},
+      passphrase: "v5-pass-1",
+      kdf: "pbkdf2",
+      iterations: 600000
+    });
+    smoke.setValue("decryptInput", JSON.stringify(smoke.v5CardOnly, null, 2));
+  })()`);
+  const v5CardOnlyUi = await cdp.evaluate(`(() => ({
+    rowHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+    noteHidden: document.getElementById("passkeyDecryptNote").classList.contains("hidden")
+  }))()`);
+  if (!v5CardOnlyUi.rowHidden || !v5CardOnlyUi.noteHidden) {
+    throw new Error("v5 card-only packets without a passkey must not show the passkey button: " + JSON.stringify(v5CardOnlyUi));
+  }
+  await cdp.evaluate('document.getElementById("decryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "success" && document.getElementById("decryptOutput").textContent === "v5 card only secret" && /v5 Human Wall 2.0 packet decrypted successfully/.test(document.getElementById("decryptStatus").textContent)',
+    "v5 card-only packet decryption",
+    60000
+  );
+
+  // Re-run the passkey assertion on the real v5 packet.
+  await cdp.evaluate(`(() => {
+    window.__smoke.setValue("decryptInput", ${JSON.stringify(JSON.stringify(v5Single, null, 2))});
+  })()`);
+  await cdp.evaluate('document.getElementById("passkeyDecryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "success" && document.getElementById("decryptOutput").textContent === "浏览器冒烟测试 · v5 passkey secret"',
+    "v5 single passkey re-decryption",
+    120000
+  );
+
+  // v5 quorum packets with passkey shares: clear CLI / exported-page guidance.
+  await cdp.evaluate(`(async () => {
+    const core = await import("./shared/tri-color-core.js");
+    const colors = ["#FF0033", "#00C853", "#2979FF"];
+    const other = ["#112233", "#445566", "#778899"];
+    const pkA = {
+      credentialId: ${JSON.stringify(Buffer.from("v5-quorum-cred-a").toString("base64url"))},
+      salt: ${JSON.stringify(Buffer.alloc(32, 1).toString("base64"))},
+      rpId: "localhost",
+      prf: ${JSON.stringify(Buffer.alloc(32, 2).toString("base64"))}
+    };
+    const pkB = {
+      credentialId: ${JSON.stringify(Buffer.from("v5-quorum-cred-b").toString("base64url"))},
+      salt: ${JSON.stringify(Buffer.alloc(32, 3).toString("base64"))},
+      rpId: "localhost",
+      prf: ${JSON.stringify(Buffer.alloc(32, 4).toString("base64"))}
+    };
+    window.__smoke.v5QuorumJson = JSON.stringify(await core.encryptQuorumPacketV5("v5 quorum secret", "V5 Quorum 2 of 2", [
+      { label: "Alice", colors, passphrase: "qpass-a", cardCode: ${JSON.stringify(cards[0].code)}, passkey: pkA },
+      { label: "Bob", colors: other, passphrase: "", cardCode: ${JSON.stringify(cards[1].code)}, passkey: pkB }
+    ], { threshold: 2, kdf: "pbkdf2", iterations: 600000 }), null, 2);
+    window.__smoke.setValue("decryptInput", window.__smoke.v5QuorumJson);
+  })()`);
+  const v5QuorumUi = await cdp.evaluate(`(() => ({
+    rowHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+    noteHidden: document.getElementById("passkeyDecryptNote").classList.contains("hidden"),
+    note: document.getElementById("passkeyDecryptNote").textContent
+  }))()`);
+  if (
+    !v5QuorumUi.rowHidden || v5QuorumUi.noteHidden ||
+    !/v5 multi-human quorum packet/.test(v5QuorumUi.note) ||
+    !/--credential-file/.test(v5QuorumUi.note) || !/PRF output/.test(v5QuorumUi.note) ||
+    !/passkeyFile/.test(v5QuorumUi.note)
+  ) {
+    throw new Error("v5 quorum guidance was not shown: " + JSON.stringify(v5QuorumUi).slice(0, 500));
+  }
+  await cdp.evaluate('document.getElementById("decryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /v5 multi-human quorum packet/.test(document.getElementById("decryptStatus").textContent) && /--credential-file/.test(document.getElementById("decryptStatus").textContent)',
+    "v5 quorum packet guidance from decrypt panel",
+    30000
+  );
+  transcript.push("v5 single passkey packet (real WebAuthn PRF create+get) encrypt/decrypt OK; passkey JSON download OK; missing Prism Card, origin mismatch and v4/v5-card-only button states OK; v5 quorum CLI/HTML guidance OK");
+
+  // --- v5 streaming file with Prism Card + real WebAuthn PRF passkey.
+  const fileGateUi = await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("file");
+    smoke.setChecked("fileHumanGate", false);
+    const passkeyDisabledOff = document.getElementById("filePasskeyGate").disabled;
+    const passkeyCheckedOff = document.getElementById("filePasskeyGate").checked;
+    const rowDisabledOff = document.getElementById("filePasskeyRow").classList.contains("is-disabled");
+    smoke.setChecked("fileHumanGate", true);
+    return {
+      passkeyDisabledOff,
+      passkeyCheckedOff,
+      rowDisabledOff,
+      passkeyDisabledOn: document.getElementById("filePasskeyGate").disabled,
+      humanChecked: document.getElementById("fileHumanGate").checked,
+      passkeyChecked: document.getElementById("filePasskeyGate").checked
+    };
+  })()`);
+  if (
+    !fileGateUi.passkeyDisabledOff || fileGateUi.passkeyCheckedOff || !fileGateUi.rowDisabledOff ||
+    fileGateUi.passkeyDisabledOn || !fileGateUi.humanChecked || fileGateUi.passkeyChecked
+  ) {
+    throw new Error("v5 file human-gate controls did not toggle as expected: " + JSON.stringify(fileGateUi));
+  }
+
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("keyKdf", "argon2id");
+    smoke.setValue("keyPassphrase", "v5-file-pass");
+    smoke.setValue("keyHexA", "#FF0033");
+    smoke.setValue("keyHexB", "#00C853");
+    smoke.setValue("keyHexC", "#2979FF");
+    smoke.clickTab("file");
+    const total = 2 * 1024 * 1024 + 333;
+    const original = new Uint8Array(total);
+    for (let i = 0; i < total; i += 1) {
+      original[i] = (i * 17 + ((i >> 8) * 5)) & 255;
+    }
+    smoke.v5Original = original;
+    const file = new File([original], "smoke-v5-file-密.bin", { type: "application/octet-stream" });
+    smoke.v5EncSliceSizes = [];
+    const rawSlice = file.slice.bind(file);
+    file.slice = function (start, end, type) {
+      const s = start || 0;
+      const e = end === undefined ? file.size : end;
+      smoke.v5EncSliceSizes.push(e - s);
+      return rawSlice(start, end, type);
+    };
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("filePlainInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    // Missing Prism Card must be rejected before any WebAuthn ceremony starts.
+    document.getElementById("cardClearBtn").click();
+    document.getElementById("fileEncryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("fileStatus").dataset.tone === "danger" && /human-gated files require an active Prism Card/.test(document.getElementById("fileStatus").textContent)',
+    "v5 file encryption missing Prism Card rejection",
+    30000
+  );
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(cards[0].code)});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await expectSuccess("cardStatus", "restore Prism Card for v5 file test", 30000);
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("file");
+    smoke.setChecked("fileHumanGate", true);
+    smoke.setChecked("filePasskeyGate", true);
+    smoke.lastBlob = null;
+    document.getElementById("fileEncryptBtn").click();
+  })()`);
+  await expectSuccess("fileStatus", "v5 passkey file encryption", 180000);
+  const v5FileEncInfo = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const container = new Uint8Array(await smoke.lastBlob.arrayBuffer());
+    smoke.v5Container = container;
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", smoke.v5Original)));
+    const magicBytes = new TextEncoder().encode("PRISMSEALFILEv5\\n");
+    const magic = new TextDecoder().decode(container.slice(0, magicBytes.length));
+    const headerLen = new DataView(container.buffer, container.byteOffset + magicBytes.length, 4).getUint32(0, false);
+    const header = JSON.parse(new TextDecoder().decode(container.slice(magicBytes.length + 4, magicBytes.length + 4 + headerLen)));
+    return {
+      magic,
+      containerSize: container.length,
+      sliceSizes: smoke.v5EncSliceSizes.slice(),
+      status: document.getElementById("fileStatus").textContent,
+      digest,
+      header,
+      passkeyDownloadVisible: !document.getElementById("filePasskeyActions").classList.contains("hidden"),
+      passkeyDownloadDisabled: document.getElementById("filePasskeyDownloadBtn").disabled
+    };
+  })()`);
+  const v5FileShare = v5FileEncInfo.header.gate.shares[0];
+  if (
+    v5FileEncInfo.magic !== "PRISMSEALFILEv5\n" ||
+    v5FileEncInfo.header.version !== "tri-color-file/v5" ||
+    v5FileEncInfo.header.gate.schema !== "prism-seal-human-gate/v2" ||
+    v5FileEncInfo.header.gate.threshold !== 1 ||
+    v5FileEncInfo.header.gate.total !== 1 ||
+    v5FileEncInfo.header.gate.shares.length !== 1 ||
+    !v5FileShare.passkey || v5FileShare.passkey.rpId !== "localhost" ||
+    v5FileShare.kdf.name !== "argon2id" || v5FileShare.hasPassphrase !== true ||
+    JSON.stringify(v5FileEncInfo.sliceSizes) !== JSON.stringify([1048576, 1048576, 333]) ||
+    !/v5 streaming container/.test(v5FileEncInfo.status) ||
+    !/3 chunk\(s\)/.test(v5FileEncInfo.status) ||
+    !v5FileEncInfo.status.includes("smoke-v5-file-密.bin.pseal") ||
+    !v5FileEncInfo.status.includes(cards[0].id) ||
+    !/passkey PRF verified/.test(v5FileEncInfo.status) ||
+    !v5FileEncInfo.passkeyDownloadVisible || v5FileEncInfo.passkeyDownloadDisabled
+  ) {
+    throw new Error("Unexpected v5 file encryption: " + JSON.stringify(v5FileEncInfo).slice(0, 900));
+  }
+
+  await cdp.evaluate('document.getElementById("filePasskeyDownloadBtn").click()');
+  const v5FilePasskeyFile = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const parsed = JSON.parse(await smoke.lastBlob.text());
+    return {
+      parsed,
+      name: smoke.lastDownload ? smoke.lastDownload.name : "",
+      status: document.getElementById("fileStatus").textContent,
+      saltBytes: atob(parsed.salt).length,
+      prfBytes: atob(parsed.prf).length,
+      containerContainsPrf: new TextDecoder("latin1").decode(smoke.v5Container).includes(parsed.prf)
+    };
+  })()`);
+  if (
+    !v5FilePasskeyFile.name.endsWith(".json") ||
+    Object.keys(v5FilePasskeyFile.parsed).sort().join(",") !== "credentialId,prf,rpId,salt" ||
+    v5FilePasskeyFile.parsed.credentialId !== v5FileShare.passkey.credentialId ||
+    v5FilePasskeyFile.parsed.salt !== v5FileShare.passkey.salt ||
+    v5FilePasskeyFile.parsed.rpId !== "localhost" ||
+    v5FilePasskeyFile.saltBytes !== 32 || v5FilePasskeyFile.prfBytes !== 32 ||
+    v5FilePasskeyFile.containerContainsPrf ||
+    !/WARNING/.test(v5FilePasskeyFile.status) || !/PRF secret/.test(v5FilePasskeyFile.status)
+  ) {
+    throw new Error("v5 file passkey JSON download invalid: " + JSON.stringify(v5FilePasskeyFile).slice(0, 600));
+  }
+
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const file = new File([smoke.v5Container], "smoke-v5-file-密.bin.pseal", { type: "application/octet-stream" });
+    smoke.v5DecSliceSizes = [];
+    const rawSlice = file.slice.bind(file);
+    file.slice = function (start, end, type) {
+      const s = start || 0;
+      const e = end === undefined ? file.size : end;
+      smoke.v5DecSliceSizes.push(e - s);
+      return rawSlice(start, end, type);
+    };
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("fileCipherInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    smoke.lastBlob = null;
+    document.getElementById("fileDecryptBtn").click();
+  })()`);
+  await expectSuccess("fileStatus", "v5 passkey file decryption", 180000);
+  const v5FileDecInfo = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const bytes = new Uint8Array(await smoke.lastBlob.arrayBuffer());
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    return {
+      plainSize: bytes.length,
+      digest,
+      sliceSizes: smoke.v5DecSliceSizes.slice(),
+      status: document.getElementById("fileStatus").textContent,
+      downloadName: smoke.lastDownload ? smoke.lastDownload.name : ""
+    };
+  })()`);
+  if (
+    v5FileDecInfo.plainSize !== 2 * 1024 * 1024 + 333 ||
+    JSON.stringify(v5FileDecInfo.digest) !== JSON.stringify(v5FileEncInfo.digest) ||
+    v5FileDecInfo.sliceSizes.length < 7 ||
+    Math.max(...v5FileDecInfo.sliceSizes) > 1048576 + 20 ||
+    !/v5 streaming/.test(v5FileDecInfo.status) ||
+    !/3 chunk\(s\)/.test(v5FileDecInfo.status) ||
+    !/passkey PRF verified/.test(v5FileDecInfo.status) ||
+    !v5FileDecInfo.status.includes("Decrypted smoke-v5-file-密.bin") ||
+    v5FileDecInfo.downloadName !== "smoke-v5-file-密.bin"
+  ) {
+    throw new Error("Unexpected v5 file decryption: " + JSON.stringify(v5FileDecInfo).slice(0, 700));
+  }
+
+  // Missing Prism Card on v5 file decrypt fails before WebAuthn.
+  await cdp.evaluate(`(() => {
+    document.getElementById("cardClearBtn").click();
+    document.getElementById("fileDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("fileStatus").dataset.tone === "danger" && /A Prism Card is required to decrypt this v5 file/.test(document.getElementById("fileStatus").textContent)',
+    "v5 file decryption missing Prism Card rejection",
+    30000
+  );
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(cards[0].code)});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await expectSuccess("cardStatus", "restore Prism Card for v5 file error tests", 30000);
+
+  // v5 file whose passkey belongs to another origin must fail with clear guidance.
+  await cdp.evaluate(`(async () => {
+    const core = await import("./shared/tri-color-core.js");
+    const colors = ["#FF0033", "#00C853", "#2979FF"];
+    const foreign = await core.encryptFileBytes(new TextEncoder().encode("foreign v5 file"), "foreign.txt", "text/plain", colors, {
+      version: "v5",
+      cardCode: ${JSON.stringify(cards[0].code)},
+      passphrase: "v5-file-pass",
+      kdf: "pbkdf2",
+      iterations: 600000,
+      passkey: {
+        credentialId: ${JSON.stringify(foreignCredentialId)},
+        salt: ${JSON.stringify(foreignSalt)},
+        rpId: "example.test",
+        prf: ${JSON.stringify(foreignPrf)}
+      }
+    });
+    const file = new File([foreign], "foreign-v5.pseal", { type: "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("fileCipherInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    document.getElementById("fileDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("fileStatus").dataset.tone === "danger" && /Passkey origin mismatch/.test(document.getElementById("fileStatus").textContent) && document.getElementById("fileStatus").textContent.includes("example.test") && document.getElementById("fileStatus").textContent.includes("localhost")',
+    "v5 file passkey origin mismatch rejection",
+    60000
+  );
+
+  // Unchecking the v5 human gate restores the v3 default file path and hides the passkey export.
+  await cdp.evaluate(`(() => {
+    window.__smoke.setChecked("fileHumanGate", false);
+  })()`);
+  const fileGateOff = await cdp.evaluate(`(() => ({
+    passkeyDisabled: document.getElementById("filePasskeyGate").disabled,
+    passkeyChecked: document.getElementById("filePasskeyGate").checked,
+    humanChecked: document.getElementById("fileHumanGate").checked,
+    rowDisabled: document.getElementById("filePasskeyRow").classList.contains("is-disabled")
+  }))()`);
+  if (!fileGateOff.passkeyDisabled || fileGateOff.passkeyChecked || fileGateOff.humanChecked || !fileGateOff.rowDisabled) {
+    throw new Error("v5 file gates were not reset cleanly: " + JSON.stringify(fileGateOff));
+  }
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const file = new File([new TextEncoder().encode("v3 still default after v5 toggles")], "after-v5-v3.txt", { type: "text/plain" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("filePlainInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    smoke.lastBlob = null;
+    document.getElementById("fileEncryptBtn").click();
+  })()`);
+  await expectSuccess("fileStatus", "v3 file encryption after v5 toggles", 120000);
+  const afterV5Enc = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const bytes = new Uint8Array(await smoke.lastBlob.arrayBuffer());
+    smoke.afterV5Container = bytes;
+    return {
+      magic: new TextDecoder().decode(bytes.slice(0, 16)),
+      status: document.getElementById("fileStatus").textContent,
+      passkeyDownloadHidden: document.getElementById("filePasskeyActions").classList.contains("hidden")
+    };
+  })()`);
+  if (
+    afterV5Enc.magic !== "PRISMSEALFILEv3\n" ||
+    !/v3 streaming container/.test(afterV5Enc.status) ||
+    !afterV5Enc.passkeyDownloadHidden
+  ) {
+    throw new Error("v3 file encryption was not restored after unchecking the v5 gate: " + JSON.stringify(afterV5Enc).slice(0, 400));
+  }
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const file = new File([smoke.afterV5Container], "after-v5-v3.txt.pseal", { type: "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("fileCipherInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    smoke.lastBlob = null;
+    document.getElementById("fileDecryptBtn").click();
+  })()`);
+  await expectSuccess("fileStatus", "v3 file decryption after v5 toggles", 120000);
+  const afterV5Dec = await cdp.evaluate(`(async () => ({
+    text: await window.__smoke.lastBlob.text(),
+    status: document.getElementById("fileStatus").textContent
+  }))()`);
+  if (afterV5Dec.text !== "v3 still default after v5 toggles" || !/v3 streaming/.test(afterV5Dec.status)) {
+    throw new Error("v3 file decryption after v5 toggles failed: " + JSON.stringify(afterV5Dec).slice(0, 400));
+  }
+  transcript.push("v5 file passkey encrypt/decrypt OK (real WebAuthn PRF; PRISMSEALFILEv5; 2 MiB + 333 B in 3 chunks; passkey JSON export; missing Prism Card and origin mismatch rejected); v3 default restored when v5 gate is unchecked");
+
   // --- Camera scan in headless (no camera): must surface a danger status and reset controls cleanly.
   await cdp.evaluate(`(async () => {
     window.__smoke.clickTab("human");
@@ -1588,6 +2284,57 @@ try {
   }
   transcript.push("camera scan without a camera handled cleanly (danger status, controls reset, no unhandled rejection)");
 
+  // Optional documentation screenshot: SMOKE_SCREENSHOT=1 writes docs/assets/prismseal-workbench.png
+  // (or SMOKE_SCREENSHOT_PATH overrides the target) from a clean, settled Human Wall view.
+  if (process.env.SMOKE_SCREENSHOT === "1" || process.env.SMOKE_SCREENSHOT_PATH) {
+    const targetPath = process.env.SMOKE_SCREENSHOT_PATH
+      ? path.resolve(rootDir, process.env.SMOKE_SCREENSHOT_PATH)
+      : path.join(rootDir, "docs", "assets", "prismseal-workbench.png");
+    await cdp.evaluate(`(() => {
+      const smoke = window.__smoke;
+      smoke.setValue("keyPassphrase", "");
+      smoke.setValue("keyKdf", "argon2id");
+      smoke.setValue("keyHexA", "#FF0033");
+      smoke.setValue("keyHexB", "#00C853");
+      smoke.setValue("keyHexC", "#2979FF");
+      smoke.setValue("quorumTitle", "PrismSeal 阈值密文");
+      smoke.setValue("quorumPlain", "");
+      smoke.setValue("quorumThreshold", "2");
+      while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length > 2) {
+        const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+        rows[rows.length - 1].querySelector(".quorum-remove-participant").click();
+      }
+      document.querySelectorAll("#quorumParticipants .quorum-participant-row").forEach((row) => {
+        row.querySelector(".quorum-label").value = "";
+        row.querySelector(".quorum-passphrase").value = "";
+        row.querySelectorAll(".quorum-color").forEach((input) => { input.value = ""; });
+        row.querySelector(".quorum-card-code").value = "";
+      });
+      document.getElementById("quorumOutput").value = "";
+      document.getElementById("quorumDownloadJsonBtn").disabled = true;
+      document.getElementById("quorumDownloadHtmlBtn").disabled = true;
+      smoke.clickTab("human");
+      smoke.setValue("cardLabel", "演示卡片 · Demo Card");
+      document.getElementById("cardGenerateBtn").click();
+    })()`);
+    await expectSuccess("cardStatus", "screenshot demo Prism Card generation", 30000);
+    const workspaceTop = await cdp.evaluate(`(() => {
+      const workspace = document.querySelector(".workspace");
+      window.scrollTo(0, Math.round(workspace.getBoundingClientRect().top + window.scrollY));
+      return Math.round(workspace.getBoundingClientRect().top + window.scrollY);
+    })()`);
+    await sleep(400);
+    const shot = await cdp.send("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: true,
+      clip: { x: 0, y: workspaceTop, width: 1440, height: 1400, scale: 1 }
+    }, 60000);
+    const bytes = Buffer.from(shot.data, "base64");
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, bytes);
+    transcript.push("screenshot saved " + path.relative(rootDir, targetPath) + " (" + bytes.length + " bytes)");
+  }
+
   if (cdp.pageErrors.length > 0) {
     throw new Error("Browser reported errors: " + cdp.pageErrors.join(" | "));
   }
@@ -1612,7 +2359,11 @@ try {
         fileTone: document.getElementById("fileStatus").dataset.tone,
         rotateStatus: document.getElementById("rotateStatus").textContent.slice(0, 240),
         rotateTone: document.getElementById("rotateStatus").dataset.tone,
-        rotateOutputStart: document.getElementById("rotateOutput").value.slice(0, 80)
+        rotateOutputStart: document.getElementById("rotateOutput").value.slice(0, 80),
+        passkeyDecryptRowHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
+        passkeyDecryptNote: document.getElementById("passkeyDecryptNote").textContent.slice(0, 240),
+        passkeyDecryptStatusTone: document.getElementById("decryptStatus").dataset.tone,
+        filePasskeyGateDisabled: document.getElementById("filePasskeyGate").disabled
       })`);
       console.error("Diagnostic:", JSON.stringify(diagnostic));
     } catch (diagnosticError) {

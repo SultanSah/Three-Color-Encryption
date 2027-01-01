@@ -25,21 +25,24 @@
 19. [一次成功使用的判断标准](#section-19)
 20. [最后的提醒](#section-20)
 
-> **2027-01 · v4 Human Wall 更新必读（先看这一段）**
+> **2027-01 · v5 Human Wall 2.0 更新必读（先看这一段）**
 >
-> - 新增 **v4 人类气闸（Human Wall）**：这是为 AI 时代设计的可选格式。除了三色密钥和可选第四口令，还必须拥有一个**离线 Prism Card**；也可以设置 **k-of-n 多人类阈值**（例如 3 人中至少 2 人各自用自己的三色+口令+Prism Card 才能解开）。远程 AI 代理如果没有物理卡，即使拿到密文也无法解封。
-> - 网页新增“**人类气闸**”页签：可生成/打印 Prism Card（含二维码、卡码和 12 个校验色块）、输入卡码或本地摄像头扫码导入、单卡 v4 加解密、多人类阈值加解密。**Prism Card 的 HTML/JSON 含有秘密卡码，请离线保存，不要上传或截图发给别人**。命令行对应 `node cli.js card generate ...`、`encrypt --format v4 --card-file ...`、`quorum-encrypt ...`。
-> - **v3 仍是普通内容的默认格式**（Argon2id + 可选口令 + AES-GCM-256）；v4 仅用于单条/阈值人类气闸密文，批量、`.pseal` 文件、迁移/轮换仍使用 v3，且会拒绝 v4 输入。
-> - **诚实边界**：Prism Card 是“持有即拥有”的离线凭证（被拍照/复制后可能被冒用）；阈值假设 k 张卡由不同真人分别保管；当前版本还不是生物识别/活体检测，也不能防护被入侵的本地设备或被胁迫的人。**尚未进行独立第三方安全审计**。
-> - 现在新加密默认使用 **v3**：Argon2id（19,456 KiB 内存、2 次迭代、1 并行度）或显式选择的 PBKDF2-SHA256 回退（默认 600,000 次）+ AES-GCM-256，并支持可选的**第四口令（passphrase）**。
-> - 网页密钥区域新增可选的“共享口令”和 KDF 选择器；口令会用于单条、批量、解密和文件模式。**口令不写进密文公开信息**，忘记口令同样无法恢复内容。
+> - 当前人类气闸为 **PrismSeal v5.0.0 “Human Wall 2.0”（人类气闸 2.0）**：在 v4 的“三色 + 可选第四口令 + 离线 Prism Card”之上，**每份人类份额（share）还可以可选地增加一个 WebAuthn Passkey PRF 因子**（32 字节 PRF 输出）。PRF 不写进密文包、`.pseal` 文件或导出 HTML，只保存公开描述 `{credentialId, salt, rpId}`；解密时需要同一 passkey 在用户验证（PIN/生物识别）后重新释放 PRF。
+> - **v5 单条/阈值密文包**格式为 `tri-color-cipher/v5`（gate `prism-seal-human-gate/v2`）；**v5 流式文件**格式为 `tri-color-file/v5`（`PRISMSEALFILEv5\n`），但只支持**单个共享/单个人类份额**（threshold=1, total=1），上限 16 GiB / 16,384 块，不支持阈值文件。**v4 密文包仍可正常解密**，Prism Card 语义不变；**v3 仍是普通内容的默认格式**。
+> - **范围**：批量、`migrate`、`rotate` 仍只支持 v1/v2/v3，拒绝 v4/v5；`encrypt-file --format v5` 创建单共享 v5 文件，`decrypt-file` 自动识别 v2/v3/v5，`rotate-file` 只支持 v2/v3 并拒绝 v5。没有 v5 批量、阈值文件、迁移/轮换、断点续传。
+> - **Passkey 使用条件**：浏览器需使用 `localhost` 或 HTTPS；**`127.0.0.1` 会被 WebAuthn 拒绝**。创建/使用需要用户手势（点击）和 authenticator 的用户验证（PIN/生物识别），且需要支持 PRF 扩展的 passkey/authenticator；不支持的 authenticator 会明确失败。平台/服务商的**同步 passkey 可能被复制到多台设备**；PRF 是 32 字节可复用因子，泄露（日志、聊天、剪贴板、截图、passkey JSON、不可信页面）会削弱该份额。
+> - **导出 HTML 页面**不能直接调用 WebAuthn（passkey 绑定来源/RP ID）：passkey 份额会显示 `share-prf` 输入框，需粘贴在原来源（PrismSeal 工作台）或通过 CLI/其他工具获取的 32 字节 base64 PRF。PRF 输入和 `passkey.json` 都相当于秘密因子，请离线、在可信页面上处理。
+> - **网页端范围**：“人类气闸”页签提供 Prism Card 生成/打印/导入/扫码和 v4 阈值加密/解密；单条面板勾选“人类气闸（v4 Prism Card / v5 Passkey PRF）”后，不勾 Passkey 生成 v4、再勾选“v5 Passkey PRF 用户验证”则通过真实 WebAuthn 生成 v5 单条（可下载含秘密的 passkey JSON 供 CLI 互操作）；解密面板能解密 v4/v5 单条（v5 passkey 包需点击“使用 Passkey 验证并解密”）；文件面板可勾选“v5 人类气闸”（可叠加 Passkey PRF，单共享，passkey 文件同样可下载 passkey JSON）。**网页阈值加密/解密目前只支持 v4；v5 阈值包请在 CLI 用 `--credential-file` 或 v5 导出 HTML 页面手动粘贴 PRF 解密**（导出页面不能直接调用 WebAuthn）。命令行对应 `node cli.js card generate ...`、`encrypt --format v5 --card-file ... [--passkey-file ...]`、`quorum-encrypt ...`、`encrypt-file --format v5 ...`。
+> - **诚实边界**：passkey PRF 增加的是“用户验证/凭证因子”，不是“证明唯一真人”，也不是活体检测；同步 passkey、被入侵的 authenticator/系统/浏览器/扩展、本地代理触发 WebAuthn 且用户批准、PRF/卡/口令泄露、被胁迫的人、被拍照的 Prism Card 都可能绕过这道门。k-of-n 仍假设 k 份凭证由不同真人分别持有（同一人持有 k 份即可满足阈值）；当前没有 attestation/认证器信任策略，**尚未进行独立第三方安全审计**。
+> - 普通内容默认使用 **v3**：Argon2id（19,456 KiB 内存、2 次迭代、1 并行度）或显式选择的 PBKDF2-SHA256 回退（默认 600,000 次）+ AES-GCM-256，并支持可选的**第四口令（passphrase）**。
+> - 网页密钥区域提供可选的“共享口令”和 KDF 选择器；口令会用于单条、批量、解密和文件模式。**口令不写进密文公开信息**，忘记口令同样无法恢复内容。
 > - **v1/v2 旧密文包仍可解密，但不要再拿旧格式加密新内容**。旧 v1 的公开指纹和混色会把三色密钥的搜索空间压缩到几千个候选；重要旧内容请在网页“迁移 / 轮换”页签或命令行 `node cli.js migrate --color ... --input-file 旧文件 --out 新文件` 迁移到 v3。
-> - 网页新增“迁移 / 轮换”页签：可以把旧包升级为 v3，也可以更换三色密钥和/或口令（`rotate` / `rotate-file` 命令行同样支持）。
-> - 文件加解密改为 **v3 分块流式 `.pseal`**：网页与命令行均可处理最大 16 GiB（受 16,384 块上限与块大小约束，默认 1 MiB/块）；旧 v2 文件（上限 64 MiB）仍可解密。
+> - 网页提供“迁移 / 轮换”页签：可以把旧包升级为 v3，也可以更换三色密钥和/或口令（`rotate` / `rotate-file` 命令行同样支持）；v4/v5 人类气闸密文包不受迁移/轮换支持。
+> - 文件加解密默认使用 **v3 分块流式 `.pseal`**：网页与命令行均可处理最大 16 GiB（受 16,384 块上限与块大小约束，默认 1 MiB/块）；可选 v5 单共享人类气闸文件（Prism Card + 可选口令/passkey）；旧 v2 文件（上限 64 MiB）仍可解密。
 > - 命令行与旧版仍兼容；`--format v1` / `--format v2` 只用于兼容测试（v1 会打印警告）。所有写文件命令覆盖已有文件都需要显式 `--force`。
-> - 本版本新增发布签名与离线校验（Ed25519 + SHA-256 清单）；**尚未进行独立第三方安全审计**，签名只证明发布产物完整性，不代表密码学正确性认证。
+> - 发布签名与离线校验（Ed25519 + SHA-256 清单）仍可用；**尚未进行独立第三方安全审计**，签名只证明发布产物完整性，不代表密码学正确性认证。
 >
-> 详细密码设计与限制见 `docs/HUMAN-WALL.md`、`docs/CRYPTOGRAPHY.md`、`docs/THREAT_MODEL.md`、`SECURITY.md` 与 `docs/ANALYSIS-2027-01.md`。
+> 详细密码设计与限制见 `docs/HUMAN-WALL.md`、`docs/CRYPTOGRAPHY.md`、`docs/SCHEMA.md`、`docs/THREAT_MODEL.md`、`SECURITY.md` 与 `docs/ANALYSIS-2027-01.md`。
 
 <a id="section-1"></a>
 ## 1. 这份说明书适合谁
@@ -230,13 +233,14 @@ https://sultansah.github.io/Three-Color-Encryption/
 - 验证自己生成的内容
 - 查看别人发给你的导出页面或密文包
 
-### 7.5 文件加解密区域（v3 流式）
+### 7.5 文件加解密区域（v3 流式 / v5 单共享人类气闸）
 
 作用：
 
 - 选择本地文件并加密下载为 `.pseal`（v3 上限 16 GiB，默认 1 MiB 分块；浏览器按块读取，不会一次性读入整个文件）
-- 选择 `.pseal` 文件并输入三色密钥（以及口令，如需要）解密下载原文件；自动识别 v3 与旧 v2 容器
-- 文件名、MIME 类型、标题、时间和内容都放在加密记录里；公开文件头只包含 KDF 参数、口令模式、随机盐/IV、公开表面色、文件 ID 与块大小
+- 选择 `.pseal` 文件并输入三色密钥（以及口令，如需要）解密下载原文件；自动识别 v3、v5 与旧 v2 容器
+- 网页的 v5 文件流程支持单个共享的人类气闸：需要 Prism Card，可选口令和可选 passkey；文件头包含 gate v2（含 passkey 描述）但没有文件名，文件名/类型/标题/时间都在加密元数据记录中
+- v5 文件只支持单个人类份额（threshold=1, total=1）；`rotate-file` 不支持 v5（需要先用 `decrypt-file` 解密，再用 `encrypt-file --format v5` 重新加密）
 - 旧 v2 `.pseal` 文件上限 64 MiB，仍可解密
 
 适合：
@@ -261,15 +265,17 @@ https://sultansah.github.io/Three-Color-Encryption/
 - 怀疑三色密钥或口令泄露时的轮换
 - 在网页里完成原先只能命令行完成的迁移/轮换操作
 
-### 7.7 人类气闸 / Prism Card 区域（v4 新增）
+### 7.7 人类气闸 / Prism Card 区域（v4/v5）
 
 作用：
 
 - **生成 Prism Card**：填写标签后生成一张 160-bit 随机卡码（`PSPC1-…`）的离线卡，可下载可打印 HTML（带二维码、卡码、12 个色块/符号校验）和卡片 JSON。
 - **导入 Prism Card**：粘贴/输入卡码、导入卡片 JSON/HTML/文本文件，或使用本地摄像头扫描二维码。摄像头画面只在本地处理，不上传；没有摄像头时手动输入卡码即可。
-- **单卡人类气闸**：在“单条加密”里勾选“v4 人类气闸（需已载入 Prism Card）”，使用当前三色 + 共享口令 + 当前卡生成 v4 密文；解密时需要同一张卡。
-- **多人类阈值（k-of-n）**：添加 2–16 位参与者，每人填写自己的标签、三色、可选口令和 Prism Card 码；设置至少需要 k 人（例如 2/3），任何 k 位有效参与者可解，少于 k 位无法解。解密时导入 v4 阈值密文并填写至少 k 行凭证。
-- **边界**：v4 只用于单条/阈值密文；批量、文件、迁移/轮换仍是 v3。Prism Card 是离线持有因子，不是“绝对无法被 AI 破解”的数学证明；不要把它和三色/口令放在一起。
+- **单卡人类气闸（v4）**：在“单条加密”里勾选“v4 人类气闸（需已载入 Prism Card）”，使用当前三色 + 共享口令 + 当前卡生成 v4 密文；解密时需要同一张卡。
+- **单卡人类气闸（v5，UI 中需勾选 passkey）**：在单条面板同时勾选“人类气闸”和“v5 Passkey PRF 用户验证”时生成 v5 单条；不勾 passkey 时生成的是 v4 单条。浏览器用 `navigator.credentials.create`/`get` 和 PRF 扩展创建/使用 passkey，要求用户手势与用户验证（PIN/生物识别），并把 32 字节 PRF 交给共享核心；密文只保存描述 `{credentialId, salt, rpId}`。解密 v5 passkey 包时，在“解密验证”面板加载对应 Prism Card、输入三色和口令（如需），再点击“使用 Passkey 验证并解密”；页面会用保存的 credentialId/salt/rpId 重新调用 WebAuthn，并要求 `rpId` 等于当前主机名。请在 `localhost` 或 HTTPS 下使用（`127.0.0.1` 会被 WebAuthn 拒绝）；不支持 PRF 的 authenticator 会明确失败。v5 非 passkey（仅卡）单条可在 CLI/core 创建，UI 解密面板也能用卡+口令解密；其导出页面按一般 v5 页面处理。可以把 passkey JSON（`{credentialId, salt, rpId, prf}`）下载给 CLI 使用；该文件是敏感秘密。
+- **多人类阈值（k-of-n，网页仅 v4）**：网页添加 2–16 位参与者，每人填写自己的标签、三色、可选口令和 Prism Card 码；设置至少需要 k 人（例如 2/3），任何 k 份有效份额可解。网页阈值加密/解密只支持 v4，不提供 passkey 选项。v5 阈值包（含可选 passkey、混合有/无 passkey 份额）请使用 CLI `quorum-encrypt` / `decrypt --credential-file`，或使用 v5 导出 HTML 页面（passkey 份额手动粘贴 PRF，导出页不能直接调用 WebAuthn）。v5 某份 passkey 份额只有在它属于实际使用的 k 份时才需要 PRF（如果另外 k 份有效份额足够，可以不带 PRF）；若希望强制使用某份 passkey，请把阈值设为 k=n 或用策略要求。
+- **v5 单共享文件**：文件区域勾选“v5 人类气闸（使用当前 Prism Card）”可创建 v5 单共享文件（Prism Card 必选，可选口令）；再勾选“Passkey PRF 用户验证”会创建新 passkey 并绑定到文件，同时可下载含秘密的 passkey JSON（仅 CLI 互操作）。解密时自动识别 v5 并需要匹配的卡、口令（如需）和 passkey 验证（如需）。
+- **边界**：v4 没有文件容器；v5 只增加单共享文件，没有阈值文件、批量、迁移/轮换或断点续传。批量、`migrate`、`rotate` 仍使用 v3 并拒绝 v4/v5 密文包；`rotate-file` 拒绝 v5。Prism Card 是离线持有因子，passkey 增加用户验证/凭证因子，但两者都不是“绝对无法被 AI 破解”的数学证明；不要把它们和三色/口令/PRF 放在一起。
 
 <a id="section-8"></a>
 ## 8. 单条加密的完整操作步骤
@@ -349,7 +355,7 @@ https://sultansah.github.io/Three-Color-Encryption/
 5. 选择别人发给你的 `.html` 文件
 6. 点击解密按钮
 
-如果颜色和口令（如需要）正确，页面就会显示原文内容。旧 v1/v2 内容会显示迁移提示，建议用“迁移 / 轮换”升级为 v3。
+如果颜色和口令（如需要）正确，页面就会显示原文内容。v4 密文需要 Prism Card；v5 单条 passkey 密文还需要在解密面板点击“使用 Passkey 验证并解密”（启用 passkey 的份额）；v5 无 passkey 单条包只需卡+口令；v5 多人类阈值包请用 CLI 或 v5 导出 HTML 页面。旧 v1/v2 内容会显示迁移提示，建议用“迁移 / 轮换”升级为 v3。
 
 <a id="section-10"></a>
 ## 10. 批量处理的完整操作步骤
@@ -448,6 +454,8 @@ ZIP 包里通常会包含：
 5. 查看原文
 
 > **注意**：如果你打开的是 1.x 时期生成的旧页面，页面会显示 legacy v1 提示。旧页面的公开元数据可能泄露三色密钥的搜索线索，重要内容请用命令行 `node cli.js migrate --color ... --input-file 旧页面.html --out 新文件.json --html-out 新页面.html` 重新加密为 v3，并把旧页面当作已暴露处理。2.x 页面会显示迁移到 v3 的提示。v3 页面内嵌了 Argon2id 运行时，因此文件体积更大（约 130 KB 运行时），但仍是单文件、无外部依赖。
+>
+> **v4/v5 导出页面**：v4 页面按份额显示三色、可选口令和 Prism Card 码；v5 页面在 passkey 份额上还会显示 `share-prf` 输入框，并要求粘贴 32 字节 base64 PRF。由于 passkey 绑定来源域名，导出的 HTML 页面无法直接调用 WebAuthn：请先在创建该 passkey 的来源（通常是 PrismSeal 工作台）解锁并获取 PRF，或通过 CLI/其他工具取得 PRF 后再粘贴。PRF 输入是敏感秘密，请只在可信页面上离线处理；页面不会内嵌 Prism Card 码、口令、明文或 PRF 输出。
 
 <a id="section-13"></a>
 ## 13. 如果你要把项目放到自己电脑上使用
@@ -611,6 +619,12 @@ https://你的用户名.github.io/你的仓库名/
 
 这种最容易理解、最不容易出错。
 
+### 错误八：使用 passkey 时在 127.0.0.1 打开，或直接拿导出 HTML 页面调用 passkey
+
+解决方法：
+
+WebAuthn 不接受 `127.0.0.1` 作为 RP ID，请使用 `localhost` 或 HTTPS。导出的 v5 HTML 页面无法直接调用创建 passkey 的来源域名下的凭据；请回到创建 passkey 的来源工作台获取 32 字节 PRF，或通过 CLI/其他 WebAuthn PRF 工具获取后，把 base64 PRF 粘贴到 passkey 份额的 `share-prf` 输入框。不要把 PRF 或 `passkey.json` 发到不可信页面或聊天里。
+
 <a id="section-16"></a>
 ## 16. 新手最稳妥的保存习惯
 
@@ -618,8 +632,9 @@ https://你的用户名.github.io/你的仓库名/
 
 1. 原始三组颜色
 2. 如果设置过口令，单独保存口令（推荐使用密码管理器）
-3. 一段普通文字备注，说明这份密文大致是什么用途
-4. 导出的 JSON、HTML 或 `.pseal` 文件
+3. 如果使用人类气闸：离线保存 Prism Card；如果使用 v5 passkey，另行离线保存 passkey/PRF（`passkey.json` 为敏感因子，不要与密文、卡码、口令放在同一在线位置）
+4. 一段普通文字备注，说明这份密文大致是什么用途
+5. 导出的 JSON、HTML 或 `.pseal` 文件
 
 如果使用了第四口令，请把口令作为单独的机密保存（不要和密文放在同一个文件夹）。丢失口令将无法恢复。
 
@@ -639,17 +654,21 @@ https://你的用户名.github.io/你的仓库名/
 <a id="section-18"></a>
 ## 18. 常见问题
 
-### 问：v4 人类气闸和 Prism Card 是什么？
+### 问：v4/v5 人类气闸和 Prism Card 是什么？
 
-答：v4 把随机内容密钥拆成 k-of-n 份，每一份都由该参与者的三色 + 可选口令 + 离线 Prism Card 卡码包装。没有对应 Prism Card（或卡码）的人无法还原密钥；这就是为 AI 时代增加的一道“真人持有物理卡”的门槛。v3 仍是普通内容默认格式。
+答：v4 把随机内容密钥拆成 k-of-n 份，每一份都由该参与者的三色 + 可选口令 + 离线 Prism Card 卡码包装。没有对应 Prism Card（或卡码）的人无法还原密钥；这就是为 AI 时代增加的一道“真人持有物理卡”的门槛。v5（Human Wall 2.0）在 v4 基础上，允许每份份额再可选地绑定一个 WebAuthn Passkey PRF：浏览器在用户验证（PIN/生物识别）后释放 32 字节 PRF，PRF 不写进密文；v5 还支持单个共享的流式 `.pseal` 文件。v4 包仍可解密；v3 仍是普通内容默认格式。
+
+### 问：v5 的 passkey 怎么用？为什么导出页面不直接弹 passkey？
+
+答：网页在工作台（`localhost` 或 HTTPS）中创建/使用 passkey，需要点击（用户手势）并完成 authenticator 的 PIN/生物识别。密文只保存 `{credentialId, salt, rpId}` 描述，PRF 输出不保存；解密时重新调用 WebAuthn 并校验 `rpId` 等于当前主机名。`127.0.0.1` 会被 WebAuthn 拒绝。导出的 HTML 页面因为来源/RP ID 绑定无法直接调用原 passkey，passkey 份额会显示 `share-prf` 输入框，需要粘贴从原来源工作台或 CLI/其他工具取得的 32 字节 base64 PRF。PRF 输入与 `passkey.json` 都是敏感秘密，请离线处理。
 
 ### 问：这能保证 AI 绝对无法解密吗？
 
-答：不能作绝对保证。它依赖“远程 AI 代理没有你的离线卡片、三色和口令，也无法完成多人阈值”；如果你的设备被入侵、卡片被拍照/复制，或你本人被胁迫，这道门就不再保证有效。当前版本不含活体检测或硬件绑定（列在后续路线）。
+答：不能作绝对保证。它依赖“远程 AI 代理没有你的离线卡片、三色、口令，以及（v5 passkey 份额的）PRF，也无法完成多人阈值”；如果你的设备/authenticator 被入侵、卡片被拍照/复制、PRF 被泄露、同步 passkey 被复制到别处、本地代理触发 WebAuthn 且你批准，或你本人被胁迫，这道门就不再保证有效。当前版本不含活体检测、attestation/认证器信任策略，也尚未独立审计。
 
 ### 问：Prism Card 丢了或泄密了怎么办？
 
-答：丢失卡片后该 v4 密文可能无法恢复（除非你有另一份备份）；卡片泄露后应立即用新的三色、口令和重新生成的 Prism Card 创建新的 v4 密文，并销毁旧副本。不要截图或上传卡片。
+答：丢失卡片后该人类气闸密文/文件可能无法恢复（除非你有另一份备份，或 k-of-n 阈值包仍有其他 k 份有效份额）；卡片泄露后应立即用新的三色、口令、重新生成的 Prism Card（以及新的 passkey/salt，如使用）创建新的密文/文件，并销毁旧副本。v5 passkey 的 PRF 泄露同样应更换 passkey/份额并重新加密。不要截图或上传卡片。
 
 ### 问：为什么我换了顺序还能解密？
 
@@ -681,7 +700,7 @@ https://你的用户名.github.io/你的仓库名/
 
 ### 问：大文件能加密吗？
 
-答：v3 `.pseal` 支持分块流式加密，格式上限 16 GiB（最多 16,384 块，默认 1 MiB/块，块大小 64 KiB–4 MiB）；浏览器模式按块读取，但最终会组装下载 Blob，仍受浏览器内存限制。旧 v2 `.pseal` 上限 64 MiB。
+答：v3 和 v5 `.pseal` 支持分块流式加密，格式上限 16 GiB（最多 16,384 块，默认 1 MiB/块，块大小 64 KiB–4 MiB）；v5 文件只支持单个共享（需要 Prism Card + 可选口令 + 可选 passkey），不支持阈值文件，也不支持断点续传或 `rotate-file`。浏览器模式按块读取，但最终会组装下载 Blob，仍受浏览器内存限制。旧 v2 `.pseal` 上限 64 MiB。
 
 ### 问：这个项目做过独立第三方安全审计吗？
 
@@ -704,4 +723,4 @@ https://你的用户名.github.io/你的仓库名/
 
 原始三组颜色（以及你可选的第四口令）就是你的密码本体。
 
-页面只是界面，密文只是结果，ZIP 只是打包，HTML 只是载体。真正决定能不能打开内容的，始终是你最初输入的那三组颜色和口令。请优先使用 v3，旧 v1/v2 仅作兼容与迁移用途。
+页面只是界面，密文只是结果，ZIP 只是打包，HTML 只是载体。真正决定能不能打开内容的，始终是你最初输入的那三组颜色和口令。请优先使用 v3 处理普通内容，旧 v1/v2 仅作兼容与迁移用途；需要人类气闸时使用 v5（v4 包仍可解密）。

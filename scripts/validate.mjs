@@ -215,6 +215,76 @@ if (!wrongKeyRejected) {
     throw new Error("v4 export page script validation failed");
   }
   new Function(v4Blocks[1][1]);
+
+  const v5Passkey = {
+    credentialId: Buffer.from("validate-v5-credential").toString("base64url"),
+    salt: Buffer.alloc(32, 3).toString("base64"),
+    rpId: "localhost",
+    prf: Buffer.alloc(32, 4).toString("base64")
+  };
+  const v5Packet = await core.encryptPacket("v5 validate", "v5 demo", colors, {
+    version: "v5",
+    cardCode: v4Card.code,
+    passphrase: "validate pass",
+    kdf: "pbkdf2",
+    iterations: 600000,
+    passkey: v5Passkey
+  });
+  const v5Plain = await core.decryptPacket(v5Packet, colors, {
+    cardCode: v4Card.code,
+    passphrase: "validate pass",
+    passkey: { prf: v5Passkey.prf, credentialId: v5Passkey.credentialId }
+  });
+  if (v5Plain !== "v5 validate") {
+    throw new Error("v5 human gate validation failed");
+  }
+  let v5MissingPasskeyRejected = false;
+  try {
+    await core.decryptPacket(v5Packet, colors, {
+      cardCode: v4Card.code,
+      passphrase: "validate pass"
+    });
+  } catch {
+    v5MissingPasskeyRejected = true;
+  }
+  if (!v5MissingPasskeyRejected) {
+    throw new Error("v5 passkey requirement validation failed");
+  }
+  const v5Html = core.buildExportPage(v5Packet);
+  const v5Blocks = [
+    ...v5Html.matchAll(
+      /<script(?: id="tri-color-packet" type="application\/json")?>([\s\S]*?)<\/script>/g
+    )
+  ];
+  if (v5Blocks.length !== 2) {
+    throw new Error("v5 export page script validation failed");
+  }
+  new Function(v5Blocks[1][1]);
+  const v5File = await core.encryptFileBytes(
+    new TextEncoder().encode("v5 file validate"),
+    "validate.txt",
+    "text/plain",
+    colors,
+    {
+      version: "v5",
+      cardCode: v4Card.code,
+      passphrase: "validate pass",
+      kdf: "pbkdf2",
+      iterations: 600000,
+      passkey: v5Passkey
+    }
+  );
+  const v5FilePlain = await core.decryptFileBytes(v5File, colors, {
+    cardCode: v4Card.code,
+    passphrase: "validate pass",
+    passkey: { prf: v5Passkey.prf }
+  });
+  if (
+    v5FilePlain.header.version !== core.TRI_COLOR_FILE_VERSION_V5 ||
+    new TextDecoder().decode(v5FilePlain.data) !== "v5 file validate"
+  ) {
+    throw new Error("v5 streaming file validation failed");
+  }
 }
 
 const lines = parseBatchLines("First | One\nSecond line only");

@@ -60,11 +60,21 @@ export async function executeExportPage(html, colors, options = {}) {
           ".share-color-two": share.colors?.[1] || "",
           ".share-color-three": share.colors?.[2] || "",
           ".share-passphrase": share.passphrase || "",
-          ".share-card-code": share.cardCode || ""
+          ".share-card-code": share.cardCode || "",
+          ".share-prf": share.prf || ""
         };
         return {
           getAttribute(name) {
-            return name === "data-share-index" ? String(share.index) : null;
+            if (name === "data-share-index") {
+              return String(share.index);
+            }
+            if (name === "data-passkey") {
+              return share.passkey === true || share.prf !== undefined ? "true" : null;
+            }
+            if (name === "data-passkey-id") {
+              return share.passkeyId ?? null;
+            }
+            return null;
           },
           querySelector(selectorName) {
             return { value: values[selectorName] ?? "" };
