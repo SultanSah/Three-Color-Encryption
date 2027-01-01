@@ -33,8 +33,8 @@ The build creates:
 - `dist/style.css`
 - `dist/app.js`
 - `dist/shared/tri-color-core.js`
-- `dist/shared/argon2-runtime.js` and `dist/vendor/noble-hashes/` (Argon2id runtime for v3/v4/v5/v7 export pages and the shared core used by v3/v4/v5/v6/v7 flows)
-- `dist/shared/prism-card.js`, `dist/vendor/qrcode-generator/`, and `dist/vendor/jsqr/` (v4/v5/v6/v7 Prism Cards in the core, v4/v5/v7 Prism Card workbench UI, QR generation, and local camera scanning)
+- `dist/shared/argon2-runtime.js` and `dist/vendor/noble-hashes/` (Argon2id runtime for v3/v4/v5/v7 export pages and the shared core used by v3/v4/v5/v6/v7/v8 flows)
+- `dist/shared/prism-card.js`, `dist/vendor/qrcode-generator/`, and `dist/vendor/jsqr/` (v4/v5/v6/v7/v8 Prism Cards in the core, v4/v5/v7/v8 Prism Card workbench UI, QR generation, and local camera scanning)
 - copied static assets and metadata files
 - `dist/version.json`
 
@@ -82,9 +82,9 @@ You can deploy `dist/` to:
 - no environment variables are required
 - all encryption and decryption run in the browser
 - `dist/` must include `shared/tri-color-core.js` alongside `app.js` (the build script copies it)
-- `dist/` must include `shared/argon2-runtime.js` and `vendor/noble-hashes/` (the build script copies both; v3/v4/v5/v7 export pages, Argon2id, and the shared v3/v4/v5/v6/v7 core depend on them)
-- `dist/` must include `shared/prism-card.js`, `vendor/qrcode-generator/`, and `vendor/jsqr/` (the build script copies them; v4/v5/v7 Human Wall/Prism Policy pages/workbench, Prism Card scanning, and v6/v7 core quorum/policy flows depend on them)
-- The deployed browser workbench supports v4/v5 quorum packets, v5 single/file flows, and **v7 Prism Policy packets** (Prism Policy composer + quorum/policy decrypt); **v6 quorum streaming files are CLI/core only** and are not exposed by the static UI (no v6 static assets are required beyond the shared core); v7 is packet-only (no v7 file mode)
+- `dist/` must include `shared/argon2-runtime.js` and `vendor/noble-hashes/` (the build script copies both; v3/v4/v5/v7 export pages, Argon2id, and the shared v3/v4/v5/v6/v7/v8 core depend on them)
+- `dist/` must include `shared/prism-card.js`, `vendor/qrcode-generator/`, and `vendor/jsqr/` (the build script copies them; v4/v5/v7/v8 Human Wall/Prism Policy pages/workbench, Prism Card scanning, and v6/v7/v8 core quorum/policy-file flows depend on them)
+- The deployed browser workbench supports v4/v5 quorum packets, v5 single/file flows, **v7 Prism Policy packets** (Prism Policy composer + quorum/policy decrypt), and **v8 Prism Policy Stream files** (Prism Policy file controls `#policyFileInput`/`#policyFileRunBtn`/`#policyFileStatus` + Human Wall policy-file decrypt `#quorumPolicyFileInput`; fixed 1 MiB chunks; metadata title = selected filename; restored file downloads directly with the plaintext box empty; no v8 JSON/HTML export); **v6 quorum streaming files are CLI/core only** and are not exposed by the static UI (the File panel rejects v6 and redirects v8 `.pseal` files to the Human Wall decrypt section); v7 is packet-only (no v7 file mode); v8 is file-only (no v8 packet/export page). The page loads no external assets; v8 has no export page.
 - `index.html` references only relative assets; keep them together when deploying
 
 ## Recommended Release Flow

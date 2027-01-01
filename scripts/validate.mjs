@@ -407,6 +407,78 @@ if (!wrongKeyRejected) {
     throw new Error("v7 export page script validation failed");
   }
   new Function(v7Blocks[1][1]);
+  const v8Policy = {
+    schema: core.PRISM_POLICY_SCHEMA,
+    clauses: [
+      { id: "both", label: "Both humans", threshold: 2, members: [1, 2] },
+      { id: "backup", label: "Backup human", threshold: 1, members: [2] }
+    ]
+  };
+  const v8Container = await core.encryptPolicyFileBytes(
+    new TextEncoder().encode("v8 policy stream validate"),
+    "validate-v8.bin",
+    "application/octet-stream",
+    [
+      {
+        label: "Alice",
+        colors,
+        passphrase: "validate pass",
+        cardCode: v4Card.code,
+        passkey: v5Passkey
+      },
+      {
+        label: "Bob",
+        colors: v6ParticipantColors,
+        passphrase: "",
+        cardCode: v6SecondCard.code
+      }
+    ],
+    v8Policy,
+    { kdf: "pbkdf2", iterations: 600000, chunkSize: 65536 }
+  );
+  if (
+    new TextDecoder().decode(v8Container.subarray(0, core.FILE_MAGIC_V8_TEXT.length)) !==
+      core.FILE_MAGIC_V8_TEXT
+  ) {
+    throw new Error("v8 policy file magic validation failed");
+  }
+  const v8BobOnly = await core.decryptFileBytes(v8Container, null, {
+    credentials: [{
+      colors: v6ParticipantColors,
+      passphrase: "",
+      cardCode: v6SecondCard.code,
+      shareIndex: 2
+    }]
+  });
+  if (
+    v8BobOnly.header.version !== core.TRI_COLOR_FILE_VERSION_V8 ||
+    v8BobOnly.header.policy.clauses.length !== 2 ||
+    v8BobOnly.header.policy.clauses[1].id !== "backup" ||
+    !/^[0-9a-f]{16}$/.test(v8BobOnly.header.policyId) ||
+    new TextDecoder().decode(v8BobOnly.data) !== "v8 policy stream validate"
+  ) {
+    throw new Error("v8 policy streaming file validation failed");
+  }
+  const v8Both = await core.decryptFileBytes(v8Container, null, {
+    credentials: [
+      {
+        colors,
+        passphrase: "validate pass",
+        cardCode: v4Card.code,
+        passkey: { prf: v5Passkey.prf, credentialId: v5Passkey.credentialId },
+        shareIndex: 1
+      },
+      {
+        colors: v6ParticipantColors,
+        passphrase: "",
+        cardCode: v6SecondCard.code,
+        shareIndex: 2
+      }
+    ]
+  });
+  if (new TextDecoder().decode(v8Both.data) !== "v8 policy stream validate") {
+    throw new Error("v8 policy streaming file threshold validation failed");
+  }
 }
 
 const lines = parseBatchLines("First | One\nSecond line only");

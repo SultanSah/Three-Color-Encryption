@@ -6,11 +6,13 @@ import {
   FILE_MAGIC_V3_TEXT,
   FILE_MAGIC_V5_TEXT,
   FILE_MAGIC_V6_TEXT,
+  FILE_MAGIC_V8_TEXT,
   MAX_FILE_CHUNKS,
   MAX_FILE_CONTAINER_BYTES,
   MAX_FILE_METADATA_BYTES,
   MAX_SOURCE_BYTES,
   MAX_STREAM_FILE_BYTES,
+  MAX_V8_FILE_HEADER_BYTES,
   TRI_COLOR_BATCH_VERSION,
   buildBatchExportEntries,
   buildBatchZipBytes,
@@ -18,8 +20,10 @@ import {
   buildFileMetadata,
   createFileDecryptor,
   createFileDecryptorV5,
+  createFileDecryptorV8,
   createFileEncryptor,
   createFileEncryptorV5,
+  createFileEncryptorV8,
   createZipBytes,
   decryptCollection,
   decryptFileBytes,
@@ -36,6 +40,7 @@ import {
   parseDecryptSource,
   parseFileHeaderV3,
   parseFileHeaderV5,
+  parseFileHeaderV8,
   resolveTheme,
   rotateCollection,
   sanitizeFilename,
@@ -61,8 +66,14 @@ const FILE_MAGIC_V2_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V2_TEXT);
 const FILE_MAGIC_V3_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V3_TEXT);
 const FILE_MAGIC_V5_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V5_TEXT);
 const FILE_MAGIC_V6_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V6_TEXT);
+const FILE_MAGIC_V8_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V8_TEXT);
 const FILE_HEADER_PROBE_BYTES =
-  Math.max(FILE_MAGIC_V3_BYTES.length, FILE_MAGIC_V5_BYTES.length) + 4 + MAX_FILE_METADATA_BYTES;
+  Math.max(FILE_MAGIC_V3_BYTES.length, FILE_MAGIC_V5_BYTES.length, FILE_MAGIC_V8_BYTES.length) +
+  4 + MAX_FILE_METADATA_BYTES;
+// v8 policy files keep their public JSON header (≤ 64 KiB) right after the 16-byte magic
+// and the 4-byte big-endian header length: read only this bounded prefix for parsing.
+const V8_FILE_HEADER_PREFIX_BYTES =
+  FILE_MAGIC_V8_BYTES.length + 4 + MAX_V8_FILE_HEADER_BYTES;
 
 const state = {
   latestSinglePacket: null,
@@ -85,6 +96,7 @@ const state = {
   quorumEncryptBusy: false,
   latestPolicyPacket: null,
   policyEncryptBusy: false,
+  policyFileEncryptBusy: false,
   quorumDecryptPacket: null,
   quorumDecryptPacketId: "",
   quorumDecryptVersion: "",
@@ -92,6 +104,10 @@ const state = {
   quorumDecryptPasskeyShareIndices: [],
   quorumDecryptBusy: false,
   quorumDecryptParseTimer: null,
+  quorumDecryptV8File: null,
+  quorumDecryptV8Header: null,
+  quorumDecryptV8HeaderLength: 0,
+  quorumDecryptV8FileMeta: null,
   cardStream: null,
   cardScanTimer: null,
   cardScanning: false,
@@ -218,8 +234,12 @@ const ui = {
   policyOutput: $("policyOutput"),
   policyDownloadJsonBtn: $("policyDownloadJsonBtn"),
   policyDownloadHtmlBtn: $("policyDownloadHtmlBtn"),
+  policyFileInput: $("policyFileInput"),
+  policyFileRunBtn: $("policyFileRunBtn"),
+  policyFileStatus: $("policyFileStatus"),
   quorumDecryptSource: $("quorumDecryptSource"),
   quorumDecryptFile: $("quorumDecryptFile"),
+  quorumPolicyFileInput: $("quorumPolicyFileInput"),
   quorumParseBtn: $("quorumParseBtn"),
   quorumDecryptMeta: $("quorumDecryptMeta"),
   quorumDecryptRows: $("quorumDecryptRows"),
@@ -388,7 +408,7 @@ function getActiveModeText() {
     return {
       badge: "Decrypt Check",
       title: "Restore with the original tri-color key",
-      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, v4/v5 single-card packets, v5 human-gate packets (card-only or WebAuthn passkey PRF), and v7 Prism Policy packets. v5 passkey single packets use the explicit passkey verification button; v4/v5 k-of-n quorum packets and every v7 Prism Policy packet (including single-human policies) are routed to the Human Wall panel's policy/quorum decrypt section, where v5/v7 passkey-required shares are unlocked with the quorum Passkey PRF button and any one satisfied policy clause unlocks."
+      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, v4/v5 single-card packets, v5 human-gate packets (card-only or WebAuthn passkey PRF), and v7 Prism Policy packets. v5 passkey single packets use the explicit passkey verification button; v4/v5 k-of-n quorum packets and every v7 Prism Policy packet (including single-human policies) are routed to the Human Wall panel's policy/quorum decrypt section, where v5/v7 passkey-required shares are unlocked with the quorum Passkey PRF button and any one satisfied policy clause unlocks. v8 Prism Policy streaming files are binary .pseal containers: import them directly in the Human Wall decrypt section via「导入 v8 策略流 .pseal 文件」— they are not JSON and are not handled by this panel."
     };
   }
 
@@ -403,8 +423,8 @@ function getActiveModeText() {
       summary: fileHuman
         ? "v5 files are single-share streaming containers (PRISMSEALFILEv5) that also require the active Prism Card" +
           (filePasskey ? " and a WebAuthn passkey PRF user-verification factor" : "") +
-          ". Recipients still need the three colors and optional passphrase; v3 stays the default when the v5 human gate is unchecked."
-        : "v3 containers stream 1 MiB chunks with AES-GCM 256 and Argon2id (or PBKDF2 fallback), up to 16 GiB and 16,384 chunks (browser memory still applies). Legacy v2 containers decrypt in memory up to 64 MiB. Check the v5 human gate to add the active Prism Card (and optional passkey PRF)."
+          ". Recipients still need the three colors and optional passphrase; v3 stays the default when the v5 human gate is unchecked. v8 Prism Policy streaming files (.pseal) and v6 quorum files are not handled by this File panel: decrypt v8 files in the Human Wall policy/quorum decrypt section; v6 stays CLI/core-only."
+        : "v3 containers stream 1 MiB chunks with AES-GCM 256 and Argon2id (or PBKDF2 fallback), up to 16 GiB and 16,384 chunks (browser memory still applies). Legacy v2 containers decrypt in memory up to 64 MiB. Check the v5 human gate to add the active Prism Card (and optional passkey PRF). v8 Prism Policy streaming files (.pseal) are decrypted in the Human Wall decrypt section, not here; v6 quorum files remain CLI/core-only."
     };
   }
 
@@ -412,17 +432,17 @@ function getActiveModeText() {
     return {
       badge: "Migrate / Rotate",
       title: "Upgrade old packets or rotate the tri-color key",
-      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed. v4/v5/v7 human-gate packets are not supported by migrate/rotate."
+      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed. v4/v5/v7 human-gate packets and v8 Prism Policy streaming files are not supported by migrate/rotate (v6 stays CLI-only)."
     };
   }
 
   if (state.activeMode === "human") {
     return {
-      badge: "v4/v5/v7 Human Wall",
-      title: "Prism Card · Passkey PRF · k-of-n Quorum · Prism Policy",
+      badge: "v4/v5/v7/v8 Human Wall",
+      title: "Prism Card · Passkey PRF · k-of-n Quorum · Prism Policy v7 + v8 Stream",
       summary: state.activeCard
-        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4/v5 single-card packets bind this offline card; v5 can add a WebAuthn passkey PRF factor in the Single and File panels. A k-of-n quorum needs any k complete human share rows; v5 quorum and v7 Prism Policy packets can bind a fresh WebAuthn passkey PRF to each selected participant. Prism Policy v7 (1–8 OR threshold clauses, any one satisfied clause unlocks) reuses the quorum rows but reads each participant's manual Prism Card code, not this active card. Card codes stay in page memory only."
-        : "Generate or import an offline Prism Card to seal a v4/v5 single-card packet or a v5 passkey file, or build a v4/v5 k-of-n human quorum (v5 with optional per-participant WebAuthn passkey PRF). Prism Policy v7 (1–8 OR threshold clauses, any one satisfied clause unlocks) reuses the quorum rows and each participant's manual Prism Card code — no active card is required. Ordinary single, batch and rotate flows keep using v3."
+        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4/v5 single-card packets bind this offline card; v5 can add a WebAuthn passkey PRF factor in the Single and File panels. A k-of-n quorum needs any k complete human share rows; v5 quorum, v7 Prism Policy packets and v8 Prism Policy streaming files can bind a fresh WebAuthn passkey PRF to each selected participant. Prism Policy v7 (1–8 OR threshold clauses, JSON/HTML packets) and v8 (tri-color-file/v8 .pseal streaming files imported in the decrypt card below; not in the File panel) reuse the quorum rows but read each participant's manual Prism Card code, not this active card. Card codes stay in page memory only."
+        : "Generate or import an offline Prism Card to seal a v4/v5 single-card packet or a v5 passkey file, or build a v4/v5 k-of-n human quorum (v5 with optional per-participant WebAuthn passkey PRF). Prism Policy v7 (1–8 OR threshold clauses, JSON/HTML packets) and v8 (tri-color-file/v8 .pseal streaming policy files, imported in the decrypt card below; not in the File panel) reuse the quorum rows and each participant's manual Prism Card code — no active card is required. Ordinary single, batch and rotate flows keep using v3; v6 quorum files remain CLI/core-only."
     };
   }
 
@@ -1288,6 +1308,11 @@ async function handleFileDecrypt() {
     if (hasMagicPrefix(probe, FILE_MAGIC_V6_BYTES)) {
       throw new Error(
         "v6 quorum streaming files are currently supported via the CLI/core (`encrypt-file --format v6` / `decrypt-file --credential-file`); browser v6 quorum-file support is not available in this release."
+      );
+    }
+    if (hasMagicPrefix(probe, FILE_MAGIC_V8_BYTES)) {
+      throw new Error(
+        "v8 Prism Policy streaming files are decrypted in the Human Wall「多人类阈值 / Prism Policy 解密」section via「导入 v8 策略流 .pseal 文件」; the File panel handles v3/v5 single-share files."
       );
     }
     if (hasMagicPrefix(probe, FILE_MAGIC_V5_BYTES)) {
@@ -2488,10 +2513,13 @@ function refreshQuorumRowNumbers() {
   value = Math.max(1, Math.min(count, value));
   ui.quorumThreshold.value = String(value);
   ui.quorumAddParticipantBtn.disabled =
-    state.quorumEncryptBusy || state.policyEncryptBusy || rows.length >= QUORUM_MAX_PARTICIPANTS;
+    isHumanWallEncryptBusy() || rows.length >= QUORUM_MAX_PARTICIPANTS;
 }
 
 function handleQuorumAddParticipant() {
+  if (isHumanWallEncryptBusy()) {
+    return;
+  }
   const rows = ui.quorumParticipants.querySelectorAll(".quorum-participant-row");
   if (rows.length >= QUORUM_MAX_PARTICIPANTS) {
     setStatus(ui.quorumStatus, "Quorum supports at most " + QUORUM_MAX_PARTICIPANTS + " participants.", "danger");
@@ -2536,7 +2564,7 @@ function collectQuorumParticipants() {
 }
 
 async function handleQuorumEncrypt() {
-  if (state.quorumEncryptBusy) {
+  if (isHumanWallEncryptBusy()) {
     return;
   }
   try {
@@ -2558,6 +2586,7 @@ async function handleQuorumEncrypt() {
     state.quorumEncryptBusy = true;
     ui.quorumRunBtn.disabled = true;
     ui.quorumAddParticipantBtn.disabled = true;
+    syncPolicyButtons();
     let packet;
     if (!useV5) {
       setStatus(ui.quorumStatus, "Encrypting v4 k-of-n quorum packet...", "");
@@ -2641,6 +2670,7 @@ async function handleQuorumEncrypt() {
     state.quorumEncryptBusy = false;
     ui.quorumRunBtn.disabled = false;
     refreshQuorumRowNumbers();
+    syncPolicyButtons();
   }
 }
 
@@ -2695,6 +2725,10 @@ function handleQuorumDownloadHtml() {
 
 /* ---------- v7 Human Wall: Prism Policy composer (OR threshold clauses) ---------- */
 
+function isHumanWallEncryptBusy() {
+  return Boolean(state.quorumEncryptBusy || state.policyEncryptBusy || state.policyFileEncryptBusy);
+}
+
 function policyClauseSummaryText(clauses) {
   return clauses.map((clause) =>
     (clause.label || clause.id) + " " + clause.threshold + "-of-" + clause.members.length
@@ -2702,13 +2736,19 @@ function policyClauseSummaryText(clauses) {
 }
 
 function syncPolicyButtons() {
-  const busy = Boolean(state.policyEncryptBusy);
+  const busy = isHumanWallEncryptBusy();
   const hasPacket = Boolean(state.latestPolicyPacket);
   if (ui.policyTemplateBtn) {
     ui.policyTemplateBtn.disabled = busy;
   }
   if (ui.policyRunBtn) {
     ui.policyRunBtn.disabled = busy;
+  }
+  if (ui.policyFileRunBtn) {
+    ui.policyFileRunBtn.disabled = busy;
+  }
+  if (ui.quorumRunBtn) {
+    ui.quorumRunBtn.disabled = busy;
   }
   if (ui.policyDownloadJsonBtn) {
     ui.policyDownloadJsonBtn.disabled = busy || !hasPacket;
@@ -2758,7 +2798,7 @@ function handlePolicyTemplate() {
 }
 
 async function handlePolicyEncrypt() {
-  if (state.policyEncryptBusy) {
+  if (isHumanWallEncryptBusy()) {
     return;
   }
   let participants;
@@ -2900,7 +2940,144 @@ function handlePolicyDownloadHtml() {
   }
 }
 
-/* ---------- v4/v5 Human Wall quorum + v7 Prism Policy decrypt ---------- */
+async function handlePolicyFileEncrypt() {
+  if (isHumanWallEncryptBusy()) {
+    return;
+  }
+  const file = ui.policyFileInput && ui.policyFileInput.files ? ui.policyFileInput.files[0] : null;
+  let participants;
+  let policy;
+  let kdf;
+  let chunkSize;
+  let chunkCount;
+  try {
+    if (!file) {
+      throw new Error("Choose a file to encrypt as a v8 Prism Policy stream first.");
+    }
+    if (file.size > MAX_STREAM_FILE_BYTES) {
+      throw new Error("File exceeds the supported size limit of " + MAX_STREAM_FILE_BYTES + " bytes.");
+    }
+    chunkSize = DEFAULT_FILE_CHUNK_SIZE;
+    chunkCount = Math.max(1, Math.ceil(file.size / chunkSize));
+    if (chunkCount > MAX_FILE_CHUNKS) {
+      throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+    }
+    participants = collectQuorumParticipants();
+    if (participants.length < 1) {
+      throw new Error(
+        "v8 Prism Policy 文件加密至少需要 1 位完整参与者（建议 2 位以上）：每位需三色与 Prism Card 代码，可另加口令与 Passkey PRF。"
+      );
+    }
+    let parsedPolicy;
+    try {
+      parsedPolicy = JSON.parse(ui.policyText.value);
+    } catch (error) {
+      throw new Error("策略 JSON 解析失败：" + error.message);
+    }
+    kdf = getKdf();
+    // Validate the full policy setup — including KDF budgets and the per-clause
+    // duplicate Prism Card / factor guard — before any WebAuthn prompt creates a passkey.
+    policy = validatePrismPolicySetup(participants, parsedPolicy, { kdf });
+  } catch (error) {
+    setStatus(ui.policyFileStatus, "v8 文件加密失败：" + error.message, "danger");
+    return;
+  }
+
+  const totalPasskeys = participants.filter((participant) => participant.wantsPasskey).length;
+  state.policyFileEncryptBusy = true;
+  syncPolicyButtons();
+  refreshQuorumRowNumbers();
+  try {
+    const participantInputs = participants.map(({ wantsPasskey, ...participant }) => ({ ...participant }));
+    let acquiredCount = 0;
+    for (const [index, participant] of participants.entries()) {
+      if (!participant.wantsPasskey) {
+        continue;
+      }
+      const who = "participant " + (index + 1) + (participant.label ? " (" + participant.label + ")" : "");
+      setStatus(
+        ui.policyFileStatus,
+        "Waiting for WebAuthn passkey PRF user verification (create + get) for " + who + " — " +
+          (acquiredCount + 1) + " / " + totalPasskeys + " passkey(s). Approve each prompt in order...",
+        ""
+      );
+      try {
+        participantInputs[index].passkey = await createPasskeyPrf();
+      } catch (error) {
+        throw new Error(
+          "Participant " + (index + 1) + (participant.label ? " (" + participant.label + ")" : "") +
+            " passkey setup failed: " + error.message
+        );
+      }
+      acquiredCount += 1;
+    }
+    setStatus(
+      ui.policyFileStatus,
+      (totalPasskeys > 0
+        ? "Passkey PRF acquired for " + totalPasskeys + " participant(s); encrypting "
+        : "Encrypting ") +
+        file.name + " as a v8 Prism Policy stream (0 / " + chunkCount + " chunks)...",
+      ""
+    );
+    const encryptor = await createFileEncryptorV8(participantInputs, policy, { kdf, chunkSize });
+    const metadata = buildFileMetadata(file.name, file.type || "application/octet-stream", file.name);
+    const metadataBytes = encodeFileMetadata(metadata);
+    const parts = [
+      encryptor.headerBytes,
+      await encryptor.encryptRecord("meta", 0, false, metadataBytes)
+    ];
+    for (let index = 0; index < chunkCount; index += 1) {
+      const start = index * chunkSize;
+      const end = Math.min(file.size, start + chunkSize);
+      const plainBytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
+      const isFinal = index === chunkCount - 1;
+      parts.push(await encryptor.encryptRecord("data", index, isFinal, plainBytes));
+      setStatus(
+        ui.policyFileStatus,
+        "Encrypting " + file.name + " as a v8 Prism Policy stream (" + (index + 1) + " / " + chunkCount + " chunks)...",
+        ""
+      );
+      await yieldToUi();
+    }
+    const containerBytes = parts.reduce((total, part) => total + part.length, 0);
+    const downloadName = sanitizeFilename(file.name, "prismseal-file") + ".pseal";
+    triggerBlobDownload(downloadName, new Blob(parts, { type: "application/octet-stream" }));
+    const clauses = encryptor.header.policy.clauses;
+    const passkeyHumans = encryptor.header.humans.filter((human) => human && human.passkey);
+    const passkeyLabels = passkeyHumans.map((human) => human.label).join(", ");
+    const passkeyRpIds = [...new Set(
+      passkeyHumans.map((human) => human.passkey && human.passkey.rpId).filter(Boolean)
+    )].join(", ");
+    const sampleKdf = encryptor.header.humans[0] && encryptor.header.humans[0].kdf
+      ? encryptor.header.humans[0].kdf.name
+      : kdf;
+    setStatus(
+      ui.policyFileStatus,
+      "v8 Prism Policy stream file generated: policyId " + encryptor.policyId + " · " +
+        countLabel(clauses.length, "clause") + " (" + policyClauseSummaryText(clauses) + ") · " +
+        countLabel(encryptor.header.humans.length, "human") + " · " +
+        chunkCount + " chunks (" + formatBytes(file.size) + ", " + containerBytes + " bytes container) · " +
+        describeKdf(sampleKdf) + " · " +
+        (passkeyHumans.length > 0
+          ? "passkey PRF required for " + countLabel(passkeyHumans.length, "share") + " (" + passkeyLabels +
+            ") · rpId " + passkeyRpIds
+          : "no passkey shares (0)") +
+        " · metadata encrypted; public header JSON (" +
+        (encryptor.headerBytes.length - FILE_MAGIC_V8_BYTES.length - 4) +
+        " bytes, ≤64 KiB) contains no filename or title · " + downloadName +
+        ". Any one satisfied clause unlocks the file; v8 files have no JSON/HTML export and are not decrypted by the File panel.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.policyFileStatus, "v8 文件加密失败：" + error.message, "danger");
+  } finally {
+    state.policyFileEncryptBusy = false;
+    syncPolicyButtons();
+    refreshQuorumRowNumbers();
+  }
+}
+
+/* ---------- v4/v5 Human Wall quorum + v7 Prism Policy packet / v8 policy stream decrypt ---------- */
 
 function isV7PolicyPacket(packet) {
   return Boolean(
@@ -2912,11 +3089,21 @@ function isV7PolicyPacket(packet) {
   );
 }
 
+function isV8PolicyFileSource(source) {
+  return Boolean(
+    source && typeof source === "object" &&
+    source.version === "tri-color-file/v8" &&
+    Array.isArray(source.humans) && source.humans.length > 0 &&
+    source.policy && typeof source.policy === "object" &&
+    Array.isArray(source.policy.clauses)
+  );
+}
+
 function isSupportedQuorumPacket(packet) {
   if (!packet || typeof packet !== "object") {
     return false;
   }
-  if (isV7PolicyPacket(packet)) {
+  if (isV7PolicyPacket(packet) || isV8PolicyFileSource(packet)) {
     return true;
   }
   return Boolean(
@@ -2929,7 +3116,7 @@ function getQuorumShares(packet) {
   if (!packet || typeof packet !== "object") {
     return [];
   }
-  if (isV7PolicyPacket(packet)) {
+  if (isV7PolicyPacket(packet) || isV8PolicyFileSource(packet)) {
     return packet.humans;
   }
   if (packet.gate && Array.isArray(packet.gate.shares)) {
@@ -2939,7 +3126,7 @@ function getQuorumShares(packet) {
 }
 
 function getQuorumPasskeyShares(packet) {
-  if (isV7PolicyPacket(packet)) {
+  if (isV7PolicyPacket(packet) || isV8PolicyFileSource(packet)) {
     return packet.humans.filter((human) => human && human.passkey);
   }
   if (
@@ -2969,10 +3156,23 @@ function syncQuorumDecryptButtons() {
   const loaded = isSupportedQuorumPacket(packet);
   const passkeyShares = getQuorumPasskeyShares(packet);
   const hasPasskeyShares = passkeyShares.length > 0;
+  const busy = Boolean(state.quorumDecryptBusy);
   ui.quorumDecryptBtn.disabled = !loaded || state.quorumDecryptBusy;
   if (ui.quorumPasskeyDecryptBtn) {
     ui.quorumPasskeyDecryptBtn.classList.toggle("hidden", !hasPasskeyShares);
     ui.quorumPasskeyDecryptBtn.disabled = !hasPasskeyShares || state.quorumDecryptBusy;
+  }
+  if (ui.quorumParseBtn) {
+    ui.quorumParseBtn.disabled = busy;
+  }
+  if (ui.quorumDecryptSource) {
+    ui.quorumDecryptSource.disabled = busy;
+  }
+  if (ui.quorumDecryptFile) {
+    ui.quorumDecryptFile.disabled = busy;
+  }
+  if (ui.quorumPolicyFileInput) {
+    ui.quorumPolicyFileInput.disabled = busy;
   }
   if (ui.quorumPasskeyDecryptNote) {
     ui.quorumPasskeyDecryptNote.classList.toggle("hidden", !hasPasskeyShares);
@@ -2983,12 +3183,14 @@ function syncQuorumDecryptButtons() {
       const mismatched = rpIds.filter((rpId) => rpId !== location.hostname);
       const labels = passkeyShares.map((share) => share.label).join(", ");
       const isV7 = isV7PolicyPacket(packet);
+      const isV8 = isV8PolicyFileSource(packet);
       ui.quorumPasskeyDecryptNote.classList.toggle("is-danger", mismatched.length > 0);
       ui.quorumPasskeyDecryptNote.textContent =
-        (isV7 ? "v7 Prism Policy" : "v5") + " 含 Passkey 份额（" + labels + "，rpId " +
+        (isV8 ? "v8 Prism Policy 文件" : (isV7 ? "v7 Prism Policy" : "v5")) +
+        " 含 Passkey 份额（" + labels + "，rpId " +
         (rpIds.join(", ") || "(unknown)") + "）。点击" +
         "「使用 Passkey PRF 验证并解密」时只会为已填写的 Passkey 行逐个请求 WebAuthn 验证；已填写的非 Passkey 行无需 PRF，" +
-        (isV7
+        (isV7 || isV8
           ? "任意一个条款满足即可解密（只用非 Passkey 行满足条款时不会触发 WebAuthn）。"
           : "任意 k 份有效份额即可解密（只用非 Passkey 行满足阈值时不会触发 WebAuthn）。") +
         (mismatched.length > 0
@@ -3002,6 +3204,16 @@ function syncQuorumDecryptButtons() {
   }
 }
 
+function clearQuorumV8FileState() {
+  state.quorumDecryptV8File = null;
+  state.quorumDecryptV8Header = null;
+  state.quorumDecryptV8HeaderLength = 0;
+  state.quorumDecryptV8FileMeta = null;
+  if (ui.quorumPolicyFileInput) {
+    ui.quorumPolicyFileInput.value = "";
+  }
+}
+
 function clearQuorumDecryptRows(message, tone = "") {
   ui.quorumDecryptRows.innerHTML = "";
   state.quorumDecryptPacket = null;
@@ -3009,6 +3221,7 @@ function clearQuorumDecryptRows(message, tone = "") {
   state.quorumDecryptVersion = "";
   state.quorumDecryptFingerprint = "";
   state.quorumDecryptPasskeyShareIndices = [];
+  clearQuorumV8FileState();
   syncQuorumDecryptButtons();
   if (message !== undefined) {
     setStatus(ui.quorumDecryptMeta, message, tone);
@@ -3017,9 +3230,11 @@ function clearQuorumDecryptRows(message, tone = "") {
 
 function renderQuorumDecryptRows(packet) {
   const isV7 = packet.version === "tri-color-cipher/v7";
-  const gate = isV7 ? null : packet.gate;
+  const isV8 = isV8PolicyFileSource(packet);
+  const isPolicySource = isV7 || isV8;
+  const gate = isPolicySource ? null : packet.gate;
   const shares = getQuorumShares(packet);
-  const total = isV7 ? shares.length : gate.total;
+  const total = isPolicySource ? shares.length : gate.total;
   ui.quorumDecryptRows.innerHTML = "";
   for (const share of shares) {
     const row = document.createElement("section");
@@ -3030,17 +3245,17 @@ function renderQuorumDecryptRows(packet) {
     if (sharePasskey) {
       row.classList.add("quorum-passkey-share");
       row.dataset.passkeyRequired = "true";
-    } else if (packet.version === "tri-color-cipher/v5" || isV7) {
+    } else if (packet.version === "tri-color-cipher/v5" || isPolicySource) {
       row.dataset.passkeyRequired = "false";
     }
     const originMismatch = Boolean(sharePasskey && sharePasskey.rpId !== location.hostname);
     const passkeyMeta = sharePasskey
       ? " · 需要 Passkey PRF"
-      : ((packet.version === "tri-color-cipher/v5" || isV7) ? " · 无需 Passkey" : "");
+      : ((packet.version === "tri-color-cipher/v5" || isPolicySource) ? " · 无需 Passkey" : "");
     const passkeyNote = sharePasskey
       ? `<p class="field-note passkey-note quorum-share-passkey-note${originMismatch ? " is-danger" : ""}">需要 Passkey PRF 用户验证：credentialId <code>${escapeHtmlText(String(sharePasskey.credentialId || ""))}</code> · rpId <code>${escapeHtmlText(String(sharePasskey.rpId || ""))}</code>。${originMismatch ? "来源不匹配：当前页面来源为 " + escapeHtmlText(location.hostname) + "，WebAuthn 凭据与来源绑定，请切换到 rpId 对应来源再验证。" : "仅在填写本行并参与解密时才需要该 Passkey。"}</p>`
       : "";
-    const shareMetaPrefix = isV7 ? "Human" : "份额";
+    const shareMetaPrefix = isPolicySource ? "Human" : "份额";
     row.innerHTML = `
       <div class="share-head">
         <div>
@@ -3087,11 +3302,13 @@ function prepareQuorumDecryptSource(rawText, options = {}) {
   const raw = String(rawText ?? "").trim();
   if (!raw) {
     clearQuorumDecryptRows(
-      "Waiting for a v4/v5 multi-human quorum packet or a v7 Prism Policy packet (JSON or exported HTML).",
+      "Waiting for a v4/v5 multi-human quorum packet, a v7 Prism Policy packet (JSON or exported HTML), or an imported v8 Prism Policy .pseal file.",
       ""
     );
     return false;
   }
+  // A pasted/imported packet source always replaces any loaded v8 policy file.
+  clearQuorumV8FileState();
   let parsed;
   try {
     parsed = parseDecryptSource(raw);
@@ -3265,21 +3482,185 @@ function prepareQuorumDecryptSource(rawText, options = {}) {
   return true;
 }
 
-function setQuorumDecryptSource(text) {
+function setQuorumDecryptSource(text, options = { silent: true }) {
   if (state.quorumDecryptParseTimer !== null) {
     window.clearTimeout(state.quorumDecryptParseTimer);
     state.quorumDecryptParseTimer = null;
   }
   ui.quorumDecryptSource.value = text;
-  return prepareQuorumDecryptSource(text, { silent: true });
+  return prepareQuorumDecryptSource(text, options);
+}
+
+function buildQuorumV8Source(header) {
+  return {
+    version: header.version,
+    policyId: header.policyId,
+    fileId: header.fileId,
+    packetId: header.fileId,
+    humans: header.humans,
+    policy: header.policy,
+    chunkSize: header.chunkSize,
+    packetSalt: header.packetSalt,
+    iv: header.iv,
+    mixedColor: header.mixedColor,
+    lightTone: header.lightTone,
+    darkTone: header.darkTone
+  };
+}
+
+function quorumV8MetaText(packet, file, headerLength) {
+  const passkeyShares = getQuorumPasskeyShares(packet);
+  const passkeyLabels = passkeyShares.map((share) => share.label).join(", ");
+  const humanLabels = packet.humans.map((human) => human.label).join(", ");
+  return "Parsed v8 Prism Policy file: any one clause unlocks (OR semantics) · filename (local): " +
+    file.name + " · policyId " + packet.policyId + " · " +
+    countLabel(packet.policy.clauses.length, "clause") + " (" +
+    policyClauseSummaryText(packet.policy.clauses) + ") · " +
+    countLabel(packet.humans.length, "human") + " (" + humanLabels + ") · clauses: " +
+    policyClauseDetailText(packet) +
+    (passkeyShares.length > 0
+      ? " · passkey PRF required for " + countLabel(passkeyShares.length, "share") + " (" + passkeyLabels + ")"
+      : " · no passkey shares") +
+    " · public header " + headerLength + " bytes · metadata encrypted (title, filename and MIME stay inside the container, not in the public header)";
+}
+
+function applyQuorumV8FileState(options = {}) {
+  const file = state.quorumDecryptV8File;
+  const header = state.quorumDecryptV8Header;
+  const headerLength = state.quorumDecryptV8HeaderLength;
+  if (!file || !header || !headerLength) {
+    return false;
+  }
+  const packet = buildQuorumV8Source(header);
+  const meta = state.quorumDecryptV8FileMeta || {};
+  const fingerprint = JSON.stringify([
+    header.version,
+    header.fileId,
+    header.policyId,
+    header.humans,
+    header.policy,
+    header.packetSalt,
+    header.iv,
+    header.chunkSize,
+    meta.name === undefined ? file.name : meta.name,
+    meta.size === undefined ? file.size : meta.size,
+    meta.lastModified === undefined ? file.lastModified : meta.lastModified
+  ]);
+  const sameFile = state.quorumDecryptFingerprint === fingerprint &&
+    ui.quorumDecryptRows.children.length === header.humans.length;
+  state.quorumDecryptPacket = packet;
+  state.quorumDecryptPacketId = header.fileId;
+  state.quorumDecryptVersion = header.version;
+  state.quorumDecryptFingerprint = fingerprint;
+  const passkeyShares = getQuorumPasskeyShares(packet);
+  state.quorumDecryptPasskeyShareIndices = passkeyShares.map((share) => share.index);
+  if (!sameFile) {
+    renderQuorumDecryptRows(packet);
+  }
+  syncQuorumDecryptButtons();
+  setStatus(
+    ui.quorumDecryptMeta,
+    quorumV8MetaText(packet, file, headerLength) +
+      ". Fill the complete human share rows of any one clause below" +
+      (passkeyShares.length > 0
+        ? "; passkey PRF is requested only for filled passkey rows, and clauses satisfied entirely by non-passkey rows need 0 PRFs."
+        : "; click「用人类份额解密」to satisfy a clause."),
+    "success"
+  );
+  if (!options.keepStatus) {
+    ui.quorumDecryptOutput.value = "";
+    if (passkeyShares.length > 0) {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "v8 Prism Policy file parsed. Fill the complete human share rows for any one policy clause, then click" +
+          "「使用 Passkey PRF 验证并解密」(it only requests PRFs for filled passkey rows; clauses satisfied" +
+          " entirely by non-passkey humans need 0 PRFs). Any one satisfied clause unlocks the file; decryption" +
+          " downloads the restored file instead of showing text here.",
+        ""
+      );
+    } else {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "v8 Prism Policy file parsed. Fill the complete human share rows for any one policy clause and click" +
+          "「用人类份额解密」. Any one satisfied clause unlocks the file; decryption downloads the restored file" +
+          " instead of showing text here.",
+        ""
+      );
+    }
+  }
+  return true;
 }
 
 function handleQuorumParse() {
+  if (state.quorumDecryptBusy) {
+    return;
+  }
   if (state.quorumDecryptParseTimer !== null) {
     window.clearTimeout(state.quorumDecryptParseTimer);
     state.quorumDecryptParseTimer = null;
   }
+  const raw = ui.quorumDecryptSource.value.trim();
+  if (!raw && state.quorumDecryptV8File && state.quorumDecryptV8Header) {
+    // The v8 file is the active source; re-apply it without discarding typed share rows.
+    applyQuorumV8FileState();
+    return;
+  }
   prepareQuorumDecryptSource(ui.quorumDecryptSource.value);
+}
+
+async function handleQuorumPolicyFileImport(event) {
+  const [file] = event.target.files || [];
+  if (!file) {
+    return;
+  }
+  if (state.quorumDecryptBusy) {
+    event.target.value = "";
+    return;
+  }
+  if (state.quorumDecryptParseTimer !== null) {
+    window.clearTimeout(state.quorumDecryptParseTimer);
+    state.quorumDecryptParseTimer = null;
+  }
+  // Loading a v8 policy stream replaces any pasted packet source and stale rows.
+  ui.quorumDecryptSource.value = "";
+  ui.quorumDecryptOutput.value = "";
+  clearQuorumDecryptRows("Reading v8 Prism Policy file header...", "");
+  try {
+    const prefixLength = Math.min(file.size, V8_FILE_HEADER_PREFIX_BYTES);
+    if (prefixLength < FILE_MAGIC_V8_BYTES.length + 4) {
+      throw new Error(
+        "Not a v8 Prism Policy .pseal file: the file is too short to contain a PRISMSEALFILEv8 header. " +
+          "Import v8 policy streams here; v3/v5 files belong in the「文件加解密」panel; v6 quorum files are supported via CLI/core only."
+      );
+    }
+    const prefix = new Uint8Array(await file.slice(0, prefixLength).arrayBuffer());
+    if (!hasMagicPrefix(prefix, FILE_MAGIC_V8_BYTES)) {
+      throw new Error(
+        "Not a v8 Prism Policy .pseal file: missing PRISMSEALFILEv8 magic. " +
+          "Import v8 policy streams here; v3/v5 files belong in the「文件加解密」panel; v6 quorum files are supported via CLI/core only."
+      );
+    }
+    let parsed;
+    try {
+      parsed = parseFileHeaderV8(prefix);
+    } catch (error) {
+      throw new Error("v8 Prism Policy header parse failed: " + error.message);
+    }
+    state.quorumDecryptV8File = file;
+    state.quorumDecryptV8Header = parsed.header;
+    state.quorumDecryptV8HeaderLength = parsed.headerLength;
+    state.quorumDecryptV8FileMeta = {
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified
+    };
+    applyQuorumV8FileState();
+  } catch (error) {
+    ui.quorumDecryptOutput.value = "";
+    clearQuorumDecryptRows("v8 Prism Policy file load failed: " + error.message, "danger");
+  } finally {
+    event.target.value = "";
+  }
 }
 
 async function handleQuorumDecryptFile(event) {
@@ -3287,14 +3668,20 @@ async function handleQuorumDecryptFile(event) {
   if (!file) {
     return;
   }
+  if (state.quorumDecryptBusy) {
+    event.target.value = "";
+    return;
+  }
   try {
+    const hadV8File = Boolean(state.quorumDecryptV8File || state.quorumDecryptV8Header);
+    clearQuorumV8FileState();
     if (file.size > MAX_SOURCE_BYTES) {
       throw new Error("File exceeds the supported source size limit.");
     }
     const text = await file.text();
-    setQuorumDecryptSource(text);
+    setQuorumDecryptSource(text, { silent: !hadV8File });
   } catch (error) {
-    setStatus(ui.quorumDecryptMeta, "Import failed: " + error.message, "danger");
+    clearQuorumDecryptRows("Import failed: " + error.message, "danger");
   } finally {
     event.target.value = "";
   }
@@ -3305,7 +3692,10 @@ function collectQuorumDecryptCredentials(packet) {
   const credentials = [];
   const passkeyRows = [];
   const shares = getQuorumShares(packet);
-  const supportsPasskey = packet.version === "tri-color-cipher/v5" || packet.version === "tri-color-cipher/v7";
+  const supportsPasskey =
+    packet.version === "tri-color-cipher/v5" ||
+    packet.version === "tri-color-cipher/v7" ||
+    isV8PolicyFileSource(packet);
   for (const row of rows) {
     const shareIndex = Number(row.dataset.shareIndex);
     const colors = [...row.querySelectorAll(".quorum-share-color")].map((input) => input.value.trim());
@@ -3327,6 +3717,131 @@ function collectQuorumDecryptCredentials(packet) {
   return { credentials, passkeyRows };
 }
 
+async function runQuorumV8FileDecrypt(packet, credentials, verifiedPasskeys, snapshot) {
+  const file = snapshot && snapshot.file;
+  const header = snapshot && snapshot.header;
+  const headerLength = snapshot && snapshot.headerLength;
+  if (!file || !header || !Number.isInteger(headerLength) || headerLength <= 0) {
+    throw new Error(
+      "The v8 Prism Policy .pseal file is no longer loaded. Import it again with「导入 v8 策略流 .pseal 文件」."
+    );
+  }
+  setStatus(ui.quorumDecryptStatus, "Verifying human shares and deriving the v8 file content key...", "");
+  await yieldToUi();
+  const decryptor = await createFileDecryptorV8(header, null, { credentials });
+  const totalLength = file.size;
+  let offset = headerLength;
+  if (offset + 4 > totalLength) {
+    throw new Error("Invalid tri-color file metadata record length.");
+  }
+  const metaLengthBytes = new Uint8Array(await file.slice(offset, offset + 4).arrayBuffer());
+  if (metaLengthBytes.length !== 4) {
+    throw new Error("Invalid tri-color file metadata record length.");
+  }
+  const metaLength = readUint32BigEndian(metaLengthBytes, 0);
+  if (
+    metaLength < 16 ||
+    metaLength > MAX_FILE_METADATA_BYTES + 16 ||
+    offset + 4 + metaLength > totalLength
+  ) {
+    throw new Error("Invalid tri-color file metadata record length.");
+  }
+  if (offset + 4 + metaLength === totalLength) {
+    throw new Error("Invalid tri-color file container: missing data record.");
+  }
+  const metaFramed = new Uint8Array(await file.slice(offset, offset + 4 + metaLength).arrayBuffer());
+  if (metaFramed.length !== 4 + metaLength) {
+    throw new Error("Invalid tri-color file metadata record length.");
+  }
+  const metaPlain = await decryptor.decryptRecord("meta", 0, false, metaFramed);
+  offset += 4 + metaLength;
+  let parsedMetadata;
+  try {
+    parsedMetadata = JSON.parse(TEXT_DECODER.decode(metaPlain));
+  } catch (_) {
+    throw new Error("Invalid decrypted file metadata JSON.");
+  }
+  const metadata = validateFileMetadata(parsedMetadata);
+
+  setStatus(
+    ui.quorumDecryptStatus,
+    "Decrypting " + metadata.filename + " (v8 Prism Policy streaming, 0 chunks)...",
+    ""
+  );
+  await yieldToUi();
+
+  const plainParts = [];
+  let totalBytes = 0;
+  let chunks = 0;
+  let finished = false;
+  for (let index = 0; index < MAX_FILE_CHUNKS; index += 1) {
+    if (offset + 4 > totalLength) {
+      throw new Error("Invalid tri-color file container: missing final data record.");
+    }
+    const lengthBytes = new Uint8Array(await file.slice(offset, offset + 4).arrayBuffer());
+    if (lengthBytes.length !== 4) {
+      throw new Error("Invalid tri-color file record length.");
+    }
+    const recordLength = readUint32BigEndian(lengthBytes, 0);
+    if (
+      recordLength < 16 ||
+      recordLength > header.chunkSize + 16 ||
+      offset + 4 + recordLength > totalLength
+    ) {
+      throw new Error("Invalid tri-color file record length.");
+    }
+    const isFinal = offset + 4 + recordLength === totalLength;
+    const framed = new Uint8Array(await file.slice(offset, offset + 4 + recordLength).arrayBuffer());
+    if (framed.length !== 4 + recordLength) {
+      throw new Error("Invalid tri-color file record length.");
+    }
+    const chunkPlain = await decryptor.decryptRecord("data", index, isFinal, framed);
+    plainParts.push(chunkPlain);
+    totalBytes += chunkPlain.length;
+    if (totalBytes > MAX_STREAM_FILE_BYTES) {
+      throw new Error("Decrypted file exceeds the supported size limit.");
+    }
+    offset += 4 + recordLength;
+    chunks = index + 1;
+    if (isFinal) {
+      finished = true;
+      break;
+    }
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Decrypting " + metadata.filename + " (v8 Prism Policy streaming, " + chunks + " chunk(s), " +
+        formatBytes(totalBytes) + ")...",
+      ""
+    );
+    await yieldToUi();
+  }
+  if (!finished) {
+    throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+  }
+  if (offset !== totalLength) {
+    throw new Error("Invalid tri-color file container: trailing data.");
+  }
+  if (chunks < 1) {
+    throw new Error("Invalid tri-color file container: missing final data record.");
+  }
+
+  const downloadName = sanitizeFilename(metadata.filename, "prismseal-restored");
+  triggerBlobDownload(
+    downloadName,
+    new Blob(plainParts, { type: metadata.mimeType || "application/octet-stream" })
+  );
+  setStatus(
+    ui.quorumDecryptStatus,
+    "Policy clause satisfied. v8 Prism Policy file decrypted (policyId " + header.policyId + "; " +
+      countLabel(header.policy.clauses.length, "clause") + "; " +
+      countLabel(header.humans.length, "human") + "; " +
+      chunks + " chunk(s); " + totalBytes + " bytes (" + formatBytes(totalBytes) + "); " +
+      credentials.length + " share row(s) submitted; " +
+      verifiedPasskeys + " passkey PRF verified; downloaded " + downloadName + ").",
+    "success"
+  );
+}
+
 async function runQuorumDecrypt(usePasskey) {
   if (state.quorumDecryptBusy) {
     return;
@@ -3336,16 +3851,30 @@ async function runQuorumDecrypt(usePasskey) {
   if (!isSupportedQuorumPacket(packet)) {
     setStatus(
       ui.quorumDecryptStatus,
-      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet or a v7 Prism Policy packet first.",
+      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet or a v7 Prism Policy packet, or import a v8 Prism Policy .pseal file first.",
       "danger"
     );
     return;
   }
   const isV7 = packet.version === "tri-color-cipher/v7";
+  const isV8 = isV8PolicyFileSource(packet);
+  const v8Snapshot = isV8
+    ? {
+      file: state.quorumDecryptV8File,
+      header: state.quorumDecryptV8Header,
+      headerLength: state.quorumDecryptV8HeaderLength,
+      fingerprint: state.quorumDecryptFingerprint
+    }
+    : null;
   state.quorumDecryptBusy = true;
   syncQuorumDecryptButtons();
   try {
     setStatus(ui.quorumDecryptStatus, "Verifying human shares and clearing the human gate...", "");
+    if (isV8 && (!v8Snapshot.file || !v8Snapshot.header || !v8Snapshot.headerLength)) {
+      throw new Error(
+        "The v8 Prism Policy .pseal file is no longer loaded. Import it again with「导入 v8 策略流 .pseal 文件」."
+      );
+    }
     const { credentials, passkeyRows } = collectQuorumDecryptCredentials(packet);
     if (credentials.length === 0) {
       throw new Error(
@@ -3381,10 +3910,26 @@ async function runQuorumDecrypt(usePasskey) {
       ui.quorumDecryptStatus,
       verifiedPasskeys > 0
         ? "Passkey PRF verified for " + verifiedPasskeys + " filled share row(s); decrypting " +
-          (isV7 ? "v7 Prism Policy" : "v5 quorum") + " packet..."
-        : "Verifying human shares and clearing the human gate...",
+          (isV8
+            ? "v8 Prism Policy file..."
+            : (isV7 ? "v7 Prism Policy" : "v5 quorum") + " packet...")
+        : (isV8 ? "Decrypting v8 Prism Policy file..." : "Verifying human shares and clearing the human gate..."),
       ""
     );
+    if (isV8) {
+      if (
+        state.quorumDecryptV8File !== v8Snapshot.file ||
+        state.quorumDecryptV8Header !== v8Snapshot.header ||
+        state.quorumDecryptV8HeaderLength !== v8Snapshot.headerLength ||
+        state.quorumDecryptFingerprint !== v8Snapshot.fingerprint
+      ) {
+        throw new Error(
+          "The loaded v8 Prism Policy .pseal file or its metadata changed before decryption started. Nothing was decrypted; reload the file and try again."
+        );
+      }
+      await runQuorumV8FileDecrypt(packet, credentials, verifiedPasskeys, v8Snapshot);
+      return;
+    }
     const result = await decryptCollection(packet, null, { credentials });
     ui.quorumDecryptOutput.value = result.formatted;
     if (isV7) {
@@ -3432,14 +3977,23 @@ async function handleQuorumDecrypt() {
     ui.quorumDecryptOutput.value = "";
     setStatus(
       ui.quorumDecryptStatus,
-      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet or a v7 Prism Policy packet first.",
+      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet or a v7 Prism Policy packet, or import a v8 Prism Policy .pseal file first.",
       "danger"
     );
     return;
   }
   if (getQuorumPasskeyShares(packet).length > 0) {
     ui.quorumDecryptOutput.value = "";
-    if (isV7PolicyPacket(packet)) {
+    if (isV8PolicyFileSource(packet)) {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "Passkey verification available: this v8 Prism Policy file has passkey-protected human share(s). Click" +
+          "「使用 Passkey PRF 验证并解密」to run WebAuthn user verification for the filled passkey rows only; any one" +
+          " satisfied policy clause unlocks the file, and clauses satisfied entirely by non-passkey humans need no PRF." +
+          " Nothing was decrypted by this click.",
+        ""
+      );
+    } else if (isV7PolicyPacket(packet)) {
       setStatus(
         ui.quorumDecryptStatus,
         "Passkey verification available: this v7 Prism Policy packet has passkey-protected human share(s). Click" +
@@ -3471,7 +4025,7 @@ async function handleQuorumPasskeyDecrypt() {
     ui.quorumDecryptOutput.value = "";
     setStatus(
       ui.quorumDecryptStatus,
-      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet or a v7 Prism Policy packet first.",
+      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet or a v7 Prism Policy packet, or import a v8 Prism Policy .pseal file first.",
       "danger"
     );
     return;
@@ -3479,7 +4033,9 @@ async function handleQuorumPasskeyDecrypt() {
   if (getQuorumPasskeyShares(packet).length === 0) {
     setStatus(
       ui.quorumDecryptStatus,
-      "This loaded quorum/policy packet has no passkey-protected shares. Use「用人类份额解密」.",
+      isV8PolicyFileSource(packet)
+        ? "This loaded v8 Prism Policy file has no passkey-protected shares. Use「用人类份额解密」."
+        : "This loaded quorum/policy packet has no passkey-protected shares. Use「用人类份额解密」.",
       "danger"
     );
     return;
@@ -3747,19 +4303,35 @@ function bindEvents() {
   ui.quorumDownloadHtmlBtn.addEventListener("click", handleQuorumDownloadHtml);
   ui.policyTemplateBtn.addEventListener("click", handlePolicyTemplate);
   ui.policyRunBtn.addEventListener("click", handlePolicyEncrypt);
+  if (ui.policyFileRunBtn) {
+    ui.policyFileRunBtn.addEventListener("click", handlePolicyFileEncrypt);
+  }
   ui.policyDownloadJsonBtn.addEventListener("click", handlePolicyDownloadJson);
   ui.policyDownloadHtmlBtn.addEventListener("click", handlePolicyDownloadHtml);
   ui.quorumParseBtn.addEventListener("click", handleQuorumParse);
   ui.quorumDecryptSource.addEventListener("input", () => {
+    if (state.quorumDecryptBusy) {
+      return;
+    }
     if (state.quorumDecryptParseTimer !== null) {
       window.clearTimeout(state.quorumDecryptParseTimer);
     }
+    const replacedV8File = Boolean(state.quorumDecryptV8File || state.quorumDecryptV8Header);
+    if (replacedV8File) {
+      // Editing the textarea switches the active source back to a pasted packet.
+      ui.quorumDecryptOutput.value = "";
+      clearQuorumDecryptRows("Parsing pasted packet source...", "");
+    }
     state.quorumDecryptParseTimer = window.setTimeout(() => {
       state.quorumDecryptParseTimer = null;
-      prepareQuorumDecryptSource(ui.quorumDecryptSource.value, { silent: true });
+      // Refresh the status box when a loaded v8 file is replaced by pasted text so no stale v8 prompt remains.
+      prepareQuorumDecryptSource(ui.quorumDecryptSource.value, replacedV8File ? {} : { silent: true });
     }, 250);
   });
   ui.quorumDecryptFile.addEventListener("change", handleQuorumDecryptFile);
+  if (ui.quorumPolicyFileInput) {
+    ui.quorumPolicyFileInput.addEventListener("change", handleQuorumPolicyFileImport);
+  }
   ui.quorumDecryptBtn.addEventListener("click", handleQuorumDecrypt);
   if (ui.quorumPasskeyDecryptBtn) {
     ui.quorumPasskeyDecryptBtn.addEventListener("click", handleQuorumPasskeyDecrypt);

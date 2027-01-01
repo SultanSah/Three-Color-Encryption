@@ -25,6 +25,7 @@ export const TRI_COLOR_FILE_VERSION_V2 = "tri-color-file/v2";
 export const TRI_COLOR_FILE_VERSION = "tri-color-file/v3";
 export const TRI_COLOR_FILE_VERSION_V5 = "tri-color-file/v5";
 export const TRI_COLOR_FILE_VERSION_V6 = "tri-color-file/v6";
+export const TRI_COLOR_FILE_VERSION_V8 = "tri-color-file/v8";
 export const PBKDF2_ITERATIONS_V1 = 210000;
 export const PBKDF2_ITERATIONS_V2 = 600000;
 export const PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_V2;
@@ -46,6 +47,7 @@ export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_FILE_CONTAINER_BYTES = MAX_FILE_BYTES + 64 * 1024;
 export const MAX_FILE_METADATA_BYTES = 16 * 1024;
 export const MAX_V6_FILE_HEADER_BYTES = 64 * 1024;
+export const MAX_V8_FILE_HEADER_BYTES = 64 * 1024;
 export const ARGON2_MEMORY_KIB = 19456;
 export const ARGON2_ITERATIONS = 2;
 export const ARGON2_PARALLELISM = 1;
@@ -286,6 +288,9 @@ function requireIntegerInRange(value, label, minimum, maximum) {
 }
 
 function requireBase64Field(value, label, minBytes, maxBytes) {
+  if (typeof value !== "string") {
+    throw new Error(label + " must be valid base64.");
+  }
   let decoded;
   try {
     decoded = base64ToBytes(value);
@@ -1579,6 +1584,86 @@ async function deriveV7Surface(rawKeyBytes, saltBytes, ivBytes) {
   };
 }
 
+function buildV8AuthenticatedData(context, fields) {
+  return TEXT_ENCODER.encode(JSON.stringify(["PrismSealAAD", "v8", context, ...fields]));
+}
+
+function buildV8KeyMaterial(canonicalColors, triSkeleton, passphrase, cardSecretBase64, prfBase64) {
+  return JSON.stringify([
+    "PrismSeal:key-material",
+    "v8",
+    ...canonicalColors,
+    triSkeleton,
+    normalizePassphrase(passphrase),
+    cardSecretBase64,
+    prfBase64 === null || prfBase64 === undefined ? null : prfBase64
+  ]);
+}
+
+async function deriveV8RawKey(colors, kdf, passphrase, cardSecretBase64, prfBase64) {
+  const canonical = canonicalizeColors(colors);
+  const triSkeleton = buildTriSkeleton(canonical);
+  const material = buildV8KeyMaterial(
+    canonical,
+    triSkeleton,
+    passphrase,
+    cardSecretBase64,
+    prfBase64
+  );
+  const salt = base64ToBytes(kdf.salt);
+  if (kdf.name === "argon2id") {
+    const result = await argon2idAsync(TEXT_ENCODER.encode(material), salt, {
+      m: kdf.memoryKiB,
+      t: kdf.iterations,
+      p: kdf.parallelism,
+      dkLen: 32
+    });
+    return new Uint8Array(result);
+  }
+  const cryptoApi = getCryptoOrThrow();
+  const baseKey = await cryptoApi.subtle.importKey(
+    "raw",
+    TEXT_ENCODER.encode(material),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await cryptoApi.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: kdf.iterations,
+      hash: "SHA-256"
+    },
+    baseKey,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
+async function deriveV8Surface(rawKeyBytes, saltBytes, ivBytes) {
+  const cryptoApi = getCryptoOrThrow();
+  const material = new Uint8Array([
+    ...TEXT_ENCODER.encode("PrismSeal:v8:surface|"),
+    ...toUint8Array(rawKeyBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(saltBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(ivBytes)
+  ]);
+  const digest = new Uint8Array(await cryptoApi.subtle.digest("SHA-256", material));
+  const mixedColor = rgbToHex(
+    48 + (digest[0] % 112),
+    48 + (digest[1] % 112),
+    48 + (digest[2] % 112)
+  );
+  return {
+    mixedColor,
+    lightTone: mixWithWhite(mixedColor, 0.28),
+    darkTone: mixWithBlack(mixedColor, 0.5)
+  };
+}
+
 function v5ShareDescriptorFields(share) {
   const passkey = share.passkey || null;
   return [
@@ -1912,6 +1997,19 @@ async function derivePolicyId(policy) {
       "SHA-256",
       TEXT_ENCODER.encode(
         "PrismSeal:v7:policy-id|" + JSON.stringify(canonicalPolicyDefinition(policy))
+      )
+    )
+  );
+  return bytesToHex(digest).slice(0, 16);
+}
+
+async function deriveV8PolicyId(policy) {
+  const cryptoApi = getCryptoOrThrow();
+  const digest = new Uint8Array(
+    await cryptoApi.subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode(
+        "PrismSeal:v8:policy-id|" + JSON.stringify(canonicalPolicyDefinition(policy))
       )
     )
   );
@@ -5638,10 +5736,12 @@ export const FILE_MAGIC_V2_TEXT = "PRISMSEALFILEv2\n";
 export const FILE_MAGIC_V3_TEXT = "PRISMSEALFILEv3\n";
 export const FILE_MAGIC_V5_TEXT = "PRISMSEALFILEv5\n";
 export const FILE_MAGIC_V6_TEXT = "PRISMSEALFILEv6\n";
+export const FILE_MAGIC_V8_TEXT = "PRISMSEALFILEv8\n";
 const FILE_MAGIC_BYTES_V2 = TEXT_ENCODER.encode(FILE_MAGIC_V2_TEXT);
 const FILE_MAGIC_BYTES_V3 = TEXT_ENCODER.encode(FILE_MAGIC_V3_TEXT);
 const FILE_MAGIC_BYTES_V5 = TEXT_ENCODER.encode(FILE_MAGIC_V5_TEXT);
 const FILE_MAGIC_BYTES_V6 = TEXT_ENCODER.encode(FILE_MAGIC_V6_TEXT);
+const FILE_MAGIC_BYTES_V8 = TEXT_ENCODER.encode(FILE_MAGIC_V8_TEXT);
 const MAX_FILENAME_LENGTH = 255;
 const MAX_MIME_TYPE_LENGTH = 255;
 
@@ -5996,6 +6096,17 @@ function validateFileRecordArgs(chunkSize, kind, index, isFinal) {
   }
 }
 
+function reserveFileRecord(issuedRecords, kind, index) {
+  const recordId = kind + ":" + index;
+  if (issuedRecords.has(recordId)) {
+    throw new Error(
+      "File record " + kind + " " + index +
+        " has already been encrypted by this encryptor; each record must be encrypted once with a fresh nonce."
+    );
+  }
+  issuedRecords.add(recordId);
+}
+
 export function parseFileHeaderV3(containerBytes) {
   const bytes = toUint8Array(containerBytes);
   if (bytes.length < FILE_MAGIC_BYTES_V3.length + 4) {
@@ -6080,6 +6191,7 @@ export async function createFileEncryptor(colors, options = {}) {
   ]);
   const key = await importRawAesKeyV2(rawKey, ["encrypt"]);
   const baseIv = iv;
+  const issuedRecords = new Set();
 
   return {
     header: safeHeader,
@@ -6093,6 +6205,7 @@ export async function createFileEncryptor(colors, options = {}) {
       if (plainBytes.length > maxPlain) {
         throw new Error("File record exceeds the maximum size of " + maxPlain + " bytes.");
       }
+      reserveFileRecord(issuedRecords, kind, index);
       const counter = kind === "meta" ? 0 : 1 + index;
       const nonce = deriveFileRecordNonce(baseIv, counter);
       const aad = buildFileChunkAad(safeHeader, kind, index, isFinal);
@@ -6429,6 +6542,7 @@ export async function createFileEncryptorV5(colors, options = {}) {
   ]);
   const key = await importRawAesKeyV2(contentKey, ["encrypt"]);
   const baseIv = iv;
+  const issuedRecords = new Set();
 
   return {
     header: safeHeader,
@@ -6443,6 +6557,7 @@ export async function createFileEncryptorV5(colors, options = {}) {
       if (plainBytes.length > maxPlain) {
         throw new Error("File record exceeds the maximum size of " + maxPlain + " bytes.");
       }
+      reserveFileRecord(issuedRecords, kind, index);
       const counter = kind === "meta" ? 0 : 1 + index;
       const nonce = deriveFileRecordNonce(baseIv, counter);
       const aad = buildV5ChunkAad(safeHeader, kind, index, isFinal);
@@ -6874,6 +6989,7 @@ export async function createFileEncryptorV6(participants, options = {}) {
   ]);
   const key = await importRawAesKeyV2(contentKey, ["encrypt"]);
   const baseIv = iv;
+  const issuedRecords = new Set();
 
   return {
     header: safeHeader,
@@ -6888,6 +7004,7 @@ export async function createFileEncryptorV6(participants, options = {}) {
       if (plainBytes.length > maxPlain) {
         throw new Error("File record exceeds the maximum size of " + maxPlain + " bytes.");
       }
+      reserveFileRecord(issuedRecords, kind, index);
       const counter = kind === "meta" ? 0 : 1 + index;
       const nonce = deriveFileRecordNonce(baseIv, counter);
       const aad = buildV6ChunkAad(safeHeader, kind, index, isFinal);
@@ -7229,6 +7346,626 @@ async function decryptFileContainerV6(containerBytes, colors, options = {}) {
   throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
 }
 
+function buildV8ChunkAad(header, kind, index, isFinal) {
+  return buildV8AuthenticatedData("chunk", [
+    "file",
+    header.version,
+    header.fileId,
+    header.policyId,
+    header.policy.schema,
+    header.policy.clauses.map((clause) => [
+      clause.id,
+      clause.label,
+      clause.threshold,
+      clause.members.map((member, position) => [
+        position + 1,
+        member.index,
+        member.wrapIv,
+        member.wrappedShare
+      ])
+    ]),
+    header.humans.map((human) => policyParticipantAadFields(human)),
+    header.packetSalt,
+    header.iv,
+    header.mixedColor,
+    header.lightTone,
+    header.darkTone,
+    header.chunkSize,
+    kind,
+    index,
+    isFinal
+  ]);
+}
+
+function validateV8FileHeader(header) {
+  requirePlainObject(header, "File header");
+  if (header.version !== TRI_COLOR_FILE_VERSION_V8) {
+    throw new Error("Unsupported or invalid tri-color file container.");
+  }
+  if (!Array.isArray(header.humans) || header.humans.length < 1 || header.humans.length > MAX_V4_SHARES) {
+    throw new Error("A v8 policy file requires between 1 and " + MAX_V4_SHARES + " human shares.");
+  }
+  const humans = validateV7PolicyHumans(header.humans);
+  if (typeof header.policyId !== "string" || !/^[0-9a-f]{16}$/.test(header.policyId)) {
+    throw new Error("File policyId has an invalid format.");
+  }
+  const policy = validateV7Policy(header.policy, humans.length);
+  return {
+    version: header.version,
+    policyId: header.policyId,
+    humans,
+    policy,
+    packetSalt: requireBase64Field(header.packetSalt, "File packetSalt", 32, 32),
+    iv: requireBase64Field(header.iv, "File iv", 12, 12),
+    mixedColor: requireHexColor(header.mixedColor, "File mixedColor"),
+    lightTone: requireHexColor(header.lightTone, "File lightTone"),
+    darkTone: requireHexColor(header.darkTone, "File darkTone"),
+    fileId: (() => {
+      if (typeof header.fileId !== "string" || !/^[0-9a-f]{16}$/.test(header.fileId)) {
+        throw new Error("File fileId has an invalid format.");
+      }
+      return header.fileId;
+    })(),
+    chunkSize: requireIntegerInRange(
+      header.chunkSize,
+      "File chunkSize",
+      MIN_FILE_CHUNK_SIZE,
+      MAX_FILE_CHUNK_SIZE
+    )
+  };
+}
+
+export function parseFileHeaderV8(containerBytes) {
+  const bytes = toUint8Array(containerBytes);
+  if (bytes.length < FILE_MAGIC_BYTES_V8.length + 4) {
+    throw new Error("Invalid tri-color file container magic.");
+  }
+  if (!hasMagicPrefix(bytes, FILE_MAGIC_BYTES_V8)) {
+    throw new Error("Invalid tri-color file container magic.");
+  }
+  let offset = FILE_MAGIC_BYTES_V8.length;
+  const headerLength = readUint32BigEndian(bytes, offset);
+  offset += 4;
+  if (
+    headerLength < 2 ||
+    headerLength > MAX_V8_FILE_HEADER_BYTES ||
+    offset + headerLength > bytes.length
+  ) {
+    throw new Error("Invalid tri-color file header length.");
+  }
+  let parsedHeader;
+  try {
+    parsedHeader = JSON.parse(TEXT_DECODER.decode(bytes.subarray(offset, offset + headerLength)));
+  } catch (_) {
+    throw new Error("Invalid tri-color file header JSON.");
+  }
+  const header = validateV8FileHeader(parsedHeader);
+  return {
+    header,
+    headerLength: offset + headerLength
+  };
+}
+
+export async function createFileEncryptorV8(participants, policyDefinition, options = {}) {
+  const { specs, policy } = preparePrismPolicySetup(participants, policyDefinition, options);
+  const chunkSize = options.chunkSize === undefined ? DEFAULT_FILE_CHUNK_SIZE : options.chunkSize;
+  requireIntegerInRange(chunkSize, "File chunkSize", MIN_FILE_CHUNK_SIZE, MAX_FILE_CHUNK_SIZE);
+  const cryptoApi = getCryptoOrThrow();
+  const contentKey = cryptoApi.getRandomValues(new Uint8Array(32));
+  const packetSalt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const iv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const packetSaltBase64 = bytesToBase64(packetSalt);
+  const ivBase64 = bytesToBase64(iv);
+  const fileIdDigest = new Uint8Array(
+    await cryptoApi.subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode("PrismSeal:v8:file-id|" + packetSaltBase64 + "|" + ivBase64)
+    )
+  );
+  const fileId = bytesToHex(fileIdDigest).slice(0, 16);
+  const policyId = await deriveV8PolicyId(policy);
+  const surface = await deriveV8Surface(contentKey, packetSalt, iv);
+
+  const humans = [];
+  const humanKeys = [];
+  for (let index = 0; index < specs.length; index += 1) {
+    const spec = specs[index];
+    const salt = cryptoApi.getRandomValues(new Uint8Array(32));
+    const kdf = spec.kdfConfig.name === "argon2id"
+      ? {
+        name: "argon2id",
+        salt: bytesToBase64(salt),
+        memoryKiB: spec.kdfConfig.memoryKiB,
+        iterations: spec.kdfConfig.iterations,
+        parallelism: spec.kdfConfig.parallelism
+      }
+      : {
+        name: "pbkdf2-sha256",
+        salt: bytesToBase64(salt),
+        iterations: spec.kdfConfig.iterations
+      };
+    const human = {
+      index: index + 1,
+      label: spec.label,
+      kdf,
+      hasPassphrase: spec.passphrase.length > 0,
+      passkey: spec.passkey ? spec.passkey.descriptor : null
+    };
+    const rawKey = await deriveV8RawKey(
+      spec.canonicalColors,
+      kdf,
+      spec.passphrase,
+      spec.cardSecretBase64,
+      spec.passkey ? spec.passkey.prfBase64 : null
+    );
+    humans.push(human);
+    humanKeys.push(await importRawAesKeyV2(rawKey, ["encrypt"]));
+  }
+
+  const packetPolicy = {
+    schema: policy.schema,
+    clauses: policy.clauses.map((clause) => ({
+      id: clause.id,
+      label: clause.label,
+      threshold: clause.threshold,
+      members: clause.members.map((index) => ({
+        index,
+        wrapIv: "",
+        wrappedShare: ""
+      }))
+    }))
+  };
+  for (let clauseIndex = 0; clauseIndex < packetPolicy.clauses.length; clauseIndex += 1) {
+    const clause = packetPolicy.clauses[clauseIndex];
+    const clauseShares = splitSecretBytes(contentKey, clause.threshold, clause.members.length);
+    for (let position = 0; position < clause.members.length; position += 1) {
+      const member = clause.members[position];
+      const human = humans[member.index - 1];
+      const wrapIv = cryptoApi.getRandomValues(new Uint8Array(12));
+      member.wrapIv = bytesToBase64(wrapIv);
+      const shareAad = buildV8AuthenticatedData(
+        "clause",
+        policyClauseMemberAadFields(
+          fileId,
+          policyId,
+          packetPolicy,
+          clause,
+          position + 1,
+          human,
+          member.wrapIv
+        )
+      );
+      const wrapped = await cryptoApi.subtle.encrypt(
+        { name: "AES-GCM", iv: wrapIv, additionalData: shareAad },
+        humanKeys[member.index - 1],
+        clauseShares[position].bytes
+      );
+      member.wrappedShare = bytesToBase64(new Uint8Array(wrapped));
+    }
+  }
+  const header = {
+    version: TRI_COLOR_FILE_VERSION_V8,
+    policyId,
+    humans,
+    policy: packetPolicy,
+    packetSalt: packetSaltBase64,
+    iv: ivBase64,
+    mixedColor: surface.mixedColor,
+    lightTone: surface.lightTone,
+    darkTone: surface.darkTone,
+    fileId,
+    chunkSize
+  };
+  const safeHeader = validateV8FileHeader(header);
+  const headerJsonBytes = TEXT_ENCODER.encode(JSON.stringify(safeHeader));
+  if (headerJsonBytes.length > MAX_V8_FILE_HEADER_BYTES) {
+    throw new Error("File header is too large.");
+  }
+  const headerBytes = concatUint8Arrays([
+    FILE_MAGIC_BYTES_V8,
+    writeUint32BigEndian(headerJsonBytes.length),
+    headerJsonBytes
+  ]);
+  const key = await importRawAesKeyV2(contentKey, ["encrypt"]);
+  const baseIv = iv;
+  const issuedRecords = new Set();
+
+  return {
+    header: safeHeader,
+    headerBytes,
+    fileId,
+    packetId: fileId,
+    policyId,
+    chunkSize,
+    async encryptRecord(kind, index, isFinal, plaintextBytes) {
+      validateFileRecordArgs(chunkSize, kind, index, isFinal);
+      const plainBytes = toUint8Array(plaintextBytes);
+      const maxPlain = kind === "meta" ? MAX_FILE_METADATA_BYTES : chunkSize;
+      if (plainBytes.length > maxPlain) {
+        throw new Error("File record exceeds the maximum size of " + maxPlain + " bytes.");
+      }
+      reserveFileRecord(issuedRecords, kind, index);
+      const counter = kind === "meta" ? 0 : 1 + index;
+      const nonce = deriveFileRecordNonce(baseIv, counter);
+      const aad = buildV8ChunkAad(safeHeader, kind, index, isFinal);
+      const cipherBuffer = await cryptoApi.subtle.encrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aad },
+        key,
+        plainBytes
+      );
+      const cipherBytes = new Uint8Array(cipherBuffer);
+      return concatUint8Arrays([writeUint32BigEndian(cipherBytes.length), cipherBytes]);
+    }
+  };
+}
+
+export async function createFileDecryptorV8(header, colors, options = {}) {
+  const safeHeader = validateV8FileHeader(header);
+  const humans = safeHeader.humans;
+  const clauses = safeHeader.policy.clauses;
+  const normalizedOptions = options && typeof options === "object" && !Array.isArray(options)
+    ? options
+    : {};
+  const credentials = Array.isArray(normalizedOptions.credentials)
+    ? normalizedOptions.credentials
+    : [{
+      colors,
+      passphrase: normalizedOptions.passphrase,
+      cardCode: normalizedOptions.cardCode,
+      cardSecret: normalizedOptions.cardSecret,
+      passkey: normalizedOptions.passkey,
+      shareIndex: normalizedOptions.shareIndex
+    }];
+  if (credentials.length === 0) {
+    throw new Error("A v8 policy file requires human credentials.");
+  }
+  const cryptoApi = getCryptoOrThrow();
+  const clauseShares = clauses.map(() => new Map());
+  const resolvedHumans = new Set();
+  let cardMissing = false;
+  let passphraseMissing = false;
+  let passkeyMissing = false;
+  let firstCredentialError = null;
+
+  for (const rawCredential of credentials) {
+    if (!rawCredential || typeof rawCredential !== "object" || Array.isArray(rawCredential)) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Each human credential must be an object.");
+      }
+      continue;
+    }
+    const credentialColors = rawCredential.colors !== undefined ? rawCredential.colors : colors;
+    if (!credentialColors) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Each human credential requires its three colors.");
+      }
+      continue;
+    }
+    let shareIndex = rawCredential.shareIndex;
+    if (shareIndex === undefined) {
+      if (humans.length === 1) {
+        shareIndex = 1;
+      } else {
+        if (!firstCredentialError) {
+          firstCredentialError = new Error(
+            "Provide shareIndex for each credential of a multi-human v8 file."
+          );
+        }
+        continue;
+      }
+    }
+    if (!Number.isInteger(shareIndex) || shareIndex < 1 || shareIndex > humans.length) {
+      if (!firstCredentialError) {
+        firstCredentialError = new Error("Share index is out of range for this v8 file.");
+      }
+      continue;
+    }
+    if (resolvedHumans.has(shareIndex)) {
+      continue;
+    }
+    if (!hasCardCredentialInput(rawCredential)) {
+      cardMissing = true;
+      continue;
+    }
+    const human = humans[shareIndex - 1];
+    if (
+      human.passkey &&
+      (!rawCredential.passkey ||
+        typeof rawCredential.passkey !== "object" ||
+        Array.isArray(rawCredential.passkey))
+    ) {
+      passkeyMissing = true;
+      continue;
+    }
+    let wrapKey;
+    try {
+      const passphrase = normalizePassphrase(rawCredential.passphrase);
+      if (human.hasPassphrase && !passphrase) {
+        passphraseMissing = true;
+        continue;
+      }
+      const effectivePassphrase = human.hasPassphrase ? passphrase : "";
+      const cardSecretBase64 = resolveCardSecretBase64(rawCredential);
+      const prfBase64 = resolveV5CredentialPasskey(rawCredential.passkey, human.passkey);
+      const canonicalColors = canonicalizeColors(credentialColors);
+      const rawKey = await deriveV8RawKey(
+        canonicalColors,
+        human.kdf,
+        effectivePassphrase,
+        cardSecretBase64,
+        prfBase64
+      );
+      wrapKey = await importRawAesKeyV2(rawKey, ["decrypt"]);
+    } catch (error) {
+      if (!firstCredentialError) {
+        firstCredentialError = error;
+      }
+      continue;
+    }
+    let resolved = false;
+    for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex += 1) {
+      const clause = clauses[clauseIndex];
+      for (let memberIndex = 0; memberIndex < clause.members.length; memberIndex += 1) {
+        const member = clause.members[memberIndex];
+        if (member.index !== shareIndex) {
+          continue;
+        }
+        try {
+          const shareAad = buildV8AuthenticatedData(
+            "clause",
+            policyClauseMemberAadFields(
+              safeHeader.fileId,
+              safeHeader.policyId,
+              safeHeader.policy,
+              clause,
+              memberIndex + 1,
+              human,
+              member.wrapIv
+            )
+          );
+          const shareBuffer = await cryptoApi.subtle.decrypt(
+            {
+              name: "AES-GCM",
+              iv: base64ToBytes(member.wrapIv),
+              additionalData: shareAad
+            },
+            wrapKey,
+            base64ToBytes(member.wrappedShare)
+          );
+          const shareBytes = new Uint8Array(shareBuffer);
+          if (shareBytes.length === 32) {
+            clauseShares[clauseIndex].set(memberIndex + 1, shareBytes);
+            resolved = true;
+          }
+        } catch (_) {
+          // Wrong factors or a damaged clause wrap; other clauses/credentials may still work.
+        }
+      }
+    }
+    if (resolved) {
+      resolvedHumans.add(shareIndex);
+    }
+  }
+
+  let contentKey = null;
+  for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex += 1) {
+    const clause = clauses[clauseIndex];
+    const available = [...clauseShares[clauseIndex].entries()].sort(
+      (left, right) => left[0] - right[0]
+    );
+    if (available.length < clause.threshold) {
+      continue;
+    }
+    const chosen = available.slice(0, clause.threshold).map(([position, bytes]) => ({
+      index: position,
+      bytes
+    }));
+    contentKey = combineSecretShares(chosen);
+    break;
+  }
+
+  if (!contentKey) {
+    if (cardMissing) {
+      throw new Error(
+        humans.length === 1
+          ? "A Prism Card is required to decrypt this v8 policy file."
+          : "A Prism Card is required for one or more human shares of this v8 policy file."
+      );
+    }
+    if (passkeyMissing) {
+      throw new Error(
+        humans.length === 1
+          ? "Passkey verification is required to decrypt this v8 policy file."
+          : "Passkey verification is required for one or more human shares of this v8 policy file."
+      );
+    }
+    if (passphraseMissing) {
+      throw new Error(
+        humans.length === 1
+          ? "A passphrase is required to decrypt this v8 policy file."
+          : "A passphrase is required for one or more human shares of this v8 policy file."
+      );
+    }
+    if (resolvedHumans.size === 0 && firstCredentialError) {
+      throw firstCredentialError;
+    }
+    throw new Error("Not enough valid human shares to satisfy any policy clause for this v8 file.");
+  }
+  if (contentKey.length !== 32) {
+    throw new Error("Invalid decrypted v8 file content key.");
+  }
+  const chunkKey = await importRawAesKeyV2(contentKey, ["decrypt"]);
+  const baseIv = base64ToBytes(safeHeader.iv);
+  const chunkSize = safeHeader.chunkSize;
+  return {
+    header: safeHeader,
+    chunkSize,
+    fileId: safeHeader.fileId,
+    packetId: safeHeader.fileId,
+    policyId: safeHeader.policyId,
+    async decryptRecord(kind, index, isFinal, framedRecordBytes) {
+      validateFileRecordArgs(chunkSize, kind, index, isFinal);
+      const framed = toUint8Array(framedRecordBytes);
+      if (framed.length < 4 + 16) {
+        throw new Error("Invalid tri-color file record.");
+      }
+      const cipherLength = readUint32BigEndian(framed, 0);
+      if (cipherLength < 16 || cipherLength !== framed.length - 4) {
+        throw new Error("Invalid tri-color file record length.");
+      }
+      const maxCipher = (kind === "meta" ? MAX_FILE_METADATA_BYTES : chunkSize) + 16;
+      if (cipherLength > maxCipher) {
+        throw new Error("Invalid tri-color file record length.");
+      }
+      const counter = kind === "meta" ? 0 : 1 + index;
+      const nonce = deriveFileRecordNonce(baseIv, counter);
+      const aad = buildV8ChunkAad(safeHeader, kind, index, isFinal);
+      try {
+        const plainBuffer = await cryptoApi.subtle.decrypt(
+          { name: "AES-GCM", iv: nonce, additionalData: aad },
+          chunkKey,
+          framed.subarray(4)
+        );
+        return new Uint8Array(plainBuffer);
+      } catch (_) {
+        throw new Error(
+          "File decryption failed. Check that the three colors, passphrases, Prism Cards, passkey verifications, and policy clauses match the container and it has not been modified."
+        );
+      }
+    }
+  };
+}
+
+async function encryptFileContainerV8(fileBytes, filename, mimeType, colors, options = {}) {
+  const rawBytes = toUint8Array(fileBytes);
+  if (rawBytes.length > MAX_STREAM_FILE_BYTES) {
+    throw new Error("File exceeds the supported size limit of " + MAX_STREAM_FILE_BYTES + " bytes.");
+  }
+  const participants = Array.isArray(options.participants)
+    ? options.participants
+    : [{
+      colors,
+      passphrase: options.passphrase,
+      cardCode: options.cardCode,
+      cardSecret: options.cardSecret,
+      passkey: options.passkey,
+      label: options.label
+    }];
+  const policy = options.policy !== undefined
+    ? options.policy
+    : {
+      schema: PRISM_POLICY_SCHEMA,
+      clauses: [{ id: "single", label: "Single", threshold: 1, members: [1] }]
+    };
+  const encryptor = await createFileEncryptorV8(participants, policy, options);
+  const chunkSize = encryptor.chunkSize;
+  const chunkCount = Math.max(1, Math.ceil(rawBytes.length / chunkSize));
+  if (chunkCount > MAX_FILE_CHUNKS) {
+    throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+  }
+  const metadata = buildFileMetadata(filename, mimeType, options.title);
+  const metadataBytes = encodeFileMetadata(metadata);
+  const parts = [
+    encryptor.headerBytes,
+    await encryptor.encryptRecord("meta", 0, false, metadataBytes)
+  ];
+  for (let index = 0; index < chunkCount; index += 1) {
+    const start = index * chunkSize;
+    const chunk = rawBytes.subarray(start, Math.min(rawBytes.length, start + chunkSize));
+    parts.push(await encryptor.encryptRecord("data", index, index === chunkCount - 1, chunk));
+  }
+  return concatUint8Arrays(parts);
+}
+
+export async function encryptPolicyFileBytes(
+  fileBytes,
+  filename,
+  mimeType,
+  participants,
+  policyDefinition,
+  options = {}
+) {
+  if (!Array.isArray(participants)) {
+    throw new Error("Policy file participants must be an array.");
+  }
+  return encryptFileContainerV8(fileBytes, filename, mimeType, null, {
+    ...options,
+    participants,
+    policy: policyDefinition
+  });
+}
+
+async function decryptFileContainerV8(containerBytes, colors, options = {}) {
+  const bytes = toUint8Array(containerBytes);
+  const { header, headerLength } = parseFileHeaderV8(bytes);
+  const decryptor = await createFileDecryptorV8(header, colors, options);
+  const totalLength = bytes.length;
+  let offset = headerLength;
+  if (offset + 4 + 16 > totalLength) {
+    throw new Error("Invalid tri-color file container.");
+  }
+  const metaLength = readUint32BigEndian(bytes, offset);
+  if (
+    metaLength < 16 ||
+    metaLength > MAX_FILE_METADATA_BYTES + 16 ||
+    offset + 4 + metaLength > totalLength
+  ) {
+    throw new Error("Invalid tri-color file metadata record length.");
+  }
+  if (offset + 4 + metaLength === totalLength) {
+    throw new Error("Invalid tri-color file container: missing data record.");
+  }
+  const metaPlain = await decryptor.decryptRecord(
+    "meta",
+    0,
+    false,
+    bytes.subarray(offset, offset + 4 + metaLength)
+  );
+  offset += 4 + metaLength;
+  let parsedMetadata;
+  try {
+    parsedMetadata = JSON.parse(TEXT_DECODER.decode(metaPlain));
+  } catch (_) {
+    throw new Error("Invalid decrypted file metadata JSON.");
+  }
+  const metadata = validateFileMetadata(parsedMetadata);
+  const dataChunks = [];
+  let totalDataBytes = 0;
+  for (let index = 0; index < MAX_FILE_CHUNKS; index += 1) {
+    if (offset + 4 > totalLength) {
+      throw new Error("Invalid tri-color file container: missing final data record.");
+    }
+    const recordLength = readUint32BigEndian(bytes, offset);
+    if (
+      recordLength < 16 ||
+      recordLength > header.chunkSize + 16 ||
+      offset + 4 + recordLength > totalLength
+    ) {
+      throw new Error("Invalid tri-color file record length.");
+    }
+    const isFinal = offset + 4 + recordLength === totalLength;
+    const framed = bytes.subarray(offset, offset + 4 + recordLength);
+    const chunkPlain = await decryptor.decryptRecord("data", index, isFinal, framed);
+    dataChunks.push(chunkPlain);
+    totalDataBytes += chunkPlain.length;
+    if (totalDataBytes > MAX_STREAM_FILE_BYTES) {
+      throw new Error("Decrypted file exceeds the supported size limit.");
+    }
+    offset += 4 + recordLength;
+    if (isFinal) {
+      if (offset !== totalLength) {
+        throw new Error("Invalid tri-color file container: trailing data.");
+      }
+      return {
+        header,
+        metadata,
+        data: concatUint8Arrays(dataChunks)
+      };
+    }
+  }
+  throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+}
+
 export async function encryptFileBytes(fileBytes, filename, mimeType, colors, options = {}) {
   const requested = options.version === undefined ? "v3" : options.version;
   if (requested === "v2") {
@@ -7242,6 +7979,9 @@ export async function encryptFileBytes(fileBytes, filename, mimeType, colors, op
   }
   if (requested === "v6") {
     return encryptFileContainerV6(fileBytes, filename, mimeType, colors, options);
+  }
+  if (requested === "v8") {
+    return encryptFileContainerV8(fileBytes, filename, mimeType, colors, options);
   }
   throw new Error("Unsupported file container version: " + options.version);
 }
@@ -7259,6 +7999,9 @@ export async function decryptFileBytes(containerBytes, colors, options = {}) {
   }
   if (hasMagicPrefix(bytes, FILE_MAGIC_BYTES_V6)) {
     return decryptFileContainerV6(bytes, colors, options);
+  }
+  if (hasMagicPrefix(bytes, FILE_MAGIC_BYTES_V8)) {
+    return decryptFileContainerV8(bytes, colors, options);
   }
   throw new Error("Invalid tri-color file container magic.");
 }
