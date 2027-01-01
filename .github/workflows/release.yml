@@ -25,7 +25,7 @@ jobs:
           node-version: 24
 
       - name: Resolve version
-        run: echo "VERSION=$(node -p \"require('./package.json').version\")" >> "$GITHUB_ENV"
+        run: node -e 'console.log("VERSION=" + require("./package.json").version)' >> "$GITHUB_ENV"
 
       - name: Check tag matches package version
         run: |
