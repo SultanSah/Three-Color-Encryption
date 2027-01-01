@@ -1,6 +1,6 @@
 ---
 name: three-color-encryption-agent
-description: PrismSeal tri-color v2 encryption, migration, encrypted file, batch export, and decryption workflows through the repository CLI. Use when Codex needs to generate v2 packets, batch envelopes, standalone HTML pages, ZIP bundles, .pseal files, migrate legacy v1 artifacts, or decrypt existing artifacts inside this repository.
+description: PrismSeal tri-color v3 encryption, optional passphrase, Argon2id, streaming encrypted files, batch export, rotation, migration, and decryption workflows through the repository CLI. Use when Codex needs to generate v3 packets, batch envelopes, standalone HTML pages, ZIP bundles, .pseal files, rotate keys or passphrases, migrate legacy v1/v2 artifacts, or decrypt existing artifacts inside this repository.
 ---
 
 # Three Color Encryption Agent
@@ -14,7 +14,7 @@ This skill exists so Codex can operate the same shared cryptographic core that p
 ## Quick start
 
 - Work from the repository root.
-- Use exactly three distinct colors.
+- Use exactly three distinct colors; optionally add a fourth-secret passphrase.
 - Prefer repeated `--color` flags over `--colors` when constructing commands programmatically.
 - Use explicit output paths when the user wants files preserved.
 - Read [references/cli-workflows.md](./references/cli-workflows.md) for command shapes, flags, and examples.
@@ -23,13 +23,13 @@ This skill exists so Codex can operate the same shared cryptographic core that p
 
 ### Single encryption
 
-Use `node cli.js encrypt` when the user wants to protect one plaintext item. New packets are v2 by default (PBKDF2-SHA256 600,000 iterations + AES-GCM-256).
+Use `node cli.js encrypt` when the user wants to protect one plaintext item. New packets are v3 by default: Argon2id (19,456 KiB, t=2, p=1) with an optional passphrase and AES-GCM-256.
 
-Use `--out` to save packet JSON and `--html-out` to save a standalone HTML page. `--format v1` is legacy compatibility only and prints a warning.
+Use `--passphrase <text>` or `--passphrase-file <path>` (or `PRISMSEAL_PASSPHRASE`) to add a fourth secret. Use `--kdf pbkdf2 --iterations 600000` for the explicit PBKDF2-SHA256 fallback. Use `--out` to save packet JSON and `--html-out` to save a standalone HTML page. `--format v1`/`--format v2` are legacy compatibility only (`v1` prints a warning).
 
 ### Batch processing
 
-Use `node cli.js batch` when the user wants one tri-color key set to protect multiple items (up to 50, with a combined PBKDF2 budget).
+Use `node cli.js batch` when the user wants one tri-color key set (and optional shared passphrase) to protect multiple items. v3 batches allow up to 20 items and a KDF work budget; all items share the passphrase mode and KDF policy.
 
 Use `--out` for batch JSON, `--pages-dir` for standalone HTML pages, and `--zip-out` for the ZIP bundle.
 
@@ -37,38 +37,45 @@ Use `--out` for batch JSON, `--pages-dir` for standalone HTML pages, and `--zip-
 
 Use `node cli.js decrypt` when the user provides any of:
 
-- a v2 or legacy v1 single packet JSON object
-- a v2 or legacy v1 batch envelope JSON object
+- a v3, v2, or legacy v1 single packet JSON object
+- a v3, v2, or legacy v1 batch envelope JSON object
 - an exported HTML page from PrismSeal
 
-Prefer `--input-file` for file artifacts and `--stdin` for streamed content. Legacy v1 input produces a migration reminder on stderr.
+Provide `--passphrase` if the artifact has one (missing/wrong passphrases fail). Prefer `--input-file` for file artifacts and `--stdin` for streamed content. Legacy v1/v2 input produces a migration reminder on stderr.
 
 ### Migration
 
-Use `node cli.js migrate` when the user asks to upgrade legacy v1 packets, batches, or exported HTML pages to v2. Provide the original colors and input path, plus `--out` (and optionally `--html-out` / `--zip-out` / `--pages-dir`). Existing outputs need `--force`; already-v2 inputs are verified and reused unless forced.
+Use `node cli.js migrate` when the user asks to upgrade legacy v1/v2 packets, batches, exported HTML pages, or legacy arrays to v3. Provide the original colors, the input path, `--out` (and optionally `--html-out` / `--zip-out` / `--pages-dir`), and the target `--passphrase`/KDF flags. Existing outputs need `--force`; already-v3 inputs are verified and reused unless `--force`/`--title`/`--prefix` requires re-encryption or envelope rebuild. Already-v3 inputs with passphrases need `--passphrase` to decrypt/verify. To change colors or passphrases, use `rotate` / `rotate-file` instead.
+
+### Rotation
+
+Use `node cli.js rotate` for packets, batches, and pages and `node cli.js rotate-file` for `.pseal` containers. Provide `--color` (old colors), `--new-colors` or repeated `--new-color` (new colors; omit to keep colors and only change/refresh the passphrase), `--old-passphrase`/`--passphrase`, `--new-passphrase` (omit to keep the old passphrase), and target KDF flags. Batches exceeding v3 limits are split into multiple envelopes with `Part N` titles / `.part-N` file outputs.
 
 ### File encryption
 
-Use `node cli.js encrypt-file` / `decrypt-file` for binary files up to 64 MiB. Outputs are `.pseal` containers with encrypted metadata. Both commands refuse to overwrite an existing output unless `--force` is passed.
+Use `node cli.js encrypt-file` / `decrypt-file` for binary files. v3 containers stream up to 16 GiB in 1 MiB chunks (`--chunk-size` 65,536–4,194,304; at most 16,384 chunks); metadata is encrypted inside the container. `decrypt-file` auto-detects v2/v3 magic; legacy v2 `.pseal` files are limited to 64 MiB. `rotate-file` upgrades/rekeys containers to v3 and preserves the input chunk size for v3 input. All file commands refuse to overwrite an existing output unless `--force` is passed.
 
 ## Operating rules
 
-- Treat the original three colors as the real secret. Do not log them unnecessarily.
-- Prefer v2 for every new artifact; do not use `--format v1` unless the user explicitly needs legacy compatibility.
+- Treat the original three colors (and any passphrase) as the real secret. Do not log them unnecessarily.
+- Prefer v3 for every new artifact; do not use `--format v1`/`--format v2` unless the user explicitly needs legacy compatibility.
 - When the user provides large multiline content, prefer `--text-file`, `--input-file`, or `--stdin` over long inline arguments.
 - When the user wants reusable artifacts, write them to explicit paths instead of leaving them only on stdout.
-- `--iterations` only applies to v2 and must be 600000–2000000.
+- Argon2id defaults: m=19,456 KiB, t=2, p=1; bounds m 19,456–262,144 KiB, t 2–10, p 1–4. PBKDF2 fallback: 600,000–2,000,000 iterations. `--iterations` is `t` for Argon2id and the iteration count for PBKDF2; pass `--kdf pbkdf2` when using PBKDF2 numbers.
 - All output-writing commands need `--force` to overwrite existing files.
-- v2 batches are limited to 50 items / 32,000,000 combined PBKDF2 iterations; bare v2 packet arrays are rejected (legacy v1 arrays only). Legacy batches over 50 items migrate in `.part-N` chunks.
+- v3 batches are limited to 20 items / KDF work budgets; v2 batches to 50 items / 32,000,000 PBKDF2 iterations; bare v2/v3 packet arrays are rejected (legacy v1 packet arrays only). Arrays of signed batch envelopes are accepted with ≤200 packets, duplicate-packet rejection, and aggregate work budgets. Legacy batches over limits migrate in `.part-N` chunks.
+- Avoid passing secrets as command-line arguments when shell history/process lists are a concern; prefer `--passphrase-file` (single trailing newline stripped) or the `PRISMSEAL_*PASSPHRASE` environment variables. Streaming file outputs use temp files and clean them up on failure.
 - When the user asks to change cryptography behavior, edit `shared/tri-color-core.js` first. The web UI, CLI, and this skill must keep using the same implementation.
 - When the user asks how the skill works, explain that the skill is a CLI interface layered on top of the same shared core as the browser app.
 
 ## Output expectations
 
-- `encrypt` prints a single v2 packet JSON object to stdout.
-- `batch` prints a batch envelope JSON object to stdout.
+- `encrypt` prints a single v3 packet JSON object to stdout.
+- `batch` prints a v3 batch envelope JSON object to stdout.
 - `decrypt` prints a JSON object containing decrypted `results`, `version`, `legacy`, and `formatted` text.
-- `migrate` prints the resulting v2 packet/envelope JSON to stdout.
-- `encrypt-file` / `decrypt-file` print JSON summary objects to stdout (never binary file content).
+- `migrate` / `rotate` print the resulting v3 packet/envelope JSON (or an array when split) to stdout.
+- `encrypt-file` / `decrypt-file` / `rotate-file` print JSON summary objects to stdout (never binary file content).
 
 Use the stdout JSON directly when the user wants immediate results in-chat. Use file outputs when the user wants artifacts that can be stored, shared, or reused.
+
+Multi-part `migrate`/`rotate` outputs are JSON arrays of signed envelope parts (CLI also writes `.part-N` files). Those arrays can be passed back to `decrypt`, `migrate`, or `rotate`; avoid splitting them into bare packet arrays.

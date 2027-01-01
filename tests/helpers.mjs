@@ -16,7 +16,7 @@ export function extractScripts(html) {
   return [...html.matchAll(/<script(?:\s+id="tri-color-packet"\s+type="application\/json")?>([\s\S]*?)<\/script>/g)];
 }
 
-export async function executeExportPage(html, colors) {
+export async function executeExportPage(html, colors, options = {}) {
   const blocks = extractScripts(html);
   if (blocks.length !== 2) {
     throw new Error("Unexpected exported script tag count: " + blocks.length);
@@ -55,6 +55,9 @@ export async function executeExportPage(html, colors) {
   documentStub.getElementById("colorOne").value = colors[0];
   documentStub.getElementById("colorTwo").value = colors[1];
   documentStub.getElementById("colorThree").value = colors[2];
+  if (options.passphrase !== undefined) {
+    documentStub.getElementById("passphrase").value = options.passphrase;
+  }
 
   const context = {
     document: documentStub,
@@ -66,6 +69,8 @@ export async function executeExportPage(html, colors) {
     DataView,
     Buffer,
     console,
+    setTimeout,
+    clearTimeout,
     atob: (value) => Buffer.from(value, "base64").toString("binary")
   };
   vm.createContext(context);

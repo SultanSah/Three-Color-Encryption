@@ -11,31 +11,38 @@ const rootDir = path.resolve(__dirname, "..");
 const cliPath = path.join(rootDir, "cli.js");
 const colors = ["#FF0033", "#00C853", "#2979FF"];
 const colorArgs = ["--color", colors[0], "--color", colors[1], "--color", colors[2]];
+const baseEnv = { ...process.env };
+for (const key of ["PRISMSEAL_PASSPHRASE", "PRISMSEAL_OLD_PASSPHRASE", "PRISMSEAL_NEW_PASSPHRASE"]) {
+  delete baseEnv[key];
+}
 
 function runCli(args, options = {}) {
   return spawnSync(process.execPath, [cliPath, ...args], {
     cwd: rootDir,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
+    env: baseEnv,
     ...options
   });
 }
 
-test("CLI encrypts and decrypts v2 packets with structured output", () => {
+test("CLI encrypts and decrypts v3 packets with structured output", () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-v2-"));
   try {
     const packetPath = path.join(temp, "packet.json");
     const htmlPath = path.join(temp, "page.html");
     const encrypted = runCli([
       "encrypt", ...colorArgs,
-      "--title", "CLI v2",
-      "--text", "hello v2 cli",
+      "--title", "CLI v3",
+      "--text", "hello v3 cli",
       "--out", packetPath,
       "--html-out", htmlPath
     ]);
     assert.equal(encrypted.status, 0, encrypted.stderr);
     const packet = JSON.parse(encrypted.stdout);
-    assert.equal(packet.version, "tri-color-cipher/v2");
+    assert.equal(packet.version, "tri-color-cipher/v3");
+    assert.equal(packet.kdf.name, "argon2id");
+    assert.equal(packet.hasPassphrase, false);
     assert.equal(fs.existsSync(packetPath), true);
     assert.equal(fs.existsSync(htmlPath), true);
     assert.equal(fs.readFileSync(htmlPath, "utf8").includes("Packet ID"), true);
@@ -51,7 +58,7 @@ test("CLI encrypts and decrypts v2 packets with structured output", () => {
     const result = JSON.parse(decrypted.stdout);
     assert.equal(result.kind, "single");
     assert.equal(result.legacy, false);
-    assert.equal(result.results[0].content, "hello v2 cli");
+    assert.equal(result.results[0].content, "hello v3 cli");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -87,7 +94,7 @@ test("CLI legacy v1 encrypt/decrypt and migrate commands work", () => {
     assert.equal(migrate.status, 0, migrate.stderr);
     assert.match(migrate.stderr, /Migrated/);
     const migrated = JSON.parse(migrate.stdout);
-    assert.equal(migrated.version, "tri-color-cipher/v2");
+    assert.equal(migrated.version, "tri-color-cipher/v3");
     assert.equal(migrated.title, "Old Packet");
 
     const migratedDecrypt = runCli(["decrypt", ...colorArgs, "--input-file", migratedPath]);
@@ -128,7 +135,7 @@ test("CLI batch ZIP and pages stay inside the requested directory even with host
     ]);
     assert.equal(result.status, 0, result.stderr);
     const envelope = JSON.parse(result.stdout);
-    assert.equal(envelope.version, "tri-color-cipher-batch/v2");
+    assert.equal(envelope.version, "tri-color-cipher-batch/v3");
     assert.equal(fs.existsSync(path.join(temp, "batch-envelope.json")), false);
     assert.equal(fs.existsSync(pagesDir), true);
     const entries = fs.readdirSync(pagesDir);
@@ -167,7 +174,8 @@ test("CLI encrypt-file and decrypt-file round-trip binary data with overwrite gu
     ]);
     assert.equal(encrypted.status, 0, encrypted.stderr);
     const summary = JSON.parse(encrypted.stdout);
-    assert.equal(summary.version, "tri-color-file/v2");
+    assert.equal(summary.version, "tri-color-file/v3");
+    assert.equal(summary.chunks, 1);
     assert.equal(summary.bytes, 2048);
     assert.equal(fs.existsSync(containerPath), true);
     assert.equal(Buffer.from(fs.readFileSync(containerPath)).includes(Buffer.from("secret-报告")), false);
@@ -213,21 +221,57 @@ test("CLI encrypt-file and decrypt-file round-trip binary data with overwrite gu
   }
 });
 
-test("CLI validates format and iteration options", () => {
-  const badFormat = runCli(["encrypt", ...colorArgs, "--format", "v3", "--text", "x"]);
+test("CLI validates format, KDF, and iteration options", () => {
+  const badFormat = runCli(["encrypt", ...colorArgs, "--format", "v9", "--text", "x"]);
   assert.notEqual(badFormat.status, 0);
   assert.match(badFormat.stderr, /--format/);
 
   const badIterations = runCli(["encrypt", ...colorArgs, "--iterations", "1000", "--text", "x"]);
   assert.notEqual(badIterations.status, 0);
-  assert.match(badIterations.stderr, /between 600000 and 2000000/);
+  assert.match(badIterations.stderr, /between 2 and 10/);
+
+  const badPbkdf2Iterations = runCli([
+    "encrypt", ...colorArgs, "--kdf", "pbkdf2", "--iterations", "1000", "--text", "x"
+  ]);
+  assert.notEqual(badPbkdf2Iterations.status, 0);
+  assert.match(badPbkdf2Iterations.stderr, /between 600000 and 2000000/);
 
   const v1Iterations = runCli(["encrypt", ...colorArgs, "--format", "v1", "--iterations", "600000", "--text", "x"]);
   assert.notEqual(v1Iterations.status, 0);
-  assert.match(v1Iterations.stderr, /only supported for v2/);
+  assert.match(v1Iterations.stderr, /only supported for v2\/v3/);
+
+  const v2Kdf = runCli(["encrypt", ...colorArgs, "--format", "v2", "--kdf", "pbkdf2", "--text", "x"]);
+  assert.notEqual(v2Kdf.status, 0);
+  assert.match(v2Kdf.stderr, /only supported for v3/);
+
+  const v2Passphrase = runCli(["encrypt", ...colorArgs, "--format", "v2", "--passphrase", "pw", "--text", "x"]);
+  assert.notEqual(v2Passphrase.status, 0);
+  assert.match(v2Passphrase.stderr, /only supported for v3/);
+
+  const badKdf = runCli(["encrypt", ...colorArgs, "--kdf", "scrypt", "--text", "x"]);
+  assert.notEqual(badKdf.status, 0);
+  assert.match(badKdf.stderr, /--kdf must be argon2id or pbkdf2/);
+
+  const encryptNewPassphrase = runCli([
+    "encrypt", ...colorArgs, "--text", "x", "--new-passphrase", "intended secret"
+  ]);
+  assert.notEqual(encryptNewPassphrase.status, 0);
+  assert.match(encryptNewPassphrase.stderr, /--new-passphrase is not supported by encrypt/);
+
+  const encryptOldPassphrase = runCli([
+    "encrypt", ...colorArgs, "--text", "x", "--old-passphrase", "old secret"
+  ]);
+  assert.notEqual(encryptOldPassphrase.status, 0);
+  assert.match(encryptOldPassphrase.stderr, /--old-passphrase is not supported by encrypt/);
+
+  const batchNewPassphrase = runCli([
+    "batch", ...colorArgs, "--text", "A | one", "--new-passphrase", "intended secret"
+  ]);
+  assert.notEqual(batchNewPassphrase.status, 0);
+  assert.match(batchNewPassphrase.stderr, /--new-passphrase is not supported by batch/);
 });
 
-test("CLI migrate --force re-encrypts v2 input and --pages-dir protects existing pages", () => {
+test("CLI migrate --force re-encrypts v3 input, upgrades v2, and --pages-dir protects existing pages", () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-migrate-force-"));
   try {
     const v2Path = path.join(temp, "v2.json");
@@ -249,7 +293,7 @@ test("CLI migrate --force re-encrypts v2 input and --pages-dir protects existing
     assert.equal(reused.status, 0, reused.stderr);
     assert.match(reused.stderr, /reused without re-encryption/);
     const reusedPacket = JSON.parse(reused.stdout);
-    assert.equal(reusedPacket.salt, original.salt);
+    assert.equal(reusedPacket.kdf.salt, original.kdf.salt);
     assert.equal(reusedPacket.cipherText, original.cipherText);
 
     const forcedPath = path.join(temp, "forced.json");
@@ -262,7 +306,7 @@ test("CLI migrate --force re-encrypts v2 input and --pages-dir protects existing
     assert.equal(forced.status, 0, forced.stderr);
     assert.match(forced.stderr, /Re-encrypted .*\(--force\)/);
     const forcedPacket = JSON.parse(forced.stdout);
-    assert.notEqual(forcedPacket.salt, original.salt);
+    assert.notEqual(forcedPacket.kdf.salt, original.kdf.salt);
     assert.notEqual(forcedPacket.iv, original.iv);
     assert.notEqual(forcedPacket.cipherText, original.cipherText);
     const forcedDecrypt = runCli(["decrypt", ...colorArgs, "--input-file", forcedPath]);
@@ -272,6 +316,7 @@ test("CLI migrate --force re-encrypts v2 input and --pages-dir protects existing
     const badIterations = runCli([
       "migrate", ...colorArgs,
       "--input-file", v2Path,
+      "--kdf", "pbkdf2",
       "--iterations", "10"
     ]);
     assert.notEqual(badIterations.status, 0);
@@ -354,7 +399,7 @@ test("CLI stdin preserves UTF-8 characters crossing pipe chunk boundaries", () =
     "--stdin"
   ], { input: plaintext });
   assert.equal(encrypted.status, 0, encrypted.stderr);
-  assert.equal(JSON.parse(encrypted.stdout).version, "tri-color-cipher/v2");
+  assert.equal(JSON.parse(encrypted.stdout).version, "tri-color-cipher/v3");
 
   const decrypted = runCli([
     "decrypt", ...colorArgs,
@@ -414,6 +459,406 @@ test("CLI batch refuses to overwrite existing outputs without --force", () => {
     ]);
     assert.equal(forced.status, 0, forced.stderr);
     assert.notEqual(fs.readFileSync(pageFile, "utf8"), "OLD-MARKER");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("CLI v3 passphrases work via flags, files, and environment; rotate changes keys and passphrases", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-pass-"));
+  try {
+    const packetPath = path.join(temp, "secret.json");
+    const passFile = path.join(temp, "pass.txt");
+    fs.writeFileSync(passFile, "cli pass\n", "utf8");
+    const encrypted = runCli([
+      "encrypt", ...colorArgs,
+      "--title", "Passphrase Packet",
+      "--text", "protected by fourth secret",
+      "--passphrase", "cli pass",
+      "--out", packetPath
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    const packet = JSON.parse(encrypted.stdout);
+    assert.equal(packet.version, "tri-color-cipher/v3");
+    assert.equal(packet.kdf.name, "argon2id");
+    assert.equal(packet.hasPassphrase, true);
+    assert.equal(JSON.stringify(packet).includes("cli pass"), false);
+
+    const missing = runCli(["decrypt", ...colorArgs, "--input-file", packetPath]);
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /requires a passphrase/);
+
+    const wrong = runCli(["decrypt", ...colorArgs, "--passphrase", "wrong", "--input-file", packetPath]);
+    assert.notEqual(wrong.status, 0);
+    assert.match(wrong.stderr, /Decryption failed/);
+
+    const viaFile = runCli([
+      "decrypt", ...colorArgs,
+      "--passphrase-file", passFile,
+      "--input-file", packetPath
+    ]);
+    assert.equal(viaFile.status, 0, viaFile.stderr);
+    assert.equal(JSON.parse(viaFile.stdout).results[0].content, "protected by fourth secret");
+
+    const viaEnv = runCli(["decrypt", ...colorArgs, "--input-file", packetPath], {
+      env: { ...baseEnv, PRISMSEAL_PASSPHRASE: "cli pass" }
+    });
+    assert.equal(viaEnv.status, 0, viaEnv.stderr);
+    assert.equal(JSON.parse(viaEnv.stdout).results[0].content, "protected by fourth secret");
+
+    const newColors = ["#112233", "#445566", "#778899"];
+    const newColorArgs = ["--new-color", newColors[0], "--new-color", newColors[1], "--new-color", newColors[2]];
+    const rotatedPath = path.join(temp, "rotated.json");
+    const rotatedHtmlPath = path.join(temp, "rotated.html");
+    const rotated = runCli([
+      "rotate", ...colorArgs, ...newColorArgs,
+      "--passphrase", "cli pass",
+      "--new-passphrase", "new cli pass",
+      "--input-file", packetPath,
+      "--out", rotatedPath,
+      "--html-out", rotatedHtmlPath
+    ]);
+    assert.equal(rotated.status, 0, rotated.stderr);
+    const rotatedPacket = JSON.parse(rotated.stdout);
+    assert.equal(rotatedPacket.version, "tri-color-cipher/v3");
+    assert.equal(rotatedPacket.hasPassphrase, true);
+    assert.notEqual(rotatedPacket.cipherText, packet.cipherText);
+    assert.match(fs.readFileSync(rotatedHtmlPath, "utf8"), /id="passphrase"/);
+
+    const newColorArgs3 = newColors.flatMap((color) => ["--color", color]);
+    const rotatedDecrypt = runCli([
+      "decrypt", ...newColorArgs3,
+      "--passphrase", "new cli pass",
+      "--input-file", rotatedPath
+    ]);
+    assert.equal(rotatedDecrypt.status, 0, rotatedDecrypt.stderr);
+    assert.equal(JSON.parse(rotatedDecrypt.stdout).results[0].content, "protected by fourth secret");
+
+    const oldKey = runCli([
+      "decrypt", ...colorArgs,
+      "--passphrase", "new cli pass",
+      "--input-file", rotatedPath
+    ]);
+    assert.notEqual(oldKey.status, 0);
+    assert.match(oldKey.stderr, /Decryption failed/);
+
+    const sameColorsPath = path.join(temp, "same-colors.json");
+    const changedPassphrase = runCli([
+      "rotate", ...colorArgs,
+      "--passphrase", "cli pass",
+      "--new-passphrase", "changed only pass",
+      "--input-file", packetPath,
+      "--out", sameColorsPath
+    ]);
+    assert.equal(changedPassphrase.status, 0, changedPassphrase.stderr);
+    const changedDecrypt = runCli([
+      "decrypt", ...colorArgs,
+      "--passphrase", "changed only pass",
+      "--input-file", sameColorsPath
+    ]);
+    assert.equal(changedDecrypt.status, 0, changedDecrypt.stderr);
+    assert.equal(JSON.parse(changedDecrypt.stdout).results[0].content, "protected by fourth secret");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("CLI migrate upgrades v2 packets to v3 and rejects old passphrase flags", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-v2-upgrade-"));
+  try {
+    const v2Path = path.join(temp, "v2.json");
+    const v3Path = path.join(temp, "v3.json");
+    const encrypted = runCli([
+      "encrypt", ...colorArgs,
+      "--format", "v2",
+      "--iterations", "600000",
+      "--text", "upgrade me",
+      "--out", v2Path
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    assert.equal(JSON.parse(encrypted.stdout).version, "tri-color-cipher/v2");
+
+    const migrated = runCli([
+      "migrate", ...colorArgs,
+      "--passphrase", "migrated pass",
+      "--input-file", v2Path,
+      "--out", v3Path
+    ]);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    const migratedPacket = JSON.parse(migrated.stdout);
+    assert.equal(migratedPacket.version, "tri-color-cipher/v3");
+    assert.equal(migratedPacket.hasPassphrase, true);
+    const decrypted = runCli([
+      "decrypt", ...colorArgs,
+      "--passphrase", "migrated pass",
+      "--input-file", v3Path
+    ]);
+    assert.equal(decrypted.status, 0, decrypted.stderr);
+    assert.equal(JSON.parse(decrypted.stdout).results[0].content, "upgrade me");
+
+    const wrongFlag = runCli([
+      "migrate", ...colorArgs,
+      "--new-passphrase", "x",
+      "--input-file", v2Path
+    ]);
+    assert.notEqual(wrongFlag.status, 0);
+    assert.match(wrongFlag.stderr, /use rotate/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("CLI streaming v3 files support passphrases, rotation, tamper rejection, and overwrite guards", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-stream-"));
+  try {
+    const inputPath = path.join(temp, "input.bin");
+    const containerPath = path.join(temp, "input.bin.pseal");
+    const outputPath = path.join(temp, "restored.bin");
+    const passFile = path.join(temp, "file-pass.txt");
+    fs.writeFileSync(passFile, "file pass\n", "utf8");
+    const original = Buffer.alloc(150000);
+    for (let index = 0; index < original.length; index += 1) {
+      original[index] = (index * 7 + 13) % 251;
+    }
+    fs.writeFileSync(inputPath, original);
+
+    const encrypted = runCli([
+      "encrypt-file", ...colorArgs,
+      "--input-file", inputPath,
+      "--out", containerPath,
+      "--passphrase", "file pass",
+      "--chunk-size", "65536",
+      "--title", "Streamed File"
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    const summary = JSON.parse(encrypted.stdout);
+    assert.equal(summary.version, "tri-color-file/v3");
+    assert.equal(summary.chunks, 3);
+    assert.equal(summary.bytes, original.length);
+    assert.ok(summary.encryptedBytes > original.length);
+    assert.match(summary.packetId, /^[0-9a-f]{16}$/);
+    const containerBytes = fs.readFileSync(containerPath);
+    assert.equal(containerBytes.includes(Buffer.from("input.bin")), false);
+    assert.equal(containerBytes.includes(Buffer.from("Streamed File")), false);
+
+    const noPass = runCli(["decrypt-file", ...colorArgs, "--input-file", containerPath, "--out", outputPath]);
+    assert.notEqual(noPass.status, 0);
+    assert.match(noPass.stderr, /requires a passphrase/);
+    assert.equal(fs.existsSync(outputPath), false);
+
+    const wrongPass = runCli([
+      "decrypt-file", ...colorArgs,
+      "--passphrase", "wrong file pass",
+      "--input-file", containerPath,
+      "--out", outputPath
+    ]);
+    assert.notEqual(wrongPass.status, 0);
+    assert.match(wrongPass.stderr, /File decryption failed/);
+    assert.equal(fs.existsSync(outputPath), false);
+
+    const decrypted = runCli([
+      "decrypt-file", ...colorArgs,
+      "--passphrase-file", passFile,
+      "--input-file", containerPath,
+      "--out", outputPath
+    ]);
+    assert.equal(decrypted.status, 0, decrypted.stderr);
+    assert.deepEqual(fs.readFileSync(outputPath), original);
+    const decryptedSummary = JSON.parse(decrypted.stdout);
+    assert.equal(decryptedSummary.version, "tri-color-file/v3");
+    assert.equal(decryptedSummary.chunks, 3);
+    assert.equal(decryptedSummary.title, "Streamed File");
+
+    const tamperedPath = path.join(temp, "tampered.pseal");
+    const tamperedBytes = Buffer.from(containerBytes);
+    tamperedBytes[tamperedBytes.length - 1] ^= 0x01;
+    fs.writeFileSync(tamperedPath, tamperedBytes);
+    const tamperedOut = path.join(temp, "tampered-out.bin");
+    const tampered = runCli([
+      "decrypt-file", ...colorArgs,
+      "--passphrase", "file pass",
+      "--input-file", tamperedPath,
+      "--out", tamperedOut
+    ]);
+    assert.notEqual(tampered.status, 0);
+    assert.match(tampered.stderr, /File decryption failed/);
+    assert.equal(fs.existsSync(tamperedOut), false);
+
+    const truncatedPath = path.join(temp, "truncated.pseal");
+    fs.writeFileSync(truncatedPath, containerBytes.subarray(0, containerBytes.length - 10));
+    const truncated = runCli([
+      "decrypt-file", ...colorArgs,
+      "--passphrase", "file pass",
+      "--input-file", truncatedPath,
+      "--out", path.join(temp, "truncated-out.bin")
+    ]);
+    assert.notEqual(truncated.status, 0);
+    assert.equal(fs.existsSync(path.join(temp, "truncated-out.bin")), false);
+
+    const overwriteGuard = runCli([
+      "encrypt-file", ...colorArgs,
+      "--input-file", inputPath,
+      "--out", containerPath,
+      "--passphrase", "file pass"
+    ]);
+    assert.notEqual(overwriteGuard.status, 0);
+    assert.match(overwriteGuard.stderr, /already exists/);
+
+    const ignoredOldPassphrase = runCli([
+      "encrypt-file", ...colorArgs,
+      "--input-file", inputPath,
+      "--out", path.join(temp, "never-created.pseal"),
+      "--old-passphrase", "must not be ignored"
+    ]);
+    assert.notEqual(ignoredOldPassphrase.status, 0);
+    assert.match(ignoredOldPassphrase.stderr, /--old-passphrase is not supported by encrypt-file/);
+    assert.equal(fs.existsSync(path.join(temp, "never-created.pseal")), false);
+
+    const newColors = ["#112233", "#445566", "#778899"];
+    const newColorArgs = ["--new-color", newColors[0], "--new-color", newColors[1], "--new-color", newColors[2]];
+    const rotatedPath = path.join(temp, "rotated.pseal");
+    const rotated = runCli([
+      "rotate-file", ...colorArgs, ...newColorArgs,
+      "--old-passphrase", "file pass",
+      "--new-passphrase", "rotated file pass",
+      "--input-file", containerPath,
+      "--out", rotatedPath
+    ]);
+    assert.equal(rotated.status, 0, rotated.stderr);
+    const rotatedSummary = JSON.parse(rotated.stdout);
+    assert.equal(rotatedSummary.fromVersion, "tri-color-file/v3");
+    assert.equal(rotatedSummary.version, "tri-color-file/v3");
+    assert.equal(rotatedSummary.chunks, 3);
+    assert.notEqual(rotatedSummary.packetId, summary.packetId);
+
+    const newColorArgs3 = newColors.flatMap((color) => ["--color", color]);
+    const rotatedOut = path.join(temp, "rotated-out.bin");
+    const rotatedDecrypt = runCli([
+      "decrypt-file", ...newColorArgs3,
+      "--passphrase", "rotated file pass",
+      "--input-file", rotatedPath,
+      "--out", rotatedOut
+    ]);
+    assert.equal(rotatedDecrypt.status, 0, rotatedDecrypt.stderr);
+    assert.deepEqual(fs.readFileSync(rotatedOut), original);
+
+    const legacyInput = path.join(temp, "legacy.bin");
+    const legacyContainer = path.join(temp, "legacy.pseal");
+    const legacyOut = path.join(temp, "legacy-out.bin");
+    fs.writeFileSync(legacyInput, "legacy v2 file body", "utf8");
+    const legacyEncrypt = runCli([
+      "encrypt-file", ...colorArgs,
+      "--format", "v2",
+      "--iterations", "600000",
+      "--input-file", legacyInput,
+      "--out", legacyContainer
+    ]);
+    assert.equal(legacyEncrypt.status, 0, legacyEncrypt.stderr);
+    assert.equal(JSON.parse(legacyEncrypt.stdout).version, "tri-color-file/v2");
+    const legacyDecrypt = runCli([
+      "decrypt-file", ...colorArgs,
+      "--input-file", legacyContainer,
+      "--out", legacyOut
+    ]);
+    assert.equal(legacyDecrypt.status, 0, legacyDecrypt.stderr);
+    assert.equal(fs.readFileSync(legacyOut, "utf8"), "legacy v2 file body");
+
+    const legacyRotated = path.join(temp, "legacy-rotated.pseal");
+    const legacyRotation = runCli([
+      "rotate-file", ...colorArgs, ...newColorArgs,
+      "--new-passphrase", "v2 rotated pass",
+      "--input-file", legacyContainer,
+      "--out", legacyRotated
+    ]);
+    assert.equal(legacyRotation.status, 0, legacyRotation.stderr);
+    assert.equal(JSON.parse(legacyRotation.stdout).fromVersion, "tri-color-file/v2");
+    const legacyRotatedOut = path.join(temp, "legacy-rotated-out.bin");
+    const legacyRotatedDecrypt = runCli([
+      "decrypt-file", ...newColorArgs3,
+      "--passphrase", "v2 rotated pass",
+      "--input-file", legacyRotated,
+      "--out", legacyRotatedOut
+    ]);
+    assert.equal(legacyRotatedDecrypt.status, 0, legacyRotatedDecrypt.stderr);
+    assert.equal(fs.readFileSync(legacyRotatedOut, "utf8"), "legacy v2 file body");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("CLI accepts arrays of signed batch envelopes for decrypt, migrate, and rotate", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-array-"));
+  try {
+    const firstPath = path.join(temp, "part1.json");
+    const secondPath = path.join(temp, "part2.json");
+    const arrayPath = path.join(temp, "parts.json");
+    for (const [filePath, prefix, text] of [
+      [firstPath, "Array Part 1", "A | alpha"],
+      [secondPath, "Array Part 2", "B | beta"]
+    ]) {
+      const envelope = runCli([
+        "batch", ...colorArgs,
+        "--kdf", "pbkdf2", "--iterations", "600000",
+        "--prefix", prefix,
+        "--text", text,
+        "--passphrase", "array pass",
+        "--out", filePath
+      ]);
+      assert.equal(envelope.status, 0, envelope.stderr);
+    }
+    const parts = [JSON.parse(fs.readFileSync(firstPath, "utf8")), JSON.parse(fs.readFileSync(secondPath, "utf8"))];
+    fs.writeFileSync(arrayPath, JSON.stringify(parts), "utf8");
+
+    const decrypted = runCli([
+      "decrypt", ...colorArgs,
+      "--passphrase", "array pass",
+      "--input-file", arrayPath
+    ]);
+    assert.equal(decrypted.status, 0, decrypted.stderr);
+    const decryptedResult = JSON.parse(decrypted.stdout);
+    assert.equal(decryptedResult.kind, "batch");
+    assert.equal(decryptedResult.envelopes.length, 2);
+    assert.deepEqual(decryptedResult.results.map((item) => item.content), ["alpha", "beta"]);
+
+    const migratedPath = path.join(temp, "migrated.json");
+    const migrated = runCli([
+      "migrate", ...colorArgs,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--passphrase", "array pass",
+      "--input-file", arrayPath,
+      "--out", migratedPath
+    ]);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    const migratedArray = JSON.parse(migrated.stdout);
+    assert.equal(Array.isArray(migratedArray), true);
+    assert.equal(migratedArray.length, 2);
+    assert.match(migrated.stderr, /verified and reused/);
+
+    const rotatedPath = path.join(temp, "rotated.json");
+    const rotated = runCli([
+      "rotate", ...colorArgs,
+      "--new-colors", "#112233,#445566,#778899",
+      "--passphrase", "array pass",
+      "--new-passphrase", "array new pass",
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--input-file", arrayPath,
+      "--out", rotatedPath
+    ]);
+    assert.equal(rotated.status, 0, rotated.stderr);
+    const rotatedEnvelope = JSON.parse(rotated.stdout);
+    assert.equal(rotatedEnvelope.itemCount, 2);
+
+    const rotatedDecrypt = runCli([
+      "decrypt",
+      "--color", "#112233", "--color", "#445566", "--color", "#778899",
+      "--passphrase", "array new pass",
+      "--input-file", rotatedPath
+    ]);
+    assert.equal(rotatedDecrypt.status, 0, rotatedDecrypt.stderr);
+    assert.deepEqual(
+      JSON.parse(rotatedDecrypt.stdout).results.map((item) => item.content),
+      ["alpha", "beta"]
+    );
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

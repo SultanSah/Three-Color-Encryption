@@ -2,97 +2,97 @@
 
 ## Purpose
 
-This document explains the PrismSeal v2 cryptographic design and the legacy v1 compatibility path. It is a design note, not a formal security proof. See [THREAT_MODEL.md](./THREAT_MODEL.md) for the threat model and [ANALYSIS-2027-01.md](./ANALYSIS-2027-01.md) for the audit that motivated v2.
+This document explains the PrismSeal v3 cryptographic design and the legacy v1/v2 compatibility paths. It is a design note, not a formal security proof. **No independent third-party security audit has been performed**; the v2-era analysis in [ANALYSIS-2027-01.md](./ANALYSIS-2027-01.md) is an internal review/self-assessment, not a substitute for an independent audit. See [THREAT_MODEL.md](./THREAT_MODEL.md) for the threat model and [SCHEMA.md](./SCHEMA.md) for exact field layouts.
 
 ## Version Status
 
 | Format | Status | Use |
 | --- | --- | --- |
-| `tri-color-cipher/v2`, `tri-color-cipher-batch/v2`, `tri-color-file/v2` | Current | All new encryptions and file sealing |
+| `tri-color-cipher/v3`, `tri-color-cipher-batch/v3`, `tri-color-file/v3` | Current (default) | All new encryptions, batches, and file sealing |
+| `tri-color-cipher/v2`, `tri-color-cipher-batch/v2`, `tri-color-file/v2` | Legacy (decrypt-compatible; migrate to v3) | Existing artifacts only; migrate or rotate to v3 |
 | `tri-color-cipher/v1`, `tri-color-cipher-batch/v1` | Legacy decrypt-only | Existing packets/pages only; migrate before reuse |
 
-**Do not create new secrets with v1.** Its public `triFingerprint` and `mixedColor` fields collapse the color-key search space; see "Legacy v1 Weakness" below.
+**Do not create new secrets with v1.** Its public `triFingerprint` and `mixedColor` fields collapse the color-key search space (see "Legacy v1 Weakness"). v2 is also legacy: it has no optional passphrase, no Argon2id, and no streaming file container. Use v3 for new secrets and migrate v1/v2 artifacts.
 
 ## Input Secret
 
-PrismSeal uses exactly three distinct user-provided color values. Each value is normalized to uppercase `#RRGGBB`; `#RGB` shorthand is expanded. The three colors are sorted numerically by RGB integer value:
+PrismSeal uses three distinct user-provided color values, plus an optional fourth-secret passphrase in v3.
+
+### Colors
+
+Each value is normalized to uppercase `#RRGGBB`; `#RGB` shorthand is expanded. The three colors must be distinct and are sorted numerically by RGB integer value:
 
 ```text
 C1 < C2 < C3
 ```
 
-This makes the key set order-independent while preserving the requirement that all three colors match exactly.
+This makes the key set order-independent while preserving the requirement that all three colors match exactly. Each color is converted from its 24-bit RGB integer into a 16-digit base-3 string; the three segments joined by `-` form the 48-trit ternary skeleton.
 
-Each color is converted from its 24-bit RGB integer into a 16-digit base-3 string. The three segments joined by `-` form the 48-trit ternary skeleton. v2 keeps the skeleton as domain-separated key material even though the public `triFingerprint` is no longer published.
+The number of distinct unordered three-color sets is `C(2^24, 3) ≈ 2^69.42` (about 7.9 × 10^20). That is the hard entropy ceiling of the three-color secret. Treat the color set like a passphrase, not a 128-bit key.
 
-The total number of distinct unordered three-color sets is `C(2^24, 3) ≈ 2^69.42`. That is the hard entropy ceiling of the three-color secret. Treat the color set like a passphrase, not a 128-bit key.
+### Optional Passphrase (v3)
 
-## v2 Key Derivation
+A passphrase is an optional string, Unicode NFC-normalized before use, at most 1024 characters. An empty or omitted passphrase means "no passphrase" (`hasPassphrase: false` on the artifact). A non-empty passphrase gives `hasPassphrase: true`, and decryption then requires the same passphrase. The passphrase is never stored in the artifact; a missing or wrong passphrase fails decryption. Because input is NFC-normalized before entering key material, canonically equivalent strings derive the same key. Passphrase strength matters: a weak passphrase adds little to the ~69-bit color space.
 
-Password material:
+## v3 Key Material and Key Derivation
+
+Key material is a JSON array string:
 
 ```text
-PrismSeal:v2|<C1>|<C2>|<C3>|<tri-skeleton>
+JSON.stringify(["PrismSeal:key-material", "v3", C1, C2, C3, triSkeleton, passphrase])
 ```
 
-The domain prefix separates v2 derivation from legacy `TriColorCipher:v1` derivation.
+`C1..C3` are canonical uppercase colors, `triSkeleton` is the 48-trit skeleton, and `passphrase` is the NFC-normalized string (`""` when absent). The domain prefix separates v3 material from legacy v2 (`PrismSeal:v2|...`) and v1 (`TriColorCipher:v1|...`).
 
-Key derivation:
+v3 defaults to Argon2id:
 
-1. Import the UTF-8 password material as a PBKDF2 base key.
-2. Run PBKDF2-HMAC-SHA256 with:
-   - a random 32-byte salt per packet/file,
-   - default 600,000 iterations (CLI accepts 600,000–2,000,000; v2 validation enforces the floor),
-   - 256 bits of output.
-3. Import the 256-bit output as a non-extractable AES-GCM key with only the required encrypt or decrypt usage.
+- memory `m = 19456 KiB` (~19 MiB), iterations `t = 2`, parallelism `p = 1`, output `dkLen = 32` bytes (256 bits).
+- Accepted range: `memoryKiB` 19456–262144 KiB, `iterations` 2–10, `parallelism` 1–4, with `memoryKiB ≥ 8 × parallelism`.
+- A random 32-byte salt is generated per packet, batch item, or file; a random 12-byte IV is generated per packet or file.
 
-Encryption:
+An explicit PBKDF2-HMAC-SHA256 fallback is available (`kdf.name = "pbkdf2-sha256"`):
 
-- AES-GCM with a random 12-byte IV per packet.
-- 128-bit authentication tag (Web Crypto default).
-- Ciphertext = AES-GCM ciphertext followed by the 16-byte tag.
+- iterations 600,000–2,000,000, default 600,000; output 256 bits with the same 32-byte salt.
+- It uses the same v3 JSON key material and must be selected explicitly (`kdf: "pbkdf2"` or `"pbkdf2-sha256"`); it is never chosen automatically. PBKDF2 is not memory-hard and uses WebCrypto.
 
-The ciphertext and tag are encoded with standard padded base64 in JSON packets; `.pseal` files store raw bytes.
+Implementation:
 
-## v2 Public Surface and Packet ID
+- Argon2id is the vendored MIT-licensed subset of `@noble/hashes` 2.5.1 in `vendor/noble-hashes/` (`argon2.js`, `blake2.js`, `_blake.js`, `_md.js`, `_u64.js`, `utils.js`; license in `vendor/noble-hashes/LICENSE`). `shared/argon2-runtime.js` is the same runtime bundled as a string by `scripts/vendor-argon2.mjs` for self-contained export pages. The project has no npm runtime dependencies.
+- PBKDF2 fallback, AES-GCM, HMAC, and SHA-256 use the platform Web Crypto API (browser WebCrypto; Node's WebCrypto in the CLI).
+- Argon2id test vector: password `"password"`, salt `"somesalt12345678"` (a 16-byte test salt), `m = 19456`, `t = 2`, `p = 1`, `dkLen = 32` → `0c4c0b6db219194b6006e078818a24eabea136f7af619a31930310e7f2d749a5`; cross-checked against hash-wasm.
 
-v2 removes the public ternary fingerprint. Instead:
+The 256-bit output is imported as a non-extractable AES-GCM-256 key with only encrypt or decrypt usage. Encryption uses AES-GCM with a random 12-byte IV and a 128-bit tag (ciphertext || tag; padded base64 in JSON packets, raw framing in `.pseal` files).
 
-- `packetId = first 16 lowercase hex chars of SHA-256("PrismSeal:v2:packet-id|" + base64(salt) + "|" + base64(iv))`.
-  This depends only on public random material and is not a key verifier.
-- `mixedColor` is derived from a SHA-256 digest over:
-  `"PrismSeal:v2:surface|" + raw 256-bit PBKDF2 output + "|" + salt + "|" + iv`.
-  The three digest bytes are mapped into an in-gamut RGB range (`48..159` per channel) and converted to `#RRGGBB`. `lightTone` and `darkTone` are presentation-only tints of that color.
+## v3 Public Surface and Packet ID
 
-Why this matters: computing `mixedColor` for a candidate color set requires the PBKDF2 output, so an offline attacker must pay the full 600,000-iteration cost per guess. The 24-bit surface cannot be used as a cheap pre-filter before key derivation. The server does not recompute `mixedColor` during decryption; instead it is part of AAD, so changing it invalidates AES-GCM authentication.
+- `packetId = first 16 lowercase hex chars of SHA-256("PrismSeal:v3:packet-id|" + base64(salt) + "|" + base64(iv))`. It depends only on public random material and is not a key verifier.
+- `mixedColor` is derived from `SHA-256("PrismSeal:v3:surface|" + rawKey + "|" + salt + "|" + iv)` (raw key/salt/IV bytes between the ASCII prefix and separators). The first three digest bytes map to `48 + (byte % 112)` per RGB channel (range 48..159) and are formatted as uppercase `#RRGGBB`. `lightTone` and `darkTone` are presentation-only tints (`mixWithWhite(mixedColor, 0.28)` and `mixWithBlack(mixedColor, 0.5)`).
 
-## v2 Authenticated Data
+Computing `mixedColor` for a guessed key set requires the full Argon2id/PBKDF2 derivation, so the 24-bit surface is not a cheap pre-filter. Decryption does not recompute it; it is bound through AAD, so changing it invalidates AES-GCM authentication.
 
-AAD is built as JSON so field boundaries are unambiguous even when titles, filenames, or MIME types contain punctuation:
+## v3 Authenticated Data
 
-- Packet: `["PrismSealAAD", "v2", "packet", title, createdAt, mixedColor, packetId, iterations]`
-- File: `["PrismSealAAD", "v2", "file", fileVersion, mixedColor, packetId, iterations]`
+AAD is a compact JSON array, so field boundaries are unambiguous. For packets, v3 binds the version, KDF parameters, passphrase mode, title, timestamp, surface, packet ID, and IV:
 
-AES-GCM authenticates the AAD along with the ciphertext. Changing title, timestamp, surface, packet ID, iterations (which also changes the derived key), IV, salt, or ciphertext causes decryption to fail. Error messages do not distinguish wrong colors from tampered data.
+```text
+Argon2id:
+["PrismSealAAD","v3","packet","tri-color-cipher/v3","argon2id",salt,memoryKiB,iterations,parallelism,null,hasPassphrase,title,createdAt,mixedColor,packetId,iv]
 
-v2 validation rejects:
+PBKDF2 fallback:
+["PrismSealAAD","v3","packet","tri-color-cipher/v3","pbkdf2-sha256",salt,null,iterations,null,null,hasPassphrase,title,createdAt,mixedColor,packetId,iv]
+```
 
-- unsupported packet versions,
-- iteration counts outside the version range (v2: 600,000–2,000,000),
-- salt/IV/ciphertext with wrong lengths or invalid base64,
-- non-`#RRGGBB` colors,
-- malformed packet/batch IDs,
-- missing or oversized fields, empty titles, invalid dates.
+`salt` and `iv` are the stored base64 strings. Changing title, timestamp, colors, packet ID, KDF parameters, passphrase mode, IV, or ciphertext causes authentication to fail. Decryption failures from wrong keys/passphrases and tampered ciphertext/AAD share generic messages.
 
-## Batch Envelopes
+Validation rejects unsupported packet versions, malformed KDF objects, out-of-range parameters, salts that are not 32 bytes, IVs that are not 12 bytes, invalid base64, non-`#RRGGBB` colors, malformed packet IDs, missing or oversized fields, empty titles, and invalid dates.
 
-Each item in a v2 batch is an independent packet with its own salt, IV, key derivation, and ciphertext. There is no shared batch key.
+## v3 Batch Envelopes
 
-A v2 batch envelope contains:
+Every item is an independent v3 packet with its own salt, IV, KDF derivation, and ciphertext. A v3 batch envelope adds:
 
 ```json
 {
-  "version": "tri-color-cipher-batch/v2",
+  "version": "tri-color-cipher-batch/v3",
   "batchTitle": "...",
   "createdAt": "...",
   "itemCount": 2,
@@ -103,38 +103,56 @@ A v2 batch envelope contains:
 }
 ```
 
-`batchId` is the first 16 hex characters of `SHA-256("PrismSeal:v2:batch-id|" + packetIds.join("|"))`. It is included in an HMAC-SHA256, so it cannot be changed without detection. The HMAC key is derived from the colors with a domain-separated PBKDF2 invocation (`PrismSeal:v2:batch-mac|...`, 600,000 iterations, random 32-byte `batchSalt`), and `batchMac` signs `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[ordered packetIds]]`. This authenticates the batch title, timestamp, count, membership, and order; adding, removing, or reordering packets invalidates the MAC. Each packet still authenticates its own title and ciphertext.
+- Limits: 1–20 items, all v3, all sharing the same `hasPassphrase` mode and the same KDF policy (`argon2id|memoryKiB|iterations|parallelism` or `pbkdf2-sha256|iterations`).
+- Work budget: Argon2id `Σ(memoryKiB × iterations) ≤ 1,000,000` KiB-iterations; PBKDF2 fallback `Σ(iterations) + 600,000 ≤ 32,000,000`. Inputs that exceed the budget are rejected before bulk derivation. A single high-cost Argon2id packet (for example maximum memory and iterations) can exceed the batch budget and cannot be batched.
+- `batchId` = first 16 lowercase hex chars of `SHA-256("PrismSeal:v3:batch-id|" + packetIds.join("|"))`. It is included in the MAC.
+- The batch MAC key is derived by PBKDF2-HMAC-SHA256 with 600,000 iterations and a random 32-byte `batchSalt` over:
+  `JSON.stringify(["PrismSeal:v3:batch-mac", C1, C2, C3, triSkeleton, passphrase])`.
+- `batchMac` = HMAC-SHA256 over `JSON.stringify(["PrismSealBatchMAC","v3", batchTitle, createdAt, itemCount, batchId, kdfPolicyKey, hasPassphrase, orderedPacketIds])`, where `kdfPolicyKey` is `argon2id|memoryKiB|iterations|parallelism` or `pbkdf2-sha256|iterations`.
 
-Batch limits: at most 50 items and a combined PBKDF2 budget of 32,000,000 iterations (packet iterations plus the 600,000-iteration batch MAC derivation). Inputs that exceed the budget are rejected before bulk derivation. Legacy v1 batches retain separate compatibility limits of 200 items / 50,000,000 iterations; they have no HMAC. Bare JSON arrays are accepted only for legacy v1 packets. Bare v2 arrays are rejected because they would bypass `batchMac`; v2 packets must travel inside a signed v2 batch envelope.
+The MAC authenticates the batch title, timestamp, count, batchId, KDF policy, passphrase mode, membership, and order; adding, removing, reordering packets, changing the KDF policy across all packets, or flipping the passphrase mode invalidates it. Each packet still authenticates its own title and ciphertext. Batch MAC verification runs before packet decryption; `migrate`/`rotate` also decrypt every packet before reporting an already-v3 batch as verified/reused. For v3 packets with `hasPassphrase: true`, the passphrase is required for the batch MAC key; with `hasPassphrase: false`, the empty-string passphrase is used.
 
-Migrating a legacy batch with more than 50 items splits it into multiple v2 envelopes of at most 50 items each (titles gain `Part N`, with sanitized directory names kept unique within the 64-character limit; CLI file outputs use `.part-N` suffixes). Each part is independently signed and budget-checked.
+When a v3 batch must be split (item limit or KDF budget), `migrateCollection` and `rotateCollection` create multiple v3 envelopes: titles gain ` Part N` (N starting at 1), with sanitized directory names kept unique within the 64-character limit, and CLI file outputs use `.part-N` suffixes. Each part is independently signed and budget-checked.
 
-## File Containers (`.pseal`)
+Legacy limits remain: v2 batches allow 50 items and 32,000,000 combined PBKDF2 iterations (including the 600,000-iteration batch MAC); v1 batches allow 200 items and 50,000,000 iterations and have no MAC. Bare JSON arrays are accepted only for legacy v1 packets or for arrays of signed batch envelopes (v1/v2/v3 envelopes, each validated and MAC-verified independently, at most 200 packets total, duplicate packets rejected, aggregate PBKDF2 work ≤450,000,000 iterations and aggregate Argon2id work ≤200,000,000 KiB-iterations); bare v2 and v3 packet arrays are rejected because they would bypass `batchMac`. Multi-part JSON arrays produced by `migrate`/`rotate` are therefore re-consumable by `decrypt`, `migrate`, and `rotate`.
 
-A `.pseal` file has a public header and an encrypted payload:
+## v3 File Containers (`.pseal`)
+
+A v3 `.pseal` container is a streaming, chunked format:
 
 ```text
-magic "PRISMSEALFILEv2\n"
+magic "PRISMSEALFILEv3\n" (16 bytes)
 4-byte big-endian header length
-header JSON (version, iterations, salt, iv, mixedColor, lightTone, darkTone, packetId)
-AES-GCM ciphertext of:
-  4-byte big-endian metadata length
-  metadata JSON (title, filename, mimeType, createdAt)
-  raw file bytes
+header JSON:
+  {version:"tri-color-file/v3", kdf, hasPassphrase, iv, mixedColor, lightTone, darkTone, packetId, chunkSize}
+records, each: 4-byte big-endian ciphertext length + AES-GCM ciphertext (incl. 16-byte tag)
+  record 0: metadata (kind "meta", index 0, isFinal false)
+  records 1..N: data chunks (kind "data", index 0..N-1, isFinal true only on the last)
 ```
 
-The filename, MIME type, title, and timestamp are encrypted and authenticated inside the AES-GCM payload; the public header does not reveal them. An observer can still see the approximate size and creation time of the container file on disk, and the ciphertext length reveals the plaintext file size (within AEAD/message overhead).
+- The public header carries only KDF parameters, random salt/IV, derived surface colors, packet ID, and `chunkSize`; no filename, title, MIME type, or created time. Record 0's plaintext is UTF-8 JSON metadata `{title, filename, mimeType, createdAt}`.
+- Limits: plaintext file up to 16 GiB, additionally bounded by 16,384 chunks × `chunkSize`; `chunkSize` 64 KiB–4 MiB (default 1 MiB); header JSON and metadata plaintext each ≤ 16 KiB. An empty file has one empty final data record.
+- Nonce: the 12-byte base IV with its last 4 bytes XORed with the big-endian record counter (metadata counter 0; data record counter `1 + index`). Counter values are unique within the container (1..16384).
+- AAD for each record:
+  `["PrismSealAAD","v3","chunk","file", version, kdf.name, kdf.salt, memoryKiB_or_null, iterations, parallelism_or_null, null, hasPassphrase, packetId, mixedColor, lightTone, darkTone, iv, chunkSize, kind, index, isFinal]`
+  (the PBKDF2 fallback uses `null` for Argon2-only slots, and `salt`/`iv` are the stored base64 strings).
+- Each record is independently authenticated; binding kind, index, and `isFinal` to the AAD (and the ciphertext to the nonce) rejects reordering, duplication, truncation, trailing bytes, and a missing final record. The decryptor requires a metadata record followed by ordered data records ending in a final data record, and rejects missing metadata/data records, wrong order or indices, and wrong key/passphrase/tampering.
+- Streaming APIs: `createFileEncryptor(colors, options)` returns `{header, headerBytes, packetId, chunkSize, encryptRecord(kind, index, isFinal, plaintext)}`; `createFileDecryptor(header, colors, options)` returns `{header, chunkSize, packetId, decryptRecord(kind, index, isFinal, framedRecord)}`. Framed records are `4-byte BE ciphertext length + ciphertext + tag`. `encryptFileBytes` and `decryptFileBytes` are in-memory helpers: encryption defaults to v3 (`version: "v2"` writes the legacy container), and decryption dispatches on the magic, accepting v2 and v3. The helpers buffer the whole file in memory; use the streaming APIs for large files.
 
-The file payload limit is 64 MiB (`MAX_FILE_BYTES`) in this release. File encryption loads the file into memory; streaming/chunked encryption is future work. File metadata and data are covered by the same GCM tag. Filenames are sanitized when written back to disk and unsafe path characters are rejected in decrypted metadata.
+Legacy v2 `.pseal` containers (`PRISMSEALFILEv2\n`, exact 16-byte magic) remain decryptable: header `{version:"tri-color-file/v2", iterations, salt, iv, mixedColor, lightTone, darkTone, packetId}`; a single AES-GCM ciphertext over `4-byte metadata length + metadata JSON + raw bytes`; AAD `["PrismSealAAD","v2","file", version, mixedColor, packetId, iterations]`; 64 MiB limit (`MAX_FILE_BYTES`), 16 KiB header/metadata limit. v1 has no file container.
+
+## Migration and Rotation
+
+- `migrateCollection` targets v3. It verifies batch MACs and decrypts source packets with the original colors (plus the passphrase for v3 input), then re-encrypts legacy v1/v2 content as v3 with fresh salt, IV, timestamp, and packet ID. Already-v3 input is verified and reused unless `force` is set or a title/prefix override requires a rebuild. Batches are split into multiple v3 envelopes by the 20-item and KDF-budget rules (titles gain ` Part N`; CLI outputs use `.part-N`).
+- `rotateCollection(source, oldColors, newColors, options)` always decrypts with the old colors and old passphrase, verifies the source MAC (v2/v3), and re-encrypts every item as v3 with the new colors and new passphrase using fresh randomness and the same splitting rules. The new color set may equal the old one, which allows passphrase-only rotation; passphrases can be added, changed, or removed. Rotation re-encrypts only the artifacts passed to it — old ciphertext copies remain decryptable under the old credentials, and the old passphrase/ciphertext cannot be revoked retroactively. No recovery or escrow exists.
+
+## Legacy v2
+
+v2 packets, batches, and files remain decrypt-compatible. v2 key material is `PrismSeal:v2|C1|C2|C3|tri-skeleton`; PBKDF2-HMAC-SHA256 with 600,000–2,000,000 iterations (default 600,000), 32-byte salt, 256-bit output; AES-GCM with a 12-byte IV. `packetId` and `mixedColor` use `PrismSeal:v2:packet-id|` and `PrismSeal:v2:surface|` with the same layout as v3. v2 packet AAD is `["PrismSealAAD","v2","packet", title, createdAt, mixedColor, packetId, iterations]`; v2 file AAD is `["PrismSealAAD","v2","file", fileVersion, mixedColor, packetId, iterations]`. v2 batches use a 600,000-iteration PBKDF2 batch-MAC key with domain `PrismSeal:v2:batch-mac|C1|C2|C3|skeleton` and payload `["PrismSealBatchMAC","v2",...]`. v2 has no passphrase and no Argon2id. See [SCHEMA.md](./SCHEMA.md) for fields and limits.
 
 ## Legacy v1 Compatibility
 
-v1 decryption is retained for existing packets, batch envelopes, and exported HTML pages. The legacy path uses:
-
-- password material `TriColorCipher:v1|C1|C2|C3|tri-skeleton`
-- PBKDF2-HMAC-SHA256, 210,000 iterations, 16-byte salt
-- AES-GCM with 12-byte IV
-- AAD `TriColorCipherAAD|<mixedColor>|<title>`
+v1 decryption is retained for existing packets, batch envelopes, and exported HTML pages. The legacy path uses `TriColorCipher:v1|C1|C2|C3|tri-skeleton`, PBKDF2-HMAC-SHA256 with 210,000 iterations (accepted validation range 100,000–2,000,000), a 16-byte salt, AES-GCM with a 12-byte IV, and AAD `TriColorCipherAAD|<mixedColor>|<title>`.
 
 ### Legacy v1 Weakness
 
@@ -145,18 +163,22 @@ v1 publishes both `triFingerprint` and `mixedColor`:
 
 For a reproduced v1 packet using `#FF0033 / #00C853 / #2979FF`, public metadata alone matched **12,825** distinct color triples. Across four tested presets, preimage counts were 2,187–27,128, i.e. roughly 2^11.1–2^14.7 candidates instead of the full 2^69.42 key space. An attacker can enumerate those candidates and test each with PBKDF2/AES-GCM, reducing offline cost by roughly 55 bits.
 
-Therefore v1 is **not safe for new secrets**. New encryptions default to v2; `--format v1` exists only for compatibility testing and prints a warning. Existing v1 data should be re-encrypted with `migrate` and old exported pages should be treated as compromised if their contents matter.
+Therefore v1 is **not safe for new secrets**. Existing v1 data should be re-encrypted with `migrate` (which targets v3); old exported v1 pages should be treated as compromised if their contents matter. `--format v1` exists only for compatibility testing and prints a warning.
+
+## Export Pages
+
+`buildExportPage` validates the packet, escapes HTML text, and embeds the normalized packet as JSON with `<`, `>`, `&`, U+2028, and U+2029 escaped. The visible public facts are the mixed color, `createdAt`, and the public packet ID (v1 exposes `triFingerprint` instead of a packet ID, plus a legacy warning). v3 pages inline the vendored Argon2id runtime (about 130 KB of runtime source) so they decrypt without the main app, and render an optional passphrase input only when `hasPassphrase` is true. v1 and v2 pages remain self-contained without the Argon2id runtime; v2 pages display a legacy migration note. Metadata is validated before HTML/CSS is generated; title and timestamp are escaped.
 
 ## Error Handling and Side Channels
 
-- Decryption failures from wrong keys and tampered ciphertext/AAD are reported with the same generic message.
-- Validation errors occur before expensive PBKDF2 work where possible (iteration bounds, field shapes, lengths).
-- AES-GCM and PBKDF2 run in Web Crypto / Node's WebCrypto implementation; this project does not claim constant-time behavior at the JavaScript level.
-- No plaintext, color, salt, or key is sent to a server; all operations run locally.
+- Decryption failures from wrong keys/passphrases and tampered ciphertext/AAD are reported with generic messages; malformed containers may fail with structural validation errors before cryptographic checks.
+- Validation errors occur before expensive KDF work where possible (version, bounds, field shapes, lengths, batch work budgets).
+- PBKDF2, AES-GCM, HMAC, and SHA-256 use WebCrypto. Argon2id runs in the vendored pure-JavaScript implementation: it is slower than native Argon2, blocks the caller's thread in browsers, allocates memory proportional to `m`, and is not claimed to be constant-time or side-channel-hardened like a native library. This project does not claim constant-time behavior at the JavaScript level and does not wipe secrets from memory.
+- No plaintext, color, passphrase, salt, or key is sent to a server; all operations run locally.
 
-## Future Hardening
+## Security Status and Future Work
 
-- Optional fourth secret/passphrase and Argon2id (requires a non-WebCrypto or WASM-backed implementation; would be a new packet version)
-- Streaming/chunked file encryption for files above 64 MiB
-- Key rotation UI and explicit key-set identifiers (without introducing cheap verifiers)
-- Signed releases and an independent cryptographic review
+- **No independent third-party security audit has been performed.** Internal review and automated tests are not a substitute for an independent audit. Release artifacts include SHA-256 manifest and Ed25519 signing/verification tooling (`npm run release:verify`), which authenticates artifact integrity/provenance, not the correctness or security of the code.
+- The three-color set stays at ~2^69.42 entropy; the optional passphrase is the main way to add user-chosen entropy beyond the colors. Its strength matters.
+- Known limitations: pure-JS Argon2id performance, memory, and side-channel caveats; no secure memory wiping; large files depend on available memory (use the streaming APIs); XSS in the host page can capture keys; no formal verification.
+- Possible future hardening: independent cryptographic/security audit, native or WASM Argon2id, secure memory handling, and richer rotation/migration UX.

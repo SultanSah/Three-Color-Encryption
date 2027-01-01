@@ -10,6 +10,8 @@ const cnamePath = path.join(rootDir, "CNAME");
 const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
 const sharedSourceDir = path.join(rootDir, "shared");
 const sharedTargetDir = path.join(distDir, "shared");
+const vendorSourceDir = path.join(rootDir, "vendor");
+const vendorTargetDir = path.join(distDir, "vendor");
 
 const staticFiles = [
   "index.html",
@@ -31,6 +33,10 @@ for (const file of staticFiles) {
 fs.mkdirSync(sharedTargetDir, { recursive: true });
 for (const entry of fs.readdirSync(sharedSourceDir)) {
   fs.copyFileSync(path.join(sharedSourceDir, entry), path.join(sharedTargetDir, entry));
+}
+
+if (fs.existsSync(vendorSourceDir)) {
+  fs.cpSync(vendorSourceDir, vendorTargetDir, { recursive: true });
 }
 
 const assetsSourceDir = path.join(rootDir, "assets");

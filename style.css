@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg-1: #08121f;
   --bg-2: #0b1627;
   --panel: rgba(9, 17, 31, 0.78);
@@ -387,6 +388,8 @@ label {
 }
 
 input[type="text"],
+input[type="password"],
+select,
 textarea,
 input[type="file"] {
   width: 100%;
@@ -400,9 +403,30 @@ input[type="file"] {
 }
 
 input[type="text"],
+input[type="password"],
+select,
 input[type="file"] {
   min-height: 50px;
   padding: 0 14px;
+}
+
+select {
+  appearance: none;
+  padding-right: 42px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, rgba(245, 240, 231, 0.72) 50%),
+    linear-gradient(135deg, rgba(245, 240, 231, 0.72) 50%, transparent 50%);
+  background-position:
+    calc(100% - 22px) 22px,
+    calc(100% - 16px) 22px;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+select option {
+  color: var(--text-main);
+  background: #0b1627;
 }
 
 textarea {
@@ -413,10 +437,22 @@ textarea {
 }
 
 input:focus,
+select:focus,
 textarea:focus {
   border-color: rgba(239, 186, 112, 0.62);
   background: rgba(255, 255, 255, 0.08);
   transform: translateY(-1px);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: rgba(245, 240, 231, 0.38);
+}
+
+input:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 input[type="color"] {
@@ -464,6 +500,65 @@ button {
 
 button:hover {
   transform: translateY(-1px);
+}
+
+button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+button:disabled:hover {
+  transform: none;
+}
+
+.field-note {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.62;
+  color: var(--text-muted);
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  margin: 0 0 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.sub-panel {
+  margin: 0 0 14px;
+  padding: 14px 14px 2px;
+  border-radius: 18px;
+  border: 1px solid rgba(239, 186, 112, 0.24);
+  background: rgba(239, 186, 112, 0.05);
+}
+
+.sub-panel-title {
+  margin: 0 0 12px;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.hidden {
+  display: none !important;
 }
 
 .primary-button {

@@ -6,17 +6,17 @@
   <title>PrismSeal 三原色密码工作台</title>
   <meta
     name="description"
-    content="利用三组原始颜色代码构造顺序无关的颜色密钥，生成 v2 密文包、独立页面、批量 ZIP 与加密文件。"
+    content="利用三组原始颜色代码构造顺序无关的颜色密钥，默认以 Argon2id 与可选口令生成 v3 密文包、独立页面、批量 ZIP、v3 分块流式加密文件，并支持 v1/v2 迁移与三色轮换。"
   >
   <meta name="theme-color" content="#08121f">
   <meta property="og:title" content="PrismSeal">
-  <meta property="og:description" content="Tri-color, order-free encryption workbench for single, batch, and exportable HTML flows.">
+  <meta property="og:description" content="Tri-color, order-free encryption workbench for v3 packets, streaming files, passphrase support, migration and rotation.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sultansah.github.io/Three-Color-Encryption/">
   <meta property="og:image" content="./assets/social-preview.svg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="PrismSeal">
-  <meta name="twitter:description" content="Tri-color, order-free encryption workbench for static publishing and exportable HTML flows.">
+  <meta name="twitter:description" content="Tri-color, order-free v3 encryption workbench with streaming .pseal files, migration and key rotation.">
   <meta name="twitter:image" content="./assets/social-preview.svg">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -37,9 +37,9 @@
         </div>
       </div>
       <div class="topbar-note">
-        <span>v2 Cipher Suite</span>
-        <span>Order-Free Key</span>
-        <span>Batch &amp; File</span>
+        <span>v3 Cipher Suite</span>
+        <span>Argon2id + PBKDF2</span>
+        <span>Streaming &amp; Rotate</span>
       </div>
     </header>
 
@@ -48,9 +48,9 @@
         <p class="eyebrow">Brand System / 三原色密码架构</p>
         <h1>把三组原始颜色代码，升级成可发布的视觉密钥系统</h1>
         <p class="hero-text">
-          PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架，
-          经 PBKDF2-SHA256（600,000 次迭代）派生为 AES-GCM 256 位密钥。
-          你公开展示的是密文与视觉表面，真正用于解密的仍然是最初那三组颜色代码。
+          PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架，默认经 Argon2id（19 MiB · 2 次迭代）
+          派生为 AES-GCM 256 位密钥，并可叠加一道可选口令作为第四因子。PBKDF2-SHA256（600,000 次迭代）
+          仅作显式的兼容回退；v3 文件以 1 MiB 分块流式加解密，最高支持 16 GiB（仍受浏览器内存限制）。
         </p>
         <div class="flow-grid">
           <div class="flow-card">
@@ -62,12 +62,12 @@
             <span>每个颜色转成 16 位 ternary，共 48 位骨架。</span>
           </div>
           <div class="flow-card">
-            <strong>标准加密</strong>
-            <span>PBKDF2 600,000 次迭代派生 AES-GCM 256 位密钥。</span>
+            <strong>v3 标准加密</strong>
+            <span>默认 Argon2id + 可选口令；PBKDF2-SHA256 作为诚实回退。</span>
           </div>
           <div class="flow-card">
-            <strong>批量与文件</strong>
-            <span>批量页面、ZIP 与二进制 .pseal 文件封装。</span>
+            <strong>迁移、轮换与流式文件</strong>
+            <span>v1/v2 升级 v3、三色与口令轮换、1 MiB 分块 .pseal 文件。</span>
           </div>
         </div>
       </article>
@@ -108,8 +108,10 @@
           </div>
         </div>
         <p class="panel-copy">
-          当前颜色组作用于单条加密、批量加密、文件加解密和解密。v2 默认使用 PBKDF2 600,000 次迭代；
-          v1 旧包仍可解密，建议用 CLI migrate 迁移。解密时颜色集合一致即可，顺序不同也能恢复内容。
+          当前颜色组与可选口令作用于单条、批量、文件、解密和迁移/轮换。v3 默认使用 Argon2id
+          （19 MiB 内存、2 次迭代、并行度 1）派生 AES-GCM 256 位密钥；口令是可选第四因子，留空则只依赖三色。
+          Argon2id 不可用或需要兼容时，可显式回退到 PBKDF2-SHA256 600,000 次迭代——它更通用，但抗 GPU
+          暴力破解能力弱于 Argon2id。解密时颜色集合一致即可（顺序无关）；v1/v2 旧包仍可解密，并可在「迁移 / 轮换」中升级为 v3。
         </p>
 
         <div class="field">
@@ -132,6 +134,25 @@
             <input id="keyColorC" type="color" value="#2979FF">
             <input id="keyHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB">
           </div>
+        </div>
+
+        <div class="field">
+          <label for="keyPassphrase">共享口令（可选）</label>
+          <input id="keyPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="留空 = 仅依赖三色密钥">
+          <p class="field-note">
+            新写入的 v3 密文与文件会把它作为额外因子；解密带口令的 v3 数据时必须填写一致；解密 v1/v2 旧包时忽略。
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="keyKdf">v3 密钥派生函数（KDF）</label>
+          <select id="keyKdf" autocomplete="off">
+            <option value="argon2id" selected>Argon2id（默认 · 推荐）</option>
+            <option value="pbkdf2-sha256">PBKDF2-SHA256（兼容回退 · 600,000 次）</option>
+          </select>
+          <p class="field-note">
+            只影响新写入的 v3 密文、文件与轮换后的 v3 输出；解密旧数据按密文自身记录的 KDF，无需手动匹配。
+          </p>
         </div>
 
         <div class="button-row compact">
@@ -170,7 +191,8 @@
             <p class="eyebrow">Console</p>
             <h2>发布版控制台</h2>
             <p class="panel-copy">
-              单条、批量、解密、文件四种工作流共用同一套颜色密钥。输出支持 JSON、独立 HTML 页面、批量 ZIP 与 .pseal 文件。
+              单条、批量、解密、文件和迁移/轮换五种工作流共用同一套三色密钥、可选共享口令与 KDF 选择。
+              v3 输出支持 JSON、独立 HTML 页面、批量 ZIP 与分块流式 .pseal 文件；v1/v2 旧包可解密并在迁移/轮换中升级为 v3。
             </p>
           </div>
           <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
@@ -178,6 +200,7 @@
             <button type="button" class="mode-tab" data-mode="batch">批量处理</button>
             <button type="button" class="mode-tab" data-mode="decrypt">解密验证</button>
             <button type="button" class="mode-tab" data-mode="file">文件加解密</button>
+            <button type="button" class="mode-tab" data-mode="rotate">迁移 / 轮换</button>
           </div>
         </div>
 
@@ -193,7 +216,7 @@
                 <textarea id="singlePlain" placeholder="输入你想封装进混色页面里的明文内容。"></textarea>
               </div>
               <div class="button-row">
-                <button type="button" class="primary-button" id="singleEncryptBtn">生成密文包</button>
+                <button type="button" class="primary-button" id="singleEncryptBtn">生成 v3 密文包</button>
                 <button type="button" class="secondary-button" id="singleDownloadPageBtn">导出独立页面</button>
               </div>
               <div class="button-row compact">
@@ -204,10 +227,10 @@
             <div>
               <div class="field">
                 <label for="singlePacketOutput">单条密文包 JSON</label>
-                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条密文包。"></textarea>
+                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条 v3 密文包。"></textarea>
               </div>
               <div class="status-box" id="singleStatus" aria-live="polite">
-                尚未生成单条密文包。
+                尚未生成单条密文包。默认使用 v3 + Argon2id；共享口令留空时仅依赖三色密钥。
               </div>
             </div>
           </div>
@@ -229,9 +252,10 @@
               </div>
               <div class="batch-hint">
                 批量模式约定：每一行代表一个待加密项。若使用 <code>标题 | 内容</code> 形式，会优先采用左侧标题。
+                v3 单容器最多 20 项，共用同一 KDF 参数、口令模式与三色密钥。
               </div>
               <div class="button-row">
-                <button type="button" class="primary-button" id="batchEncryptBtn">批量生成密文包</button>
+                <button type="button" class="primary-button" id="batchEncryptBtn">批量生成 v3 密文包</button>
                 <button type="button" class="secondary-button" id="batchDownloadJsonBtn">下载批量 JSON</button>
               </div>
               <div class="button-row compact">
@@ -248,7 +272,7 @@
                 </article>
                 <article class="summary-card">
                   <span>输出容器</span>
-                  <strong id="batchVersionLabel">tri-color-cipher-batch/v2</strong>
+                  <strong id="batchVersionLabel">tri-color-cipher-batch/v3</strong>
                 </article>
                 <article class="summary-card">
                   <span>批次指纹</span>
@@ -260,7 +284,7 @@
                 <textarea id="batchPacketOutput" readonly placeholder="批量生成后会在这里输出批量密文结构。"></textarea>
               </div>
               <div class="status-box" id="batchStatus" aria-live="polite">
-                尚未执行批量处理。
+                尚未执行批量处理。批内每个 v3 密文与容器 MAC 都会绑定当前三色、口令模式与 KDF。
               </div>
             </div>
           </div>
@@ -273,7 +297,7 @@
                 <label for="decryptInput">待解密数据</label>
                 <textarea
                   id="decryptInput"
-                  placeholder="支持三种输入：单条密文包、批量容器、或从导出 HTML 中提取的密文数据。"
+                  placeholder="支持三种输入：单条密文包、批量容器、或从导出 HTML 中提取的密文数据。带口令的 v3 数据请在左侧填写共享口令。"
                 ></textarea>
               </div>
               <div class="field">
@@ -292,7 +316,7 @@
             </div>
             <div>
               <div class="status-box" id="decryptStatus" aria-live="polite">
-                尚未解密。若颜色集合不匹配，AES-GCM 会直接拒绝结果。
+                尚未解密。v1/v2/v3 密文都按自身记录的算法与 KDF 解密；若三色集合或口令不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
               </div>
               <div class="output-box hidden" id="decryptOutput"></div>
             </div>
@@ -303,14 +327,14 @@
           <div class="content-grid">
             <div>
               <div class="field">
-                <label for="filePlainInput">选择要加密的文件（最大 64 MB）</label>
+                <label for="filePlainInput">选择要加密的文件（v3 最大 16 GiB · 受浏览器内存限制；v2 旧容器 64 MiB）</label>
                 <input id="filePlainInput" type="file">
               </div>
               <div class="button-row single">
-                <button type="button" class="primary-button" id="fileEncryptBtn">加密文件并下载 .pseal</button>
+                <button type="button" class="primary-button" id="fileEncryptBtn">分块加密并下载 .pseal</button>
               </div>
               <div class="field">
-                <label for="fileCipherInput">选择 .pseal 文件解密</label>
+                <label for="fileCipherInput">选择 .pseal 文件解密（v3 流式；v2 旧容器 ≤ 64 MiB）</label>
                 <input id="fileCipherInput" type="file" accept=".pseal,application/octet-stream">
               </div>
               <div class="button-row single">
@@ -319,10 +343,106 @@
             </div>
             <div>
               <div class="status-box" id="fileStatus" aria-live="polite">
-                尚未选择文件。v2 文件容器会加密文件名、MIME 类型、标题与内容；只有三色密钥和密文容器会暴露给外部。
+                尚未选择文件。v3 .pseal 以 1 MiB 分块流式加解密（16 GiB 上限，浏览器仍需在内存中组装下载 Blob）；
+                文件名、MIME 类型、标题与内容均加密。v2 旧容器走内存路径（≤ 64 MiB），v1/v2 包可在「迁移 / 轮换」升级。
               </div>
               <div class="mono-box">
-                File format: PRISMSEALFILEv2 · AES-GCM 256 · PBKDF2-SHA256 600,000 · metadata encrypted inside payload
+                File format: PRISMSEALFILEv3 · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB)
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="mode-panel" data-panel="rotate">
+          <div class="content-grid">
+            <div>
+              <div class="field">
+                <label for="rotateSource">待迁移 / 轮换的密文数据</label>
+                <textarea
+                  id="rotateSource"
+                  placeholder="粘贴单条密文包 JSON、批量容器 JSON，或导出 HTML 页面的源码。"
+                ></textarea>
+              </div>
+              <div class="field">
+                <label for="rotateSourceFile">导入 JSON / HTML</label>
+                <input id="rotateSourceFile" type="file" accept=".html,.htm,.json,.txt">
+              </div>
+
+              <label class="check-row" for="rotateChangeKey">
+                <input id="rotateChangeKey" type="checkbox">
+                <span>更换三色密钥（勾选 = 轮换到新三色；不勾选 = 仅迁移，保留左侧当前三色并把 v1/v2 输入升级为 v3）</span>
+              </label>
+
+              <div id="rotateNewKeyFields" class="sub-panel hidden">
+                <p class="sub-panel-title">新三色密钥（勾选后默认填入当前三色，可再修改；三者必须互不相同）</p>
+                <div class="field">
+                  <label for="rotateNewHexA">新原始色 A</label>
+                  <div class="color-row">
+                    <input id="rotateNewColorA" type="color" value="#FF0033" disabled>
+                    <input id="rotateNewHexA" type="text" value="#FF0033" spellcheck="false" placeholder="#RRGGBB" disabled>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="rotateNewHexB">新原始色 B</label>
+                  <div class="color-row">
+                    <input id="rotateNewColorB" type="color" value="#00C853" disabled>
+                    <input id="rotateNewHexB" type="text" value="#00C853" spellcheck="false" placeholder="#RRGGBB" disabled>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="rotateNewHexC">新原始色 C</label>
+                  <div class="color-row">
+                    <input id="rotateNewColorC" type="color" value="#2979FF" disabled>
+                    <input id="rotateNewHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB" disabled>
+                  </div>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="rotateNewPassphrase">新口令（可选）</label>
+                <input id="rotateNewPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="留空：仅迁移沿用共享口令；更换三色则不设口令">
+                <p class="field-note">
+                  旧口令读取左侧「共享口令」；新口令读取这里。迁移 / 轮换始终输出 v3：v1/v2 旧输入会升级为 v3 并使用左侧 KDF
+                  （旧包没有口令，共享口令会被忽略）；新 v3 密文的口令由这里决定，留空且不换三色时沿用左侧共享口令。
+                </p>
+              </div>
+
+              <div class="button-row single">
+                <button type="button" class="primary-button" id="rotateRunBtn">执行迁移 / 轮换</button>
+              </div>
+              <div class="button-row compact">
+                <button type="button" class="ghost-button" id="rotateDownloadJsonBtn" disabled>下载 JSON</button>
+                <button type="button" class="ghost-button" id="rotateDownloadHtmlBtn" disabled>下载单页 HTML</button>
+                <button type="button" class="ghost-button" id="rotateDownloadZipBtn" disabled>下载批量 ZIP</button>
+              </div>
+
+              <p class="batch-hint">
+                单条输出：JSON 为轮换后的 <code>v3 packet</code>，可导出独立 HTML；批量输出：JSON 在单个信封时返回信封、多分卷时返回信封数组，
+                HTML 导出不可用，ZIP 会打包全部分卷的 <code>batch-envelope.json</code> 与逐项独立页面。
+                不换三色时等于迁移（颜色不变、旧版本升级）；换三色后必须用新三色与新口令解密。批量项超过单容器上限时会自动拆分为多个信封。
+              </p>
+            </div>
+            <div>
+              <div class="summary-grid">
+                <article class="summary-card">
+                  <span>输出类型</span>
+                  <strong id="rotateKindLabel">-</strong>
+                </article>
+                <article class="summary-card">
+                  <span>输出格式</span>
+                  <strong id="rotateVersionLabel">-</strong>
+                </article>
+                <article class="summary-card">
+                  <span>KDF / 口令 / 项目</span>
+                  <strong id="rotateDetailLabel">-</strong>
+                </article>
+              </div>
+              <div class="field">
+                <label for="rotateOutput">输出 JSON</label>
+                <textarea id="rotateOutput" readonly placeholder="执行后会在这里输出迁移 / 轮换后的 JSON。"></textarea>
+              </div>
+              <div class="status-box" id="rotateStatus" aria-live="polite">
+                尚未执行迁移 / 轮换。左侧填写旧数据的三色与旧口令，这里粘贴密文（或导入 JSON / HTML），再选择是否更换三色和设置新口令。
               </div>
             </div>
           </div>
