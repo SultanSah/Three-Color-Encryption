@@ -30,12 +30,18 @@ import {
   encryptBatchText,
   encryptFileBytes,
   encryptPacket,
+  encryptQuorumPacket,
   migrateCollection,
   parseDecryptSource,
   parseFileHeaderV3,
   rotateCollection,
   validateFileMetadata
 } from "./shared/tri-color-core.js";
+import {
+  buildPrismCardPage,
+  generatePrismCard,
+  normalizePrismCardCode
+} from "./shared/prism-card.js";
 
 if (!globalThis.crypto) {
   globalThis.crypto = webcrypto;
@@ -49,7 +55,8 @@ const VALUE_OPTIONS = new Set([
   "out", "html-out", "input-file", "input", "prefix", "pages-dir", "zip-out", "mime",
   "passphrase", "passphrase-file", "new-passphrase", "new-passphrase-file",
   "old-passphrase", "old-passphrase-file", "kdf", "memory-kib", "parallelism",
-  "chunk-size", "new-color", "new-colors"
+  "chunk-size", "new-color", "new-colors", "card-code", "card-file",
+  "credential-file", "participant-file", "threshold", "label", "json-out"
 ]);
 const ALLOWED_OPTIONS_BY_COMMAND = {
   help: new Set(["help"]),
@@ -57,7 +64,7 @@ const ALLOWED_OPTIONS_BY_COMMAND = {
   encrypt: new Set([
     "help", "color", "colors", "text", "text-file", "stdin", "title", "format",
     "iterations", "kdf", "memory-kib", "parallelism", "passphrase", "passphrase-file",
-    "out", "html-out", "force"
+    "card-code", "card-file", "out", "html-out", "force"
   ]),
   batch: new Set([
     "help", "color", "colors", "text", "input-file", "stdin", "prefix", "format",
@@ -66,7 +73,8 @@ const ALLOWED_OPTIONS_BY_COMMAND = {
   ]),
   decrypt: new Set([
     "help", "color", "colors", "input", "input-file", "stdin", "passphrase", "passphrase-file",
-    "old-passphrase", "old-passphrase-file", "new-passphrase", "new-passphrase-file"
+    "old-passphrase", "old-passphrase-file", "new-passphrase", "new-passphrase-file",
+    "card-code", "card-file", "credential-file"
   ]),
   migrate: new Set([
     "help", "color", "colors", "input", "input-file", "stdin", "prefix", "title",
@@ -93,6 +101,11 @@ const ALLOWED_OPTIONS_BY_COMMAND = {
     "old-passphrase", "old-passphrase-file", "new-passphrase", "new-passphrase-file",
     "passphrase", "passphrase-file", "kdf", "iterations", "memory-kib", "parallelism",
     "chunk-size", "force"
+  ]),
+  card: new Set(["help", "out", "json-out", "label", "force"]),
+  "quorum-encrypt": new Set([
+    "help", "text", "text-file", "stdin", "title", "threshold", "participant-file",
+    "kdf", "iterations", "memory-kib", "parallelism", "out", "html-out", "force"
   ])
 };
 const packageJson = JSON.parse(
@@ -125,9 +138,11 @@ function printUsage() {
 Usage:
   node cli.js help
   node cli.js version
-  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <packet.json>] [--html-out <page.html>] [--force]
+  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2|v3|v4] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--card-code <PSPC1-...> | --card-file <file>] [--out <packet.json>] [--html-out <page.html>] [--force]
   node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
-  node cli.js decrypt --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--passphrase <text> | --passphrase-file <file>]
+  node cli.js decrypt [--color <hex> --color <hex> --color <hex>] (--input <json> | --input-file <file> | --stdin) [--passphrase <text> | --passphrase-file <file>] [--card-code <PSPC1-...> | --card-file <file>] [--credential-file <json> ...]
+  node cli.js card generate --out <card.html> [--json-out <card.json>] [--label <name>] [--force]
+  node cli.js quorum-encrypt --threshold <k> --participant-file <json> --participant-file <json> ... (--text <text> | --text-file <file> | --stdin) [--title <title>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <packet.json>] [--html-out <page.html>] [--force]
   node cli.js migrate --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--prefix <title>] [--title <title>] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
   node cli.js rotate --color <hex> --color <hex> --color <hex> (--new-color <hex> --new-color <hex> --new-color <hex> | --new-colors <list>) (--input <json> | --input-file <file> | --stdin) [--old-passphrase <text> | --old-passphrase-file <file>] [--passphrase <text> | --passphrase-file <file>] [--new-passphrase <text> | --new-passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--prefix <title>] [--title <title>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
   node cli.js encrypt-file --color <hex> --color <hex> --color <hex> --input-file <file> --out <file.pseal> [--title <title>] [--mime <type>] [--format v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--chunk-size <bytes>] [--force]
@@ -137,6 +152,8 @@ Usage:
 Notes:
   - Repeat --color three times, or use --colors "#FF0033,#00C853,#2979FF".
   - v3 is the default and recommended format: Argon2id (19456 KiB, t=2, p=1) plus an optional fourth-secret passphrase. v1/v2 remain decrypt-compatible legacy formats; use --format v1|v2 only for deliberate compatibility tests.
+  - v4 is the Human Wall format: a single human-gate packet wrapped by a random content key that is split into k-of-n human shares. Each share requires its own three colors, optional passphrase, and an offline Prism Card (card code from \`card generate\`). Use \`encrypt --format v4 --card-code ...\` for single-card packets, or \`quorum-encrypt\` with participant JSON files for k-of-n packets (participant fields: label, colors, passphrase, cardCode or cardFile).
+  - v4 human-gate packets are single-packet artifacts: batch/file/rotate/migrate commands do not apply. Decrypt v4 single packets with --card-code/--card-file, or quorum packets with repeated --credential-file JSON files ({colors, passphrase, shareIndex, cardCode or cardFile}).
   - --kdf argon2id is the default; --kdf pbkdf2 selects PBKDF2-HMAC-SHA256 (600000-2000000 iterations). For Argon2id, --iterations sets t (2-10), --memory-kib sets m (19456-262144 KiB), and --parallelism sets p (1-4).
   - Passphrases: --passphrase / --passphrase-file, or the PRISMSEAL_PASSPHRASE environment variable. rotate/rotate-file use --old-passphrase or --passphrase for the source and --new-passphrase for the output; when --new-passphrase is omitted, the old passphrase is kept.
   - encrypt and batch write packet/batch JSON to stdout; decrypt writes structured JSON to stdout.
@@ -144,7 +161,7 @@ Notes:
   - migrate re-encrypts v1/v2 packets, batches, or exported pages as v3; v3 input is verified and reused unless --force/--title/--prefix requires a rebuild. Batches too large for one v3 envelope are split into multiple v3 envelope parts (file outputs use .part-N suffixes). Use rotate to change the three colors or the passphrase.
   - encrypt-file streams v3 files up to 16 GiB in 1 MiB chunks (--chunk-size 65536-4194304; at most 16384 chunks); decrypt-file handles v2 and v3 .pseal containers. Use --format v2 to write a legacy in-memory v2 container (64 MiB limit). File metadata is encrypted inside the .pseal payload.
   - All commands refuse to overwrite existing outputs unless --force is supplied.
-  - Use --stdin to stream text input directly from a pipeline. Passphrases are read from arguments/env/files; avoid placing secrets in shell history when possible.
+  - Use --stdin to stream text input directly from a pipeline. Passphrases, card codes, and card files are offline secrets; avoid placing them in shell history, logs, or cloud-synced folders when possible.
 `);
 }
 
@@ -271,10 +288,10 @@ function resolveFormat(options) {
   if (format === undefined || format === "v3") {
     return "v3";
   }
-  if (format === "v1" || format === "v2") {
+  if (format === "v1" || format === "v2" || format === "v4") {
     return format;
   }
-  throw new Error("--format must be v1, v2, or v3.");
+  throw new Error("--format must be v1, v2, v3, or v4.");
 }
 
 function parseIterationsOption(options) {
@@ -385,13 +402,13 @@ function resolveEncryptOptions(options, format) {
 
   if (format === "v1") {
     if (iterations !== undefined) {
-      throw new Error("--iterations is only supported for v2/v3 packets.");
+      throw new Error("--iterations is only supported for v2/v3/v4 packets.");
     }
     if (hasKdfFlags) {
-      throw new Error("--kdf, --memory-kib, and --parallelism are only supported for v3 packets.");
+      throw new Error("--kdf, --memory-kib, and --parallelism are only supported for v3/v4 packets.");
     }
     if (hasPassphraseFlags) {
-      throw new Error("Passphrase options are only supported for v3 packets.");
+      throw new Error("Passphrase options are only supported for v3/v4 packets.");
     }
     process.stderr.write(
       "Warning: v1 is legacy and its public metadata weakens the color key. Use v3 for new secrets.\n"
@@ -401,18 +418,146 @@ function resolveEncryptOptions(options, format) {
 
   if (format === "v2") {
     if (hasKdfFlags) {
-      throw new Error("--kdf, --memory-kib, and --parallelism are only supported for v3 packets.");
+      throw new Error("--kdf, --memory-kib, and --parallelism are only supported for v3/v4 packets.");
     }
     if (hasPassphraseFlags) {
-      throw new Error("Passphrase options are only supported for v3 packets.");
+      throw new Error("Passphrase options are only supported for v3/v4 packets.");
     }
     return { version: "v2", iterations };
+  }
+
+  if (format === "v4") {
+    const cardCode = resolveCardCodeFromOptions(options);
+    if (!cardCode) {
+      throw new Error(
+        "--format v4 requires --card-code or --card-file (an offline Prism Card generated with `node cli.js card generate`)."
+      );
+    }
+    return {
+      version: "v4",
+      passphrase: resolvePassphraseOption(options),
+      cardCode,
+      ...resolveKdfOptions(options)
+    };
   }
 
   return {
     version: "v3",
     passphrase: resolvePassphraseOption(options),
     ...resolveKdfOptions(options)
+  };
+}
+
+function readPrismCardCodeFromFile(filePath) {
+  const resolvedPath = resolvePathFromCwd(filePath);
+  const raw = fs.readFileSync(resolvedPath, "utf8");
+  let candidate = "";
+  const match = raw.match(/PSPC1(?:[- ]?[0-9A-Za-z]{4}){9}/);
+  if (match) {
+    candidate = match[0];
+  }
+  if (!candidate) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.code === "string") {
+        candidate = parsed.code;
+      }
+    } catch (_) {}
+  }
+  if (!candidate) {
+    throw new Error("No Prism Card code found in " + resolvedPath + ".");
+  }
+  return normalizePrismCardCode(candidate);
+}
+
+function resolveCardCodeFromOptions(options, names = { code: "card-code", file: "card-file" }) {
+  const codeValue = getOption(options, names.code);
+  const fileValue = getOption(options, names.file);
+  if (codeValue !== undefined && fileValue !== undefined) {
+    throw new Error("Use --" + names.code + " or --" + names.file + ", not both.");
+  }
+  if (codeValue !== undefined) {
+    if (codeValue === true) {
+      throw new Error("--" + names.code + " requires a value.");
+    }
+    return normalizePrismCardCode(String(codeValue));
+  }
+  if (fileValue !== undefined) {
+    if (fileValue === true) {
+      throw new Error("--" + names.file + " requires a path.");
+    }
+    return readPrismCardCodeFromFile(String(fileValue));
+  }
+  return undefined;
+}
+
+function readJsonObjectFile(filePath, label) {
+  const resolvedPath = resolvePathFromCwd(filePath);
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolvedPath, "utf8"));
+  } catch (_) {
+    throw new Error(label + " is not valid JSON: " + resolvedPath);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(label + " must contain a JSON object: " + resolvedPath);
+  }
+  return { parsed, resolvedPath };
+}
+
+function resolveParticipantFile(filePath) {
+  const { parsed, resolvedPath } = readJsonObjectFile(filePath, "Participant file");
+  const colors = Array.isArray(parsed.colors)
+    ? parsed.colors
+    : (typeof parsed.color === "string" ? parsed.color.split(",").map((item) => item.trim()).filter(Boolean) : null);
+  if (!colors || colors.length !== 3) {
+    throw new Error("Participant file " + resolvedPath + " must provide colors as an array of three hex strings.");
+  }
+  let cardCode = typeof parsed.cardCode === "string" && parsed.cardCode.trim()
+    ? parsed.cardCode
+    : "";
+  if (!cardCode && typeof parsed.cardFile === "string" && parsed.cardFile.trim()) {
+    cardCode = readPrismCardCodeFromFile(parsed.cardFile);
+  }
+  if (!cardCode) {
+    throw new Error("Participant file " + resolvedPath + " requires cardCode or cardFile.");
+  }
+  const participant = {
+    label: typeof parsed.label === "string" ? parsed.label : "",
+    colors,
+    passphrase: typeof parsed.passphrase === "string" ? parsed.passphrase : "",
+    cardCode: normalizePrismCardCode(cardCode)
+  };
+  for (const key of ["kdf", "iterations", "memoryKiB", "parallelism"]) {
+    if (parsed[key] !== undefined) {
+      participant[key] = parsed[key];
+    }
+  }
+  return participant;
+}
+
+function resolveCredentialFile(filePath) {
+  const { parsed, resolvedPath } = readJsonObjectFile(filePath, "Credential file");
+  const colors = Array.isArray(parsed.colors)
+    ? parsed.colors
+    : (typeof parsed.color === "string" ? parsed.color.split(",").map((item) => item.trim()).filter(Boolean) : null);
+  if (!colors || colors.length !== 3) {
+    throw new Error("Credential file " + resolvedPath + " must provide colors as an array of three hex strings.");
+  }
+  let cardCode = typeof parsed.cardCode === "string" && parsed.cardCode.trim()
+    ? parsed.cardCode
+    : "";
+  if (!cardCode && typeof parsed.cardFile === "string" && parsed.cardFile.trim()) {
+    cardCode = readPrismCardCodeFromFile(parsed.cardFile);
+  }
+  if (!cardCode) {
+    throw new Error("Credential file " + resolvedPath + " requires cardCode or cardFile.");
+  }
+  return {
+    colors,
+    passphrase: typeof parsed.passphrase === "string" ? parsed.passphrase : "",
+    cardCode: normalizePrismCardCode(cardCode),
+    ...(parsed.shareIndex !== undefined ? { shareIndex: parsed.shareIndex } : {})
   };
 }
 
@@ -454,11 +599,20 @@ function ensureParentDirectory(filePath) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 }
 
-function writeTextFile(targetPath, content, { force = true } = {}) {
+function writeTextFile(targetPath, content, { force = true, mode } = {}) {
   const resolvedPath = resolvePathFromCwd(targetPath);
   ensureParentDirectory(resolvedPath);
   try {
-    fs.writeFileSync(resolvedPath, content, { encoding: "utf8", flag: force ? "w" : "wx" });
+    const writeOptions = { encoding: "utf8", flag: force ? "w" : "wx" };
+    if (mode !== undefined) {
+      writeOptions.mode = mode;
+    }
+    fs.writeFileSync(resolvedPath, content, writeOptions);
+    if (mode !== undefined) {
+      try {
+        fs.chmodSync(resolvedPath, mode);
+      } catch (_) {}
+    }
   } catch (error) {
     if (error && error.code === "EEXIST") {
       throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
@@ -635,6 +789,9 @@ async function runEncrypt(options) {
 async function runBatch(options) {
   const colors = resolveColors(options);
   const format = resolveFormat(options);
+  if (format === "v4") {
+    throw new Error("v4 human-gate packets are single-packet artifacts; batch mode supports v1/v2/v3 only.");
+  }
   const force = getBooleanOption(options, "force");
   const batchOptions = resolveEncryptOptions(options, format);
   const rawBatchText = await readTextSource(options, {
@@ -664,17 +821,37 @@ async function runBatch(options) {
 }
 
 async function runDecrypt(options) {
-  const colors = resolveColors(options);
   if (hasOptionInput(options, "new-passphrase") || hasOptionInput(options, "old-passphrase")) {
     throw new Error("decrypt uses --passphrase only.");
   }
+  const credentialFiles = getOptionList(options, "credential-file");
+  const hasColorsOption =
+    getOption(options, "color") !== undefined ||
+    getOption(options, "colors") !== undefined;
+  const colors = credentialFiles.length === 0 || hasColorsOption
+    ? resolveColors(options)
+    : null;
   const passphrase = resolvePassphraseOption(options);
+  const cardCode = resolveCardCodeFromOptions(options);
+  const credentials = credentialFiles.map((filePath) => {
+    if (typeof filePath !== "string") {
+      throw new Error("--credential-file requires a path.");
+    }
+    return resolveCredentialFile(filePath);
+  });
   const rawInput = await readTextSource(options, {
     inlineKey: "input",
     fileKey: "input-file",
     errorMessage: "Provide decrypt input with --input, --input-file, or --stdin."
   }, MAX_SOURCE_BYTES);
-  const decryptResult = await decryptCollection(parseDecryptSource(rawInput), colors, { passphrase });
+  const decryptOptions = { passphrase };
+  if (cardCode !== undefined) {
+    decryptOptions.cardCode = cardCode;
+  }
+  if (credentials.length > 0) {
+    decryptOptions.credentials = credentials;
+  }
+  const decryptResult = await decryptCollection(parseDecryptSource(rawInput), colors, decryptOptions);
   const sourceVersion = String(decryptResult.version || "");
   const legacyInput = decryptResult.legacy ||
     sourceVersion.endsWith("/v1") ||
@@ -687,6 +864,81 @@ async function runDecrypt(options) {
   }
 
   process.stdout.write(JSON.stringify(decryptResult, null, 2) + "\n");
+}
+
+async function runCardCommand(positionals, options) {
+  const action = positionals[0];
+  if (action !== "generate") {
+    throw new Error(
+      "Usage: node cli.js card generate --out <card.html> [--json-out <card.json>] [--label <name>] [--force]"
+    );
+  }
+  const force = getBooleanOption(options, "force");
+  const outPath = getOption(options, "out");
+  if (!outPath || outPath === true) {
+    throw new Error("Provide the printable card output path with --out.");
+  }
+  const label = getStringOption(options, "label") || "Personal Prism Card";
+  const card = await generatePrismCard({ label });
+  const cardPage = await buildPrismCardPage(card);
+  const writtenPath = writeTextFile(outPath, cardPage, { force, mode: 0o600 });
+  process.stderr.write(
+    "Warning: the printable Prism Card HTML and any --json-out file contain the secret Prism Card code. Keep them offline and never upload or share them with your colors/passphrase.\n"
+  );
+  const jsonOutPath = getOption(options, "json-out");
+  let writtenJsonPath = null;
+  if (typeof jsonOutPath === "string") {
+    writtenJsonPath = writeTextFile(jsonOutPath, JSON.stringify(card, null, 2) + "\n", { force, mode: 0o600 });
+  }
+  process.stdout.write(JSON.stringify({
+    schema: card.schema,
+    id: card.id,
+    label: card.label,
+    out: writtenPath,
+    ...(writtenJsonPath ? { jsonOut: writtenJsonPath } : {}),
+    warning: "The printed card and card JSON contain the secret card code; treat them as offline credentials."
+  }, null, 2) + "\n");
+}
+
+async function runQuorumEncrypt(options) {
+  const force = getBooleanOption(options, "force");
+  const threshold = parseIntegerOption(options, "threshold");
+  if (threshold === undefined) {
+    throw new Error("Provide the required human share count with --threshold <k>.");
+  }
+  const participantFiles = getOptionList(options, "participant-file");
+  if (participantFiles.length < 2) {
+    throw new Error("Provide at least two participant files with --participant-file <json>.");
+  }
+  const participants = participantFiles.map((filePath) => {
+    if (typeof filePath !== "string") {
+      throw new Error("--participant-file requires a path.");
+    }
+    return resolveParticipantFile(filePath);
+  });
+  if (threshold > participants.length) {
+    throw new Error("--threshold cannot exceed the number of participants (" + participants.length + ").");
+  }
+  const rawBatchText = await readTextSource(options, {
+    inlineKey: "text",
+    fileKey: "text-file",
+    errorMessage: "Provide plaintext with --text, --text-file, or --stdin."
+  }, MAX_PACKET_BYTES);
+  const title = getStringOption(options, "title") || "";
+  const kdfOptions = resolveKdfOptions(options);
+  const packet = await encryptQuorumPacket(rawBatchText, title, participants, {
+    threshold,
+    ...kdfOptions
+  });
+  const outPath = getOption(options, "out");
+  if (typeof outPath === "string") {
+    writeTextFile(outPath, JSON.stringify(packet, null, 2) + "\n", { force });
+  }
+  const htmlOutPath = getOption(options, "html-out");
+  if (typeof htmlOutPath === "string") {
+    writeTextFile(htmlOutPath, buildExportPage(packet), { force });
+  }
+  process.stdout.write(JSON.stringify(packet, null, 2) + "\n");
 }
 
 async function runMigrate(options) {
@@ -1325,7 +1577,7 @@ async function runRotateFile(options) {
 }
 
 async function main() {
-  const { command, options } = parseArgv(process.argv);
+  const { command, options, positionals } = parseArgv(process.argv);
 
   if (!command || command === "help" || getOption(options, "help")) {
     printUsage();
@@ -1376,6 +1628,16 @@ async function main() {
 
   if (command === "rotate-file") {
     await runRotateFile(options);
+    return;
+  }
+
+  if (command === "card") {
+    await runCardCommand(positionals, options);
+    return;
+  }
+
+  if (command === "quorum-encrypt") {
+    await runQuorumEncrypt(options);
     return;
   }
 

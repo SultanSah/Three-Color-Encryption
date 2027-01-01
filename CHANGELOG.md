@@ -4,6 +4,39 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and the project follows Semantic Versioning.
 
+## [4.0.0] - 2027-01-01
+
+### Added
+
+- **Human Wall v4** packet format (`tri-color-cipher/v4`): content key (random 256-bit CEK) encrypts payload with AES-GCM-256; CEK is split with Shamir secret sharing over GF(2^8) into k-of-n human shares; each share is wrapped with AES-GCM under a per-human Argon2id/PBKDF2 key derived from that human's three colors, optional passphrase, and offline **Prism Card** secret; the payload AAD binds gate schema, threshold, total, all share descriptors (including wrapped shares), KDF parameters, passphrase modes, packet salt, IV, surface, and packet ID; the ciphertext is authenticated by the AES-GCM tag.
+- **Prism Card (`prism-card/v1`)**: 20-byte (160-bit) random offline secret encoded as a `PSPC1-…` code (Crockford Base32 + CRC20 typo checksum), 12 derived verification swatches/glyphs, public `PC-XXXXXXXX` id, printable self-contained HTML card with QR code, card JSON export, and local browser camera QR scanning (`jsQR`, vendored Apache-2.0) with manual code entry fallback. New module `shared/prism-card.js`; vendored `qrcode-generator` 2.0.4 (MIT) and `jsQR` 1.4.0 (Apache-2.0) with license/README files and updated `THIRD_PARTY_NOTICES.md`.
+- **Single-card & quorum APIs**: `encryptPacket(..., {version:"v4", cardCode|cardSecret, passphrase, kdf})`, `encryptPacketV4`, `encryptQuorumPacket(plain, title, participants, {threshold, kdf})`, `decryptPacket`/`decryptCollection` v4 support with per-share credentials; shares bounded to 1–16, threshold 1..total, ordered indexes/labels, per-share KDF bounds, aggregate v4 gate KDF budgets (Argon2id ≤16,000,000 KiB-iterations; PBKDF2 ≤64,000,000 iterations).
+- **v4 export pages**: self-contained Human Wall pages with one local credential section per share (`data-share-index`: three colors, optional passphrase, Prism Card code), inline vendored Argon2id runtime and v4 decrypt runtime; v1/v2/v3 export pages unchanged.
+- **CLI v4**: `card generate --out card.html [--json-out card.json] [--label name] [--force]`; `encrypt --format v4 --card-code|--card-file`; `decrypt` with `--card-code|--card-file` and/or repeated `--credential-file` JSON for quorum; `quorum-encrypt --threshold k --participant-file p1.json --participant-file p2.json …`; per-command option whitelist and help updated.
+- **Web UI**: new "人类气闸 / Human Wall" panel with Prism Card generation/printable download/JSON download/import/manual code/camera QR scan/local active card, v4 single-card option in single encryption, v4-aware decrypt, quorum participant encryption, and quorum share decryption; new styles; screenshot regenerated.
+- **Docs**: new `docs/HUMAN-WALL.md` (vision, AI-era use cases, threat model, architecture, honest limits, roadmap), plus updated CRYPTOGRAPHY, SCHEMA, THREAT_MODEL, ARCHITECTURE, FAQ, SECURITY, README, USAGE, Agent skill/CLI references, Chinese manual/whitepaper, deployment/contributor docs and CHANGELOG.
+- **Tests**: new `tests/v4.test.mjs` (Prism Card codes/checksum/QR roundtrip via jsQR, v4 single card encrypt/decrypt/tampering, k-of-n quorum combinations/threshold tampering/insufficient shares, v4 export page VM single+quorum, v4 batch/migrate/rotate rejection) and CLI v4 card/single/quorum/negative tests; validate script probes v4 and vendored QR assets.
+
+### Changed
+
+- `package.json` version 4.0.0, description/keywords, and test list include `tests/v4.test.mjs`.
+- v3 remains the default for ordinary packets, batches, streaming `.pseal` files, rotation, and migration; v4 is an opt-in single-packet/quorum Human Wall. Batch envelopes, migrate, rotate, and files reject v4 with clear errors; v4 packets are single artifacts and bare packet arrays remain rejected.
+- v4 decrypt missing-card/missing-passphrase errors are explicit for single-share packets; quorum reports insufficient valid human shares or missing cards; wrong credentials/tampering use generic failures.
+- Export-page runtime for v1/v2/v3 now carries the v4 version constant so shared `validatePacket` remains safe; v3 page size unchanged otherwise.
+
+### Security
+
+- Human gate adds an offline possession factor (Prism Card) and per-human secret sharing: a remote autonomous agent/scraper without the card cannot derive any share key; k-of-n quorum requires k distinct valid human credentials (cards/colors/passphrases). Gate policy, share wrap metadata, and wrapped shares are authenticated by AES-GCM AAD at both the share and payload layers.
+- Share unwrapping is targeted by `shareIndex` (no all-shares KDF amplification for multi-share packets); credential/shares counts, labels, KDF bounds, and aggregate work budgets are validated; v4 packets cannot be placed in batches or rotated/migrated.
+- Prism Card codes are bearer secrets: photographs/copies can be used; a single human holding k cards can satisfy k-of-n; local compromised devices, malicious extensions, virtual cameras, and coerced humans are outside the guarantee. No liveness/WebAuthn/hardware-bound proof is implemented yet.
+- **Audit status:** no independent third-party security audit has been performed; v4 is internal design, review, and testing only. Release signing/verification remains self-attestation of artifact integrity.
+
+### Tests
+
+- `npm test` — core, export-page, ZIP, CLI, v3, v4, and release suites passing locally (see CI for the latest count).
+- `npm run validate`, `npm run build`, `npm run smoke:browser`, and `npm run skill:validate` passing locally.
+- After release: signed v4.0.0 assets verified offline with `scripts/verify-release.mjs` and live GitHub Pages checked for version 4.0.0 and Human Wall assets.
+
 ## [3.0.0] - 2027-01-01
 
 ### Added

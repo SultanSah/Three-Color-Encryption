@@ -49,12 +49,36 @@ export async function executeExportPage(html, colors, options = {}) {
         nodes.set(id, makeNode(id));
       }
       return nodes.get(id);
+    },
+    querySelectorAll(selector) {
+      if (selector !== "[data-share-index]") {
+        return [];
+      }
+      return (options.shares || []).map((share) => {
+        const values = {
+          ".share-color-one": share.colors?.[0] || "",
+          ".share-color-two": share.colors?.[1] || "",
+          ".share-color-three": share.colors?.[2] || "",
+          ".share-passphrase": share.passphrase || "",
+          ".share-card-code": share.cardCode || ""
+        };
+        return {
+          getAttribute(name) {
+            return name === "data-share-index" ? String(share.index) : null;
+          },
+          querySelector(selectorName) {
+            return { value: values[selectorName] ?? "" };
+          }
+        };
+      });
     }
   };
   documentStub.getElementById("tri-color-packet").textContent = blocks[0][1];
-  documentStub.getElementById("colorOne").value = colors[0];
-  documentStub.getElementById("colorTwo").value = colors[1];
-  documentStub.getElementById("colorThree").value = colors[2];
+  if (colors) {
+    documentStub.getElementById("colorOne").value = colors[0];
+    documentStub.getElementById("colorTwo").value = colors[1];
+    documentStub.getElementById("colorThree").value = colors[2];
+  }
   if (options.passphrase !== undefined) {
     documentStub.getElementById("passphrase").value = options.passphrase;
   }

@@ -19,6 +19,7 @@ const stylePath = path.join(rootDir, "style.css");
 const appPath = path.join(rootDir, "app.js");
 const cliPath = path.join(rootDir, "cli.js");
 const corePath = path.join(rootDir, "shared", "tri-color-core.js");
+const prismCardPath = path.join(rootDir, "shared", "prism-card.js");
 const buildScriptPath = path.join(rootDir, "scripts", "build-pages.mjs");
 const serveScriptPath = path.join(rootDir, "scripts", "serve.mjs");
 const skillValidateScriptPath = path.join(rootDir, "scripts", "validate-skill.mjs");
@@ -35,12 +36,17 @@ const deploymentDocPath = path.join(rootDir, "docs", "DEPLOYMENT.md");
 const faqDocPath = path.join(rootDir, "docs", "FAQ.md");
 const cryptoDocPath = path.join(rootDir, "docs", "CRYPTOGRAPHY.md");
 const schemaDocPath = path.join(rootDir, "docs", "SCHEMA.md");
+const humanWallDocPath = path.join(rootDir, "docs", "HUMAN-WALL.md");
 const skillPath = path.join(rootDir, "skills", "three-color-encryption-agent", "SKILL.md");
 const openAiSkillPath = path.join(rootDir, "skills", "three-color-encryption-agent", "agents", "openai.yaml");
 const skillReferencePath = path.join(rootDir, "skills", "three-color-encryption-agent", "references", "cli-workflows.md");
 const thirdPartyNoticesPath = path.join(rootDir, "THIRD_PARTY_NOTICES.md");
 const vendorArgon2Path = path.join(rootDir, "vendor", "noble-hashes", "argon2.js");
 const vendorLicensePath = path.join(rootDir, "vendor", "noble-hashes", "LICENSE");
+const qrGeneratorPath = path.join(rootDir, "vendor", "qrcode-generator", "qrcode.mjs");
+const qrGeneratorLicensePath = path.join(rootDir, "vendor", "qrcode-generator", "LICENSE");
+const jsQrPath = path.join(rootDir, "vendor", "jsqr", "jsQR.js");
+const jsQrLicensePath = path.join(rootDir, "vendor", "jsqr", "LICENSE");
 const argon2RuntimePath = path.join(rootDir, "shared", "argon2-runtime.js");
 const releaseManifestScriptPath = path.join(rootDir, "scripts", "release-manifest.mjs");
 const verifyReleaseScriptPath = path.join(rootDir, "scripts", "verify-release.mjs");
@@ -56,6 +62,7 @@ for (const filePath of [
   appPath,
   cliPath,
   corePath,
+  prismCardPath,
   buildScriptPath,
   serveScriptPath,
   skillValidateScriptPath,
@@ -72,12 +79,17 @@ for (const filePath of [
   faqDocPath,
   cryptoDocPath,
   schemaDocPath,
+  humanWallDocPath,
   skillPath,
   openAiSkillPath,
   skillReferencePath,
   thirdPartyNoticesPath,
   vendorArgon2Path,
   vendorLicensePath,
+  qrGeneratorPath,
+  qrGeneratorLicensePath,
+  jsQrPath,
+  jsQrLicensePath,
   argon2RuntimePath,
   releaseManifestScriptPath,
   verifyReleaseScriptPath,
@@ -100,6 +112,7 @@ for (const filePath of [
   appPath,
   cliPath,
   corePath,
+  prismCardPath,
   buildScriptPath,
   serveScriptPath,
   skillValidateScriptPath,
@@ -122,6 +135,13 @@ if (!html.includes('<link rel="stylesheet" href="./style.css">')) {
 }
 if (!html.includes('<script type="module" src="./app.js"></script>')) {
   throw new Error("index.html must reference app.js as a module");
+}
+if (
+  !html.includes('<script src="./vendor/jsqr/jsQR.js"></script>') ||
+  html.indexOf('<script src="./vendor/jsqr/jsQR.js"></script>') >
+    html.indexOf('<script type="module" src="./app.js"></script>')
+) {
+  throw new Error("index.html must load vendor/jsqr/jsQR.js before app.js");
 }
 if (!html.includes('<link rel="icon" href="./favicon.svg" type="image/svg+xml">')) {
   throw new Error("index.html must reference favicon.svg");
@@ -164,6 +184,37 @@ try {
 
 if (!wrongKeyRejected) {
   throw new Error("Wrong-key rejection validation failed");
+}
+
+{
+  const prismCard = await import(
+    pathToFileURL(prismCardPath).href + "?t=" + Date.now()
+  );
+  const v4Card = await prismCard.generatePrismCard({ label: "Validate Card" });
+  const v4Packet = await core.encryptPacket("v4 validate", "v4 demo", colors, {
+    version: "v4",
+    cardCode: v4Card.code,
+    passphrase: "validate pass",
+    kdf: "pbkdf2",
+    iterations: 600000
+  });
+  const v4Plain = await core.decryptPacket(v4Packet, colors, {
+    cardCode: v4Card.code,
+    passphrase: "validate pass"
+  });
+  if (v4Plain !== "v4 validate") {
+    throw new Error("v4 human gate validation failed");
+  }
+  const v4Html = core.buildExportPage(v4Packet);
+  const v4Blocks = [
+    ...v4Html.matchAll(
+      /<script(?: id="tri-color-packet" type="application\/json")?>([\s\S]*?)<\/script>/g
+    )
+  ];
+  if (v4Blocks.length !== 2) {
+    throw new Error("v4 export page script validation failed");
+  }
+  new Function(v4Blocks[1][1]);
 }
 
 const lines = parseBatchLines("First | One\nSecond line only");

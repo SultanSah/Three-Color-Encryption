@@ -863,3 +863,183 @@ test("CLI accepts arrays of signed batch envelopes for decrypt, migrate, and rot
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("CLI Prism Card, v4 single-card, and quorum human-gate commands work", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-v4-"));
+  try {
+    const card1Html = path.join(temp, "card1.html");
+    const card1Json = path.join(temp, "card1.json");
+    const card2Html = path.join(temp, "card2.html");
+    const card2Json = path.join(temp, "card2.json");
+    const gen1 = runCli([
+      "card", "generate", "--label", "Alice", "--out", card1Html, "--json-out", card1Json
+    ]);
+    assert.equal(gen1.status, 0, gen1.stderr);
+    const gen1Summary = JSON.parse(gen1.stdout);
+    assert.match(gen1Summary.id, /^PC-[0-9A-F]{8}$/);
+    assert.equal(gen1Summary.id, gen1Summary.id.toUpperCase());
+    assert.equal(gen1.stdout.includes("PSPC1-"), false);
+    assert.equal(fs.existsSync(card1Html), true);
+    assert.equal(fs.existsSync(card1Json), true);
+    assert.match(gen1.stderr, /offline/i);
+    const card1 = JSON.parse(fs.readFileSync(card1Json, "utf8"));
+    assert.match(card1.code, /^PSPC1(?:-[0-9A-Z]{4}){9}$/);
+    assert.equal(card1.swatches.length, 12);
+    assert.ok(fs.readFileSync(card1Html, "utf8").includes(card1.code));
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(card1Html).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(card1Json).mode & 0o777, 0o600);
+    }
+
+    const gen2 = runCli([
+      "card", "generate", "--label", "Bob", "--out", card2Html, "--json-out", card2Json
+    ]);
+    assert.equal(gen2.status, 0, gen2.stderr);
+    const card2 = JSON.parse(fs.readFileSync(card2Json, "utf8"));
+
+    const packetPath = path.join(temp, "v4.json");
+    const htmlPath = path.join(temp, "v4.html");
+    const missingCard = runCli([
+      "encrypt", ...colorArgs,
+      "--format", "v4",
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--text", "v4 cli secret"
+    ]);
+    assert.notEqual(missingCard.status, 0);
+    assert.match(missingCard.stderr, /requires --card-code or --card-file/);
+
+    const encrypted = runCli([
+      "encrypt", ...colorArgs,
+      "--format", "v4",
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--passphrase", "v4 cli pass",
+      "--card-file", card1Html,
+      "--title", "V4 CLI",
+      "--text", "v4 cli secret",
+      "--out", packetPath,
+      "--html-out", htmlPath
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    const packet = JSON.parse(encrypted.stdout);
+    assert.equal(packet.version, "tri-color-cipher/v4");
+    assert.equal(packet.gate.threshold, 1);
+    assert.equal(packet.gate.total, 1);
+    assert.equal(packet.gate.shares[0].hasPassphrase, true);
+    assert.equal(JSON.stringify(packet).includes("v4 cli secret"), false);
+    assert.equal(JSON.stringify(packet).includes(card1.code), false);
+    assert.ok(fs.readFileSync(htmlPath, "utf8").includes('data-share-index="1"'));
+
+    const decrypted = runCli([
+      "decrypt", ...colorArgs,
+      "--card-code", card1.code,
+      "--passphrase", "v4 cli pass",
+      "--input-file", packetPath
+    ]);
+    assert.equal(decrypted.status, 0, decrypted.stderr);
+    assert.equal(JSON.parse(decrypted.stdout).results[0].content, "v4 cli secret");
+
+    const noCard = runCli([
+      "decrypt", ...colorArgs,
+      "--passphrase", "v4 cli pass",
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(noCard.status, 0);
+    assert.match(noCard.stderr, /Prism Card is required/);
+
+    const wrongCard = runCli([
+      "decrypt", ...colorArgs,
+      "--card-code", card2.code,
+      "--passphrase", "v4 cli pass",
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(wrongCard.status, 0);
+    assert.match(wrongCard.stderr, /Decryption failed/);
+
+    const batchV4 = runCli([
+      "batch", ...colorArgs, "--format", "v4", "--text", "A | one"
+    ]);
+    assert.notEqual(batchV4.status, 0);
+    assert.match(batchV4.stderr, /single-packet artifacts/);
+
+    const migrateV4 = runCli(["migrate", ...colorArgs, "--input-file", packetPath]);
+    assert.notEqual(migrateV4.status, 0);
+    assert.match(migrateV4.stderr, /not supported by migrate\/rotate/);
+
+    const rotateV4 = runCli([
+      "rotate", ...colorArgs,
+      "--new-colors", "#112233,#445566,#778899",
+      "--input-file", packetPath
+    ]);
+    assert.notEqual(rotateV4.status, 0);
+    assert.match(rotateV4.stderr, /not supported by migrate\/rotate/);
+
+    const participant1 = path.join(temp, "participant1.json");
+    const participant2 = path.join(temp, "participant2.json");
+    fs.writeFileSync(participant1, JSON.stringify({
+      label: "Alice",
+      colors,
+      passphrase: "alice pass",
+      cardFile: card1Json
+    }), "utf8");
+    fs.writeFileSync(participant2, JSON.stringify({
+      label: "Bob",
+      colors: ["#112233", "#445566", "#778899"],
+      passphrase: "",
+      cardFile: card2Json
+    }), "utf8");
+    const quorumPath = path.join(temp, "quorum.json");
+    const quorumHtmlPath = path.join(temp, "quorum.html");
+    const quorum = runCli([
+      "quorum-encrypt",
+      "--threshold", "2",
+      "--participant-file", participant1,
+      "--participant-file", participant2,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--title", "Quorum CLI",
+      "--text", "quorum cli secret",
+      "--out", quorumPath,
+      "--html-out", quorumHtmlPath
+    ]);
+    assert.equal(quorum.status, 0, quorum.stderr);
+    const quorumPacket = JSON.parse(quorum.stdout);
+    assert.equal(quorumPacket.version, "tri-color-cipher/v4");
+    assert.equal(quorumPacket.gate.threshold, 2);
+    assert.equal(quorumPacket.gate.total, 2);
+    assert.deepEqual(quorumPacket.gate.shares.map((share) => share.label), ["Alice", "Bob"]);
+    assert.ok(fs.readFileSync(quorumHtmlPath, "utf8").includes('data-share-index="2"'));
+
+    const credential1 = path.join(temp, "credential1.json");
+    const credential2 = path.join(temp, "credential2.json");
+    fs.writeFileSync(credential1, JSON.stringify({
+      colors,
+      passphrase: "alice pass",
+      cardCode: card1.code,
+      shareIndex: 1
+    }), "utf8");
+    fs.writeFileSync(credential2, JSON.stringify({
+      colors: ["#112233", "#445566", "#778899"],
+      passphrase: "",
+      cardCode: card2.code,
+      shareIndex: 2
+    }), "utf8");
+
+    const quorumDecrypt = runCli([
+      "decrypt",
+      "--credential-file", credential1,
+      "--credential-file", credential2,
+      "--input-file", quorumPath
+    ]);
+    assert.equal(quorumDecrypt.status, 0, quorumDecrypt.stderr);
+    assert.equal(JSON.parse(quorumDecrypt.stdout).results[0].content, "quorum cli secret");
+
+    const quorumInsufficient = runCli([
+      "decrypt",
+      "--credential-file", credential1,
+      "--input-file", quorumPath
+    ]);
+    assert.notEqual(quorumInsufficient.status, 0);
+    assert.match(quorumInsufficient.stderr, /Not enough valid human shares/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});

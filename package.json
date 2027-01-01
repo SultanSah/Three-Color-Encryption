@@ -1,7 +1,7 @@
 {
   "name": "three-color-encryption",
-  "version": "3.0.0",
-  "description": "PrismSeal: a tri-color, order-free cipher workbench with optional passphrase, Argon2id, streaming file encryption, key rotation, and verifiable releases.",
+  "version": "4.0.0",
+  "description": "PrismSeal: a tri-color, order-free cipher workbench with a Human Wall mode, offline Prism Cards, k-of-n human quorum, Argon2id, streaming files, and verifiable releases.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -20,7 +20,7 @@
     "cli": "node cli.js",
     "dev": "node scripts/serve.mjs",
     "preview": "node scripts/serve.mjs",
-    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs tests/v3.test.mjs tests/release.test.mjs",
+    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs tests/v3.test.mjs tests/v4.test.mjs tests/release.test.mjs",
     "validate": "node scripts/validate.mjs",
     "smoke:browser": "node scripts/smoke-browser.mjs",
     "build": "node scripts/build-pages.mjs",
@@ -38,6 +38,9 @@
     "argon2id",
     "streaming-encryption",
     "key-rotation",
+    "human-gate",
+    "prism-card",
+    "quorum-encryption",
     "file-encryption",
     "privacy",
     "web-crypto",

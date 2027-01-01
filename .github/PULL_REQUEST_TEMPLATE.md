@@ -14,6 +14,8 @@
 - [ ] `.pseal` v3 streaming encryption/decryption, v2 legacy decrypt, rotation, and overwrite guards still work
 - [ ] Legacy v1/v2 migrate flow still works
 - [ ] Release manifest/signature verification tests pass
+- [ ] Prism Card generation/import, v4 Human Wall single-card and k-of-n quorum flows still work
+- [ ] v4 is still rejected by batch/file/migrate/rotate paths
 
 ## Notes
 

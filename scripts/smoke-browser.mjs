@@ -334,6 +334,18 @@ try {
       "rotateNewPassphrase", "rotateRunBtn", "rotateStatus", "rotateOutput",
       "rotateDownloadJsonBtn", "rotateDownloadHtmlBtn", "rotateDownloadZipBtn"
     ].every((id) => !!document.getElementById(id));
+    const humanIds = [
+      "cardLabel", "cardGenerateBtn", "cardPreview", "cardPreviewId", "cardPreviewLabel",
+      "cardPreviewCode", "cardPreviewSwatches", "cardDownloadHtmlBtn", "cardDownloadJsonBtn",
+      "cardCodeInput", "cardImportBtn", "cardFileInput", "cardVideo", "cardCanvas",
+      "cardScanBtn", "cardScanStopBtn", "cardScanStatus", "cardStatus", "cardActiveInfo", "cardClearBtn",
+      "singleHumanGate",
+      "quorumParticipants", "quorumAddParticipantBtn", "quorumThreshold", "quorumTitle",
+      "quorumPlain", "quorumRunBtn", "quorumStatus", "quorumOutput",
+      "quorumDownloadJsonBtn", "quorumDownloadHtmlBtn",
+      "quorumDecryptSource", "quorumDecryptFile", "quorumParseBtn", "quorumDecryptMeta",
+      "quorumDecryptRows", "quorumDecryptBtn", "quorumDecryptStatus", "quorumDecryptOutput"
+    ].every((id) => !!document.getElementById(id));
     return {
       tabs,
       fileInputs,
@@ -344,10 +356,17 @@ try {
       rotateIds,
       rotatePanel: !!document.querySelector('.mode-panel[data-panel="rotate"]'),
       rotateFieldsHidden: document.getElementById("rotateNewKeyFields").classList.contains("hidden"),
-      rotateFieldsDisabled: ["rotateNewHexA", "rotateNewHexB", "rotateNewHexC"].every((id) => document.getElementById(id).disabled)
+      rotateFieldsDisabled: ["rotateNewHexA", "rotateNewHexB", "rotateNewHexC"].every((id) => document.getElementById(id).disabled),
+      humanIds,
+      humanPanel: !!document.querySelector('.mode-panel[data-panel="human"]'),
+      jsQrLoaded: typeof window.jsQR === "function",
+      quorumInitRows: document.querySelectorAll("#quorumParticipants .quorum-participant-row").length,
+      quorumInitThreshold: document.getElementById("quorumThreshold").value,
+      quorumInitMax: document.getElementById("quorumThreshold").max,
+      singleHumanGateType: document.getElementById("singleHumanGate").type
     };
   })()`);
-  if (JSON.stringify(interactiveCheck.tabs) !== JSON.stringify(["single", "batch", "decrypt", "file", "rotate"])) {
+  if (JSON.stringify(interactiveCheck.tabs) !== JSON.stringify(["single", "batch", "decrypt", "file", "rotate", "human"])) {
     throw new Error("Unexpected tabs: " + JSON.stringify(interactiveCheck.tabs));
   }
   if (!interactiveCheck.fileInputs) {
@@ -370,7 +389,21 @@ try {
   if (!interactiveCheck.rotateFieldsHidden || !interactiveCheck.rotateFieldsDisabled) {
     throw new Error("New color inputs should start hidden/disabled until the change-key box is checked.");
   }
-  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel present");
+  if (!interactiveCheck.humanIds || !interactiveCheck.humanPanel) {
+    throw new Error("Human Wall panel controls are missing.");
+  }
+  if (!interactiveCheck.jsQrLoaded) {
+    throw new Error("jsQR classic script was not loaded before the app module.");
+  }
+  if (
+    interactiveCheck.quorumInitRows !== 2 ||
+    interactiveCheck.quorumInitThreshold !== "2" ||
+    interactiveCheck.quorumInitMax !== "2" ||
+    interactiveCheck.singleHumanGateType !== "checkbox"
+  ) {
+    throw new Error("Human Wall panel did not initialize as expected: " + JSON.stringify(interactiveCheck).slice(0, 400));
+  }
+  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; jsQR loaded");
 
   // Intercept downloads (capture Blob objects and anchor names instead of writing files).
   await cdp.evaluate(`(() => {
@@ -985,6 +1018,576 @@ try {
   }
   transcript.push("multi-part rotate (21 legacy v1 packets -> 2 v3 envelopes, JSON array + ZIP with all parts) OK");
 
+  // --- v4 Human Wall: Prism Card lifecycle, v4 single-card, k-of-n quorum, and v4 scope limits.
+  const humanInit = await cdp.evaluate(`(() => {
+    window.__smoke.clickTab("human");
+    return {
+      active: document.querySelector('.mode-panel[data-panel="human"]').classList.contains("is-active"),
+      rows: document.querySelectorAll("#quorumParticipants .quorum-participant-row").length,
+      threshold: document.getElementById("quorumThreshold").value,
+      thresholdMax: document.getElementById("quorumThreshold").max
+    };
+  })()`);
+  if (!humanInit.active || humanInit.rows !== 2 || humanInit.threshold !== "2" || humanInit.thresholdMax !== "2") {
+    throw new Error("Human panel did not activate: " + JSON.stringify(humanInit));
+  }
+
+  const cards = [];
+  for (let index = 0; index < 3; index += 1) {
+    const cardLabel = "Smoke Card " + (index + 1);
+    await cdp.evaluate(`(() => {
+      const smoke = window.__smoke;
+      smoke.setValue("cardLabel", ${JSON.stringify(cardLabel)});
+      document.getElementById("cardGenerateBtn").click();
+    })()`);
+    await expectSuccess("cardStatus", "Prism Card generation " + (index + 1), 30000);
+    const cardInfo = await cdp.evaluate(`(() => {
+      const preview = document.getElementById("cardPreview");
+      const swatches = [...document.querySelectorAll("#cardPreviewSwatches .card-swatch")];
+      const activeInfo = document.getElementById("cardActiveInfo");
+      const previewId = document.getElementById("cardPreviewId").textContent.trim();
+      return {
+        hidden: preview.classList.contains("hidden"),
+        code: document.getElementById("cardPreviewCode").textContent.trim(),
+        id: previewId,
+        label: document.getElementById("cardPreviewLabel").textContent.trim(),
+        swatchCount: swatches.length,
+        swatchesOk: swatches.every((el) => /^#[0-9A-F]{6}$/.test(el.dataset.hex || "") && el.textContent.trim().length > 0),
+        activeHasId: activeInfo.textContent.includes(previewId),
+        miniSwatches: activeInfo.querySelectorAll(".mini-swatch").length,
+        htmlDisabled: document.getElementById("cardDownloadHtmlBtn").disabled,
+        jsonDisabled: document.getElementById("cardDownloadJsonBtn").disabled,
+        clearDisabled: document.getElementById("cardClearBtn").disabled
+      };
+    })()`);
+    if (
+      cardInfo.hidden ||
+      !/^PSPC1(?:-[0-9A-Z]{4}){9}$/.test(cardInfo.code) ||
+      !/^PC-[0-9A-F]{8}$/.test(cardInfo.id) ||
+      cardInfo.label !== cardLabel ||
+      cardInfo.swatchCount !== 12 ||
+      !cardInfo.swatchesOk ||
+      !cardInfo.activeHasId ||
+      cardInfo.miniSwatches !== 12 ||
+      cardInfo.htmlDisabled ||
+      cardInfo.jsonDisabled ||
+      cardInfo.clearDisabled
+    ) {
+      throw new Error("Unexpected generated Prism Card UI: " + JSON.stringify(cardInfo).slice(0, 500));
+    }
+    cards.push(cardInfo);
+  }
+  if (new Set(cards.map((card) => card.code)).size !== 3 || new Set(cards.map((card) => card.id)).size !== 3) {
+    throw new Error("Generated Prism Cards are not unique.");
+  }
+
+  await cdp.evaluate('document.getElementById("cardDownloadHtmlBtn").click()');
+  await expectSuccess("cardStatus", "Prism Card HTML download", 30000);
+  const cardHtmlDownload = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const html = await smoke.lastBlob.text();
+    return {
+      name: smoke.lastDownload ? smoke.lastDownload.name : "",
+      hasCode: html.includes(${JSON.stringify(cards[2].code)}),
+      hasQrSvg: html.includes("<svg"),
+      hasTitle: html.includes("Prism Card"),
+      hasPrintRule: html.includes("@media print"),
+      status: document.getElementById("cardStatus").textContent
+    };
+  })()`);
+  if (
+    !cardHtmlDownload.name.endsWith(".html") ||
+    !cardHtmlDownload.hasCode ||
+    !cardHtmlDownload.hasQrSvg ||
+    !cardHtmlDownload.hasTitle ||
+    !cardHtmlDownload.hasPrintRule ||
+    !/secret|offline/i.test(cardHtmlDownload.status)
+  ) {
+    throw new Error("Prism Card HTML download failed: " + JSON.stringify(cardHtmlDownload).slice(0, 500));
+  }
+
+  await cdp.evaluate('document.getElementById("cardDownloadJsonBtn").click()');
+  const cardJsonDownload = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const card = JSON.parse(await smoke.lastBlob.text());
+    return {
+      name: smoke.lastDownload ? smoke.lastDownload.name : "",
+      code: card.code,
+      id: card.id,
+      label: card.label,
+      schema: card.schema,
+      swatches: Array.isArray(card.swatches) ? card.swatches.length : 0,
+      status: document.getElementById("cardStatus").textContent
+    };
+  })()`);
+  if (
+    !cardJsonDownload.name.endsWith(".json") ||
+    cardJsonDownload.code !== cards[2].code ||
+    cardJsonDownload.id !== cards[2].id ||
+    cardJsonDownload.label !== cards[2].label ||
+    cardJsonDownload.schema !== "prism-card/v1" ||
+    cardJsonDownload.swatches !== 12 ||
+    !/contains the secret card code/i.test(cardJsonDownload.status)
+  ) {
+    throw new Error("Prism Card JSON download failed: " + JSON.stringify(cardJsonDownload).slice(0, 500));
+  }
+
+  // Card file import from JSON.
+  await cdp.evaluate(`(() => {
+    const file = new File([JSON.stringify({ label: ${JSON.stringify(cards[1].label)}, code: ${JSON.stringify(cards[1].code)} })], "smoke-card-2.json", { type: "application/json" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("cardFileInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await expectSuccess("cardStatus", "Prism Card file import", 30000);
+  const cardFileImport = await cdp.evaluate(`(() => ({
+    code: document.getElementById("cardPreviewCode").textContent.trim(),
+    label: document.getElementById("cardPreviewLabel").textContent.trim(),
+    id: document.getElementById("cardPreviewId").textContent.trim()
+  }))()`);
+  if (cardFileImport.code !== cards[1].code || cardFileImport.label !== cards[1].label || cardFileImport.id !== cards[1].id) {
+    throw new Error("Card file import did not activate the card: " + JSON.stringify(cardFileImport));
+  }
+
+  // Manual card import (lowercase, hyphens stripped) normalizes the code.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(cards[0].code.toLowerCase().replace(/-/g, ""))});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await expectSuccess("cardStatus", "Prism Card manual import", 30000);
+  const cardManualImport = await cdp.evaluate(`(() => ({
+    code: document.getElementById("cardPreviewCode").textContent.trim(),
+    id: document.getElementById("cardPreviewId").textContent.trim(),
+    activeText: document.getElementById("cardActiveInfo").textContent,
+    inputValue: document.getElementById("cardCodeInput").value
+  }))()`);
+  if (
+    cardManualImport.code !== cards[0].code ||
+    cardManualImport.id !== cards[0].id ||
+    !cardManualImport.activeText.includes(cards[0].id) ||
+    cardManualImport.inputValue !== cards[0].code
+  ) {
+    throw new Error("Manual Prism Card import failed: " + JSON.stringify(cardManualImport));
+  }
+
+  // Invalid card code must be rejected and keep the previous active card.
+  const badCardCode = cards[0].code.slice(0, -1) + (cards[0].code.endsWith("A") ? "B" : "A");
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(badCardCode)});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await cdp.waitFor('document.getElementById("cardStatus").dataset.tone === "danger"', "invalid Prism Card rejection", 15000);
+  const cardReject = await cdp.evaluate(`(() => ({
+    status: document.getElementById("cardStatus").textContent,
+    code: document.getElementById("cardPreviewCode").textContent.trim(),
+    activeId: document.getElementById("cardPreviewId").textContent.trim()
+  }))()`);
+  if (!/checksum mismatch/i.test(cardReject.status) || cardReject.code !== cards[0].code || cardReject.activeId !== cards[0].id) {
+    throw new Error("Invalid Prism Card import was not rejected cleanly: " + JSON.stringify(cardReject));
+  }
+  transcript.push("Human Wall panel init OK; 3 Prism Cards generated, HTML/JSON downloads, file+manual import and checksum rejection OK");
+
+  // --- v4 single-card Human Wall.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("keyKdf", "argon2id");
+    smoke.setValue("keyPassphrase", "human-pass-1");
+    smoke.setValue("keyHexA", "#FF0033");
+    smoke.setValue("keyHexB", "#00C853");
+    smoke.setValue("keyHexC", "#2979FF");
+    smoke.clickTab("single");
+    smoke.setChecked("singleHumanGate", true);
+    smoke.setValue("singleTitle", "Smoke v4 Human Wall");
+    smoke.setValue("singlePlain", "浏览器冒烟测试 · v4 human wall secret");
+    document.getElementById("singleEncryptBtn").click();
+  })()`);
+  await expectSuccess("singleStatus", "v4 single-card encryption", 60000);
+  const v4SingleInfo = await cdp.evaluate(`(() => {
+    const packet = JSON.parse(document.getElementById("singlePacketOutput").value);
+    return {
+      packet,
+      serialized: document.getElementById("singlePacketOutput").value,
+      status: document.getElementById("singleStatus").textContent,
+      buttonLabel: document.getElementById("singleEncryptBtn").textContent
+    };
+  })()`);
+  const v4Single = v4SingleInfo.packet;
+  if (
+    v4Single.version !== "tri-color-cipher/v4" ||
+    !v4Single.gate ||
+    v4Single.gate.schema !== "prism-seal-human-gate/v1" ||
+    v4Single.gate.threshold !== 1 ||
+    v4Single.gate.total !== 1 ||
+    v4Single.gate.shares.length !== 1 ||
+    v4Single.gate.shares[0].label !== "Human 1" ||
+    v4Single.gate.shares[0].hasPassphrase !== true ||
+    v4Single.gate.shares[0].kdf.name !== "argon2id" ||
+    v4SingleInfo.serialized.includes("浏览器冒烟测试 · v4 human wall secret") ||
+    v4SingleInfo.serialized.includes(cards[0].code) ||
+    !/v4 Human Wall/i.test(v4SingleInfo.status) ||
+    !v4SingleInfo.status.includes(cards[0].id) ||
+    !/v4/.test(v4SingleInfo.buttonLabel)
+  ) {
+    throw new Error("Unexpected v4 single-card packet: " + JSON.stringify(v4SingleInfo).slice(0, 600));
+  }
+
+  await cdp.evaluate(`(() => {
+    window.__smoke.clickTab("decrypt");
+    document.getElementById("decryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "success" && document.getElementById("decryptOutput").textContent === "浏览器冒烟测试 · v4 human wall secret"',
+    "v4 single-card decryption",
+    60000
+  );
+  const v4SingleDecryptStatus = await cdp.evaluate('document.getElementById("decryptStatus").textContent');
+  if (!/v4 Human Wall/i.test(v4SingleDecryptStatus) || !v4SingleDecryptStatus.includes(cards[0].id)) {
+    throw new Error("Unexpected v4 single-card decrypt status: " + v4SingleDecryptStatus);
+  }
+
+  // Missing card.
+  await cdp.evaluate(`(() => {
+    document.getElementById("cardClearBtn").click();
+    document.getElementById("decryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /Prism Card is required/.test(document.getElementById("decryptStatus").textContent)',
+    "v4 single-card missing Prism Card rejection",
+    30000
+  );
+  const clearedCard = await cdp.evaluate(`(() => ({
+    previewHidden: document.getElementById("cardPreview").classList.contains("hidden"),
+    activeText: document.getElementById("cardActiveInfo").textContent,
+    clearDisabled: document.getElementById("cardClearBtn").disabled,
+    downloadDisabled: document.getElementById("cardDownloadHtmlBtn").disabled
+  }))()`);
+  if (!clearedCard.previewHidden || clearedCard.activeText.includes("PC-") || !clearedCard.clearDisabled || !clearedCard.downloadDisabled) {
+    throw new Error("Card clear did not reset the active card UI: " + JSON.stringify(clearedCard));
+  }
+
+  // Wrong card.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(cards[1].code)});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await expectSuccess("cardStatus", "wrong-card import for rejection test", 30000);
+  await cdp.evaluate('document.getElementById("decryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /Check that the three colors, passphrase, and Prism Card match/.test(document.getElementById("decryptStatus").textContent)',
+    "v4 single-card wrong Prism Card rejection",
+    60000
+  );
+
+  // Restore the correct card and decrypt again.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("cardCodeInput", ${JSON.stringify(cards[0].code)});
+    document.getElementById("cardImportBtn").click();
+  })()`);
+  await expectSuccess("cardStatus", "restore active Prism Card", 30000);
+  await cdp.evaluate('document.getElementById("decryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "success" && document.getElementById("decryptOutput").textContent === "浏览器冒烟测试 · v4 human wall secret"',
+    "v4 single-card decryption after restoring card",
+    60000
+  );
+
+  const v4SingleHtml = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    smoke.clickTab("single");
+    document.getElementById("singleDownloadPageBtn").click();
+    const html = await smoke.lastBlob.text();
+    return {
+      name: smoke.lastDownload ? smoke.lastDownload.name : "",
+      hasShareIndex: html.includes('data-share-index="1"'),
+      hasV4Banner: html.includes("PrismSeal Export Page · Human Wall v4"),
+      hasPacketScript: html.includes("tri-color-cipher/v4"),
+      hasPlain: html.includes("浏览器冒烟测试 · v4 human wall secret"),
+      hasCardCode: html.includes(${JSON.stringify(cards[0].code)}),
+      status: document.getElementById("singleStatus").textContent
+    };
+  })()`);
+  if (
+    !v4SingleHtml.name.endsWith(".html") ||
+    !v4SingleHtml.hasShareIndex ||
+    !v4SingleHtml.hasV4Banner ||
+    !v4SingleHtml.hasPacketScript ||
+    v4SingleHtml.hasPlain ||
+    v4SingleHtml.hasCardCode ||
+    !/Prism Card/i.test(v4SingleHtml.status)
+  ) {
+    throw new Error("v4 single HTML export is invalid: " + JSON.stringify(v4SingleHtml).slice(0, 500));
+  }
+  transcript.push("v4 single-card encrypt/decrypt OK; missing/wrong Prism Card rejected; v4 HTML export includes data-share-index");
+
+  // --- v4 k-of-n quorum encrypt (2 of 3).
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("human");
+    smoke.setValue("quorumTitle", "Smoke Quorum 2 of 3");
+    smoke.setValue("quorumPlain", "浏览器冒烟测试 · v4 quorum secret");
+    document.getElementById("quorumAddParticipantBtn").click();
+  })()`);
+  const quorumUiBefore = await cdp.evaluate(`(() => ({
+    rows: document.querySelectorAll("#quorumParticipants .quorum-participant-row").length,
+    max: document.getElementById("quorumThreshold").max,
+    value: document.getElementById("quorumThreshold").value
+  }))()`);
+  if (quorumUiBefore.rows !== 3 || quorumUiBefore.max !== "3" || quorumUiBefore.value !== "2") {
+    throw new Error("Quorum participant row add / threshold max failed: " + JSON.stringify(quorumUiBefore));
+  }
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+    const specs = [
+      { label: "Alice", colors: ["#FF0033", "#00C853", "#2979FF"], passphrase: "quorum-pass-1", card: ${JSON.stringify(cards[0].code)} },
+      { label: "Bob", colors: ["#112233", "#445566", "#778899"], passphrase: "", card: ${JSON.stringify(cards[1].code)} },
+      { label: "Carol", colors: ["#102030", "#405060", "#708090"], passphrase: "quorum-pass-3", card: ${JSON.stringify(cards[2].code)} }
+    ];
+    rows.forEach((row, index) => {
+      const spec = specs[index];
+      row.querySelector(".quorum-label").value = spec.label;
+      [...row.querySelectorAll(".quorum-color")].forEach((input, colorIndex) => {
+        input.value = spec.colors[colorIndex];
+      });
+      row.querySelector(".quorum-passphrase").value = spec.passphrase;
+      row.querySelector(".quorum-card-code").value = spec.card;
+    });
+    smoke.setValue("quorumThreshold", "2");
+    document.getElementById("quorumRunBtn").click();
+  })()`);
+  await expectSuccess("quorumStatus", "v4 quorum encryption", 180000);
+  const quorumInfo = await cdp.evaluate(`(() => {
+    const packet = JSON.parse(document.getElementById("quorumOutput").value);
+    window.__smoke.quorumJson = document.getElementById("quorumOutput").value;
+    return {
+      packet,
+      serialized: document.getElementById("quorumOutput").value,
+      status: document.getElementById("quorumStatus").textContent,
+      decryptRows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+      decryptMeta: document.getElementById("quorumDecryptMeta").textContent,
+      jsonDisabled: document.getElementById("quorumDownloadJsonBtn").disabled,
+      htmlDisabled: document.getElementById("quorumDownloadHtmlBtn").disabled
+    };
+  })()`);
+  const quorumPacket = quorumInfo.packet;
+  if (
+    quorumPacket.version !== "tri-color-cipher/v4" ||
+    quorumPacket.gate.threshold !== 2 ||
+    quorumPacket.gate.total !== 3 ||
+    quorumPacket.gate.shares.length !== 3 ||
+    JSON.stringify(quorumPacket.gate.shares.map((share) => share.label)) !== JSON.stringify(["Alice", "Bob", "Carol"]) ||
+    !quorumPacket.gate.shares.every((share) => share.kdf.name === "argon2id") ||
+    JSON.stringify(quorumPacket.gate.shares.map((share) => share.hasPassphrase)) !== JSON.stringify([true, false, true]) ||
+    quorumInfo.serialized.includes("浏览器冒烟测试 · v4 quorum secret") ||
+    quorumInfo.serialized.includes(cards[0].code) ||
+    !quorumInfo.status.includes("2 of 3 shares required") ||
+    !quorumInfo.status.includes("Alice, Bob, Carol") ||
+    quorumInfo.decryptRows !== 3 ||
+    !quorumInfo.decryptMeta.includes("2 of 3 shares required") ||
+    quorumInfo.jsonDisabled ||
+    quorumInfo.htmlDisabled
+  ) {
+    throw new Error("Unexpected v4 quorum packet/UI state: " + JSON.stringify(quorumInfo).slice(0, 700));
+  }
+
+  await cdp.evaluate('document.getElementById("quorumDownloadJsonBtn").click()');
+  const quorumJsonDownload = await cdp.evaluate(`(async () => ({
+    name: window.__smoke.lastDownload ? window.__smoke.lastDownload.name : "",
+    matches: (await window.__smoke.lastBlob.text()) === document.getElementById("quorumOutput").value
+  }))()`);
+  if (!quorumJsonDownload.name.endsWith(".json") || !quorumJsonDownload.matches) {
+    throw new Error("Quorum JSON download failed: " + JSON.stringify(quorumJsonDownload));
+  }
+  await cdp.evaluate('document.getElementById("quorumDownloadHtmlBtn").click()');
+  const quorumHtmlDownload = await cdp.evaluate(`(async () => {
+    const html = await window.__smoke.lastBlob.text();
+    return {
+      name: window.__smoke.lastDownload ? window.__smoke.lastDownload.name : "",
+      shareRows: (html.match(/data-share-index=/g) || []).length,
+      hasThreshold: html.includes("2 of 3 humans required"),
+      hasV4Banner: html.includes("PrismSeal Export Page · Human Wall v4"),
+      hasPlain: html.includes("浏览器冒烟测试 · v4 quorum secret"),
+      hasCardCode: html.includes(${JSON.stringify(cards[0].code)}) || html.includes(${JSON.stringify(cards[1].code)}) || html.includes(${JSON.stringify(cards[2].code)})
+    };
+  })()`);
+  if (
+    !quorumHtmlDownload.name.endsWith(".html") ||
+    quorumHtmlDownload.shareRows !== 3 ||
+    !quorumHtmlDownload.hasThreshold ||
+    !quorumHtmlDownload.hasV4Banner ||
+    quorumHtmlDownload.hasPlain ||
+    quorumHtmlDownload.hasCardCode
+  ) {
+    throw new Error("v4 quorum HTML export is invalid: " + JSON.stringify(quorumHtmlDownload).slice(0, 500));
+  }
+
+  // Parse the quorum packet through #quorumParseBtn and verify rendered share rows.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("quorumDecryptSource", smoke.quorumJson);
+    document.getElementById("quorumParseBtn").click();
+  })()`);
+  const quorumParsed = await cdp.evaluate(`(() => ({
+    tone: document.getElementById("quorumDecryptMeta").dataset.tone,
+    meta: document.getElementById("quorumDecryptMeta").textContent,
+    rows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+    labels: [...document.querySelectorAll("#quorumDecryptRows .share-head strong")].map((el) => el.textContent),
+    buttonDisabled: document.getElementById("quorumDecryptBtn").disabled,
+    rowsOk: [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")].every((row) =>
+      row.querySelectorAll(".quorum-share-color").length === 3 &&
+      !!row.querySelector(".quorum-share-passphrase") &&
+      !!row.querySelector(".quorum-share-card") &&
+      !!row.querySelector(".quorum-fill-current-card")
+    )
+  }))()`);
+  if (
+    quorumParsed.tone !== "success" ||
+    quorumParsed.rows !== 3 ||
+    JSON.stringify(quorumParsed.labels) !== JSON.stringify(["Alice", "Bob", "Carol"]) ||
+    !quorumParsed.rowsOk ||
+    quorumParsed.buttonDisabled ||
+    !quorumParsed.meta.includes("Fill at least 2 complete share row(s)")
+  ) {
+    throw new Error("Quorum decrypt rows were not rendered correctly: " + JSON.stringify(quorumParsed).slice(0, 500));
+  }
+
+  // Decrypt with shares 1 and 3 (share 1 card filled via "填入当前卡").
+  const quorumFill = await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const row1 = byIndex.get("1");
+    const row3 = byIndex.get("3");
+    const setColors = (row, colors) => {
+      [...row.querySelectorAll(".quorum-share-color")].forEach((input, index) => { input.value = colors[index]; });
+    };
+    setColors(row1, ["#FF0033", "#00C853", "#2979FF"]);
+    row1.querySelector(".quorum-share-passphrase").value = "quorum-pass-1";
+    row1.querySelector(".quorum-fill-current-card").click();
+    setColors(row3, ["#102030", "#405060", "#708090"]);
+    row3.querySelector(".quorum-share-passphrase").value = "quorum-pass-3";
+    row3.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[2].code)};
+    return { row1Card: row1.querySelector(".quorum-share-card").value };
+  })()`);
+  if (quorumFill.row1Card !== cards[0].code) {
+    throw new Error("'填入当前卡' did not fill the active Prism Card: " + JSON.stringify(quorumFill));
+  }
+  await cdp.evaluate('document.getElementById("quorumDecryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "success" && document.getElementById("quorumDecryptOutput").value === "浏览器冒烟测试 · v4 quorum secret"',
+    "v4 quorum decryption with 2 of 3 shares",
+    120000
+  );
+  const quorumDecryptOk = await cdp.evaluate('document.getElementById("quorumDecryptStatus").textContent');
+  if (!/Human gate cleared/.test(quorumDecryptOk) || !/2 of 3 required/.test(quorumDecryptOk) || !/2 share row\(s\) submitted/.test(quorumDecryptOk)) {
+    throw new Error("Unexpected quorum decrypt status: " + quorumDecryptOk);
+  }
+
+  // Only one valid share must be rejected.
+  await cdp.evaluate(`(() => {
+    const row3 = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")].find((row) => row.dataset.shareIndex === "3");
+    row3.querySelectorAll(".quorum-share-color").forEach((input) => { input.value = ""; });
+    document.getElementById("quorumDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "danger" && /Not enough valid human shares/.test(document.getElementById("quorumDecryptStatus").textContent)',
+    "v4 quorum insufficient share rejection",
+    120000
+  );
+  const quorumInsufficient = await cdp.evaluate(`(() => ({
+    status: document.getElementById("quorumDecryptStatus").textContent,
+    output: document.getElementById("quorumDecryptOutput").value
+  }))()`);
+  if (quorumInsufficient.output !== "" || !/2 of 3 required/.test(quorumInsufficient.status)) {
+    throw new Error("Insufficient quorum shares were not rejected cleanly: " + JSON.stringify(quorumInsufficient));
+  }
+
+  // The generic decrypt panel must route v4 quorum packets to the Human Wall panel.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("decrypt");
+    smoke.setValue("decryptInput", smoke.quorumJson);
+    document.getElementById("decryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("decryptStatus").dataset.tone === "danger" && /multi-human quorum packet/.test(document.getElementById("decryptStatus").textContent) && /quorum decrypt section/.test(document.getElementById("decryptStatus").textContent)',
+    "v4 quorum packet routed from decrypt panel",
+    30000
+  );
+  transcript.push("v4 quorum 2-of-3 encrypt (Argon2id, 3 cards) OK; decrypt with 2 shares OK; 1 share rejected; JSON/HTML exports valid; decrypt panel routes quorum packets");
+
+  // --- v4 scope limits: batch stays v3 with the single gate checked; rotate rejects v4.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("batch");
+    smoke.setValue("batchTitlePrefix", "Smoke v3 Batch (human gate checked)");
+    smoke.setValue("batchLines", "One | batch item stays v3 while the single human gate is checked");
+    document.getElementById("batchEncryptBtn").click();
+  })()`);
+  await expectSuccess("batchStatus", "batch v3 encryption with single human gate checked", 120000);
+  const batchLimit = await cdp.evaluate(`(() => {
+    const envelope = JSON.parse(document.getElementById("batchPacketOutput").value);
+    return {
+      version: envelope.version,
+      packetVersions: envelope.packets.map((packet) => packet.version),
+      gateChecked: document.getElementById("singleHumanGate").checked
+    };
+  })()`);
+  if (
+    !batchLimit.gateChecked ||
+    batchLimit.version !== "tri-color-cipher-batch/v3" ||
+    !batchLimit.packetVersions.every((version) => version === "tri-color-cipher/v3")
+  ) {
+    throw new Error("Batch mode must remain v3 even when the single v4 gate is checked: " + JSON.stringify(batchLimit));
+  }
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("rotate");
+    smoke.setValue("rotateSource", smoke.quorumJson);
+    document.getElementById("rotateRunBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("rotateStatus").dataset.tone === "danger" && document.getElementById("rotateStatus").textContent.includes("not supported by migrate/rotate")',
+    "v4 packet rejected by migrate/rotate",
+    30000
+  );
+  transcript.push("v4 scope: batch stays v3 with single gate checked, and migrate/rotate rejects v4 packets OK");
+
+  // --- Camera scan in headless (no camera): must surface a danger status and reset controls cleanly.
+  await cdp.evaluate(`(async () => {
+    window.__smoke.clickTab("human");
+    document.getElementById("cardScanBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  })()`);
+  await cdp.waitFor(
+    '(() => { const s = document.getElementById("cardScanStatus"); return s.dataset.tone === "danger" || s.dataset.tone === "success"; })()',
+    "camera scan status in headless browser",
+    15000
+  );
+  const scanInfo = await cdp.evaluate(`(() => ({
+    tone: document.getElementById("cardScanStatus").dataset.tone,
+    text: document.getElementById("cardScanStatus").textContent,
+    scanBtnDisabled: document.getElementById("cardScanBtn").disabled,
+    stopBtnDisabled: document.getElementById("cardScanStopBtn").disabled,
+    videoHidden: document.getElementById("cardVideo").classList.contains("hidden")
+  }))()`);
+  if (scanInfo.tone === "success") {
+    await cdp.evaluate('document.getElementById("cardScanStopBtn").click()');
+  } else if (
+    !/Camera unavailable|not supported|jsQR/.test(scanInfo.text) ||
+    scanInfo.scanBtnDisabled ||
+    !scanInfo.stopBtnDisabled ||
+    !scanInfo.videoHidden
+  ) {
+    throw new Error("Camera scan failure was not handled cleanly: " + JSON.stringify(scanInfo));
+  }
+  transcript.push("camera scan without a camera handled cleanly (danger status, controls reset, no unhandled rejection)");
+
   if (cdp.pageErrors.length > 0) {
     throw new Error("Browser reported errors: " + cdp.pageErrors.join(" | "));
   }
@@ -1015,6 +1618,7 @@ try {
     } catch (diagnosticError) {
       console.error("Diagnostic unavailable:", diagnosticError.message);
     }
+    console.error("Page errors:", JSON.stringify(cdp.pageErrors.slice(0, 8)));
   }
   console.error("Completed steps:", transcript.join("; ") || "(none)");
   process.exitCode = 1;

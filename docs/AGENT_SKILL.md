@@ -26,6 +26,7 @@ Use the skill when an AI agent should:
 - migrate a legacy v1/v2 artifact to v3
 - rotate colors and/or passphrases for packets, batches, pages, and files
 - stream-encrypt or stream-decrypt a binary file as a v3 `.pseal` container
+- generate/import Prism Cards and create/decrypt v4 Human Wall single-card or k-of-n quorum packets
 - generate standalone HTML pages or a ZIP bundle
 
 ## How the skill executes work
@@ -46,6 +47,8 @@ Available commands:
 - `encrypt-file`
 - `decrypt-file`
 - `rotate-file`
+- `card`
+- `quorum-encrypt`
 - `help`
 - `version`
 
@@ -124,13 +127,32 @@ Optional file outputs:
 - `migrate` / `rotate`: `--out <json>` / `--html-out <page.html>` / `--pages-dir <dir>` / `--zip-out <zip>`
 - `encrypt-file --out <file.pseal>`; `decrypt-file --out <file>`; `rotate-file --out <file.pseal>`
 
+### Prism Card and Human Wall v4
+
+```bash
+node cli.js card generate --out "./alice-card.html" --json-out "./alice-card.json" --label "Alice"
+node cli.js encrypt --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --format v4 --card-file "./alice-card.json" --passphrase "fourth secret" \
+  --title "Human-only note" --text "secret" --out "./note.v4.json" --html-out "./note.v4.html"
+node cli.js decrypt --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --card-file "./alice-card.json" --passphrase "fourth secret" --input-file "./note.v4.json"
+node cli.js quorum-encrypt --threshold 2 \
+  --participant-file "./p1.json" --participant-file "./p2.json" --participant-file "./p3.json" \
+  --title "Board memo" --text "requires two humans" --out "./memo.v4.json"
+node cli.js decrypt \
+  --credential-file "./c1.json" --credential-file "./c3.json" --input-file "./memo.v4.json"
+```
+
+Participant JSON: `{label, colors:[3], passphrase, cardCode|cardFile}`; credential JSON: `{colors, passphrase, shareIndex, cardCode|cardFile}`. v4 is single/quorum packet only; batch/file/migrate/rotate reject it. Prism Card HTML/JSON contain a secret bearer card code — keep offline and never log it.
+
 ## Safety rules
 
-- v3 is the only recommended format for new secrets; `--format v1`/`--format v2` are legacy compatibility only (`v1` prints a warning).
-- Passphrase flags/env (`--passphrase`, `--passphrase-file`, `PRISMSEAL_PASSPHRASE`, `--old-passphrase*`, `--new-passphrase*`) and KDF flags are v3-only; they are rejected with legacy formats.
+- v3 is the recommended default for ordinary artifacts; v4 Human Wall is recommended for human-gated single/quorum packets (requires an offline Prism Card). `--format v1`/`--format v2` are legacy compatibility only (`v1` prints a warning); v4 is single/quorum packet only and rejected by batch/file/migrate/rotate.
+- Passphrase flags/env (`--passphrase`, `--passphrase-file`, `PRISMSEAL_PASSPHRASE`, `--old-passphrase*`, `--new-passphrase*`) and KDF flags apply to v3/v4 (except old/new-passphrase flags, which apply to rotate/rotate-file); they are rejected for legacy v1/v2 formats.
 - Argon2id defaults: m=19,456 KiB, t=2, p=1 (bounds m 19,456–262,144 KiB, t 2–10, p 1–4). PBKDF2 fallback: 600,000–2,000,000 iterations. `--iterations` means `t` for Argon2id and iteration count for PBKDF2.
 - v3 batch input: at most 20 items, shared passphrase mode and KDF policy, Argon2id work Σ(m×t) ≤ 1,000,000 KiB-iterations, PBKDF2 work Σ iterations + 600,000 MAC ≤ 32,000,000. Legacy v2: 50 items / 32,000,000 PBKDF2 iterations; legacy v1: 200 items / 50,000,000 iterations.
 - v3 files stream up to 16 GiB (chunk size 64 KiB–4 MiB, at most 16,384 chunks; default 1 MiB); legacy v2 `.pseal` files are limited to 64 MiB.
+- v4 Human Wall: 1–16 shares, threshold 1..total; per-share KDF uses the same Argon2id/PBKDF2 bounds; aggregate gate budgets Argon2id ≤16,000,000 KiB-iterations, PBKDF2 ≤64,000,000. `encrypt --format v4` requires `--card-code`/`--card-file`; `quorum-encrypt` requires `--threshold` and ≥2 participant files. Card codes are offline bearer secrets.
 - All commands that write files require `--force` to overwrite existing output paths.
 - v2/v3 packets must be inside a signed batch envelope; bare packet arrays remain accepted only for legacy v1 packets. Arrays of signed batch envelopes are accepted (≤200 packets, no duplicate packets, aggregate work budgets enforced).
 - Never log the three colors, passphrases, or plaintext unnecessarily; prefer `--passphrase-file` or environment variables over command-line arguments when shell history/process lists matter.

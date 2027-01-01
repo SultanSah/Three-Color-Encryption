@@ -10,6 +10,8 @@
 
 > **v3.0.0 后续（2027-01-01）**：本报告记录的 v2 路线已在 v3 落地：可选第四口令 + Argon2id（vendored `@noble/hashes@2.5.1`，MIT）与显式 PBKDF2 回退、v3 批量（20 项 + KDF 策略锁定 + 工作量预算）、16 GiB 分块流式 `.pseal`（逐记录认证）、`rotate`/`rotate-file`/Web UI“迁移 / 轮换”、Ed25519 签名清单与离线校验工具。仍**未**进行独立第三方审计；发布签名为项目自证，不代表密码学正确性认证。实现细节见 `CHANGELOG.md` 的 3.0.0 条目、`docs/CRYPTOGRAPHY.md`、`docs/SCHEMA.md` 与 `release/README.md`。
 
+> **v4.0.0 后续（2027-01-01）**：新增 **Human Wall / 人类气闸**（`tri-color-cipher/v4`）：随机内容密钥 + Shamir k-of-n 人类份额 + 每位人类的离线 **Prism Card**（160-bit 卡码、二维码、12 个校验色块）包装，支持单卡与 2–16 人阈值、导出 HTML 本地解封、CLI `card generate` / `encrypt --format v4` / `quorum-encrypt` 与网页“人类气闸”面板。v4 仅用于单条/阈值密文，批量/文件/迁移/轮换仍为 v3 并拒绝 v4。Prism Card 是持有型离线凭证，阈值假设卡片由不同真人分别保管；无活体检测/WebAuthn 硬件绑定，**尚无独立第三方审计**。详见 `docs/HUMAN-WALL.md`、`CHANGELOG.md` 的 4.0.0 条目。
+
 ## 1. 结论
 
 **原 1.0.0 版本不应继续用于新秘密。** 这不是风格问题，而是可复现的密钥空间坍塌：v1 密文包公开的 `triFingerprint` 与 `mixedColor` 组合，把原本约 `2^69.42` 个三色密钥集合压缩到数千个候选。对样本 `#FF0033 / #00C853 / #2979FF`，仅凭公开元数据即可枚举出 **12,825** 个等价候选；四个测试颜色集的候选数为 **2,187–27,128**（约 `2^11.1–2^14.7`）。离线攻击者不再需要搜索整个颜色空间。
