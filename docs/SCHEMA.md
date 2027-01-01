@@ -4,13 +4,13 @@
 
 | Artifact | Current version | Legacy versions |
 | --- | --- | --- |
-| Single packet | `tri-color-cipher/v3` (default) or `tri-color-cipher/v5` (opt-in Human Wall 2.0; single/quorum); `tri-color-cipher/v4` Human Wall packets remain decryptable | `tri-color-cipher/v2`, `tri-color-cipher/v1` (decrypt/migrate) |
+| Single packet | `tri-color-cipher/v3` (default), `tri-color-cipher/v5` (opt-in Human Wall 2.0; single/quorum), or `tri-color-cipher/v7` (**new in 7.0.0: opt-in Prism Policy**, a disjunction of 1–8 threshold clauses over 1–16 humans; packet-only); `tri-color-cipher/v4` Human Wall packets remain decryptable | `tri-color-cipher/v2`, `tri-color-cipher/v1` (decrypt/migrate) |
 | Batch envelope | `tri-color-cipher-batch/v3` | `tri-color-cipher-batch/v2`, `tri-color-cipher-batch/v1` (decrypt/migrate) |
 | File container | `tri-color-file/v3` (default), `tri-color-file/v5` (opt-in Human Wall 2.0, single human share only), or `tri-color-file/v6` (**new in 6.0.0: k-of-n quorum streaming files**, 1–16 human shares) | `tri-color-file/v2` (decrypt/migrate) |
-| Export page | Self-contained HTML embedding one packet | v1/v2 packets still render and decrypt |
-| Prism Card | `prism-card/v1` (offline human possession factor for v4/v5/v6) | None |
+| Export page | Self-contained HTML embedding one packet (v1–v5 and v7; no v6 export page) | v1/v2 packets still render and decrypt |
+| Prism Card | `prism-card/v1` (offline human possession factor for v4/v5/v6/v7) | None |
 
-Readers must inspect `version` before interpreting fields. v3 encryption is the default for every ordinary packet, batch, and file. v5 "Human Wall 2.0" is the current opt-in human-gate packet format for single packets and k-of-n quorum packets (and single-share streaming `.pseal` files, unchanged in v6); it adds an optional per-share WebAuthn Passkey PRF factor to v4's factors. **v6.0.0 "Quorum Stream" adds `tri-color-file/v6` k-of-n quorum streaming files** with its own v6 key-material/AAD/surface/fileId domains; all packet formats are unchanged from v5. `decrypt`, `decryptCollection`, the UI/export pages, and the CLI support v5 single/quorum packets; **the workbench UI supports v4 + v5 quorum packets** (v5 per-participant Passkey PRF); v4 single/quorum packets remain decryptable. v4/v5 packets are **rejected** by batch envelopes (`buildBatchEnvelope`/`validateBatchEnvelope`), `encryptBatchItems`, bare packet arrays, `migrateCollection`, and `rotateCollection`; CLI `batch`/`migrate`/`rotate` reject them, and `rotate-file` accepts only v2/v3 and rejects v5 and v6. `encrypt-file` accepts v2/v3/v5/v6 (v5 human-gate files are single human share only; v6 files are k-of-n quorum files with CLI/core only UI support). v1 and v2 artifacts remain accepted by `decrypt`, `migrate`, `rotate`, and the UI import flow. Unknown versions are rejected. Bare JSON arrays are accepted only for legacy v1 packets or for arrays of signed batch envelopes (≤200 packets total, duplicate packets rejected, aggregate PBKDF2 work ≤450,000,000 iterations and aggregate Argon2id work ≤200,000,000 KiB-iterations); bare v4/v5 arrays are rejected (there is no v6 packet version or batch schema).
+Readers must inspect `version` before interpreting fields. v3 encryption is the default for every ordinary packet, batch, and file. v5 "Human Wall 2.0" is the opt-in human-gate packet format for single packets and k-of-n quorum packets (and single-share streaming `.pseal` files); it adds an optional per-share WebAuthn Passkey PRF factor to v4's factors. **v6.0.0 "Quorum Stream"** provides `tri-color-file/v6` k-of-n quorum streaming files with its own v6 key-material/AAD/surface/fileId domains; unchanged in v7. **v7.0.0 "Prism Policy / 棱镜条款" adds `tri-color-cipher/v7` packets** with policy schema `prism-policy/v1`: an OR of 1–8 threshold ceremony clauses over 1–16 human shares (≤64 clause-member slots), each clause an independent Shamir GF(2^8) split of the same CEK, per-human KEK, clause-member wrap AAD, payload AAD covering the whole policy, and `policyId`; v7 is packet-only. `decrypt`, `decryptCollection`, the UI/export pages, and the CLI support v5 single/quorum packets and v7 Prism Policy packets; **the workbench UI supports v4 + v5 quorum packets and v7 Prism Policy packets** (v5 per-participant Passkey PRF; v7 composer and policy/quorum decrypt); v4 single/quorum packets remain decryptable. v4/v5/v7 packets are **rejected** by batch envelopes (`buildBatchEnvelope`/`validateBatchEnvelope`), `encryptBatchItems`, bare packet arrays, `migrateCollection`, and `rotateCollection`; CLI `batch`/`migrate`/`rotate` reject them, and `rotate-file` accepts only v2/v3 and rejects v5 and v6. `encrypt-file` accepts v2/v3/v5/v6 and rejects v4/v7 (v5 human-gate files are single human share only; v6 files are k-of-n quorum files with CLI/core-only UI support; v7 is packet-only). v1 and v2 artifacts remain accepted by `decrypt`, `migrate`, `rotate`, and the UI import flow. Unknown versions are rejected. Bare JSON arrays are accepted only for legacy v1 packets or for arrays of signed batch envelopes (≤200 packets total, duplicate packets rejected, aggregate PBKDF2 work ≤450,000,000 iterations and aggregate Argon2id work ≤200,000,000 KiB-iterations); bare v4/v5/v7 arrays are rejected (there is no v6 packet version or v7 batch schema).
 
 ## Prism Card (`prism-card/v1`)
 
@@ -44,7 +44,7 @@ Prism Cards are generated by `shared/prism-card.js` and the CLI `card generate` 
 - `buildPrismCardPage(card)` validates the code, derives/uses the ID and swatches, HTML-escapes the label/ID/code, and outputs a printable self-contained HTML page with the printed code, a QR SVG of the code (vendored `qrcode-generator` 2.0.4, error correction level M, auto type), the 12 swatches, and an offline warning. The page contains no scripts.
 - The card HTML, card JSON, and QR all contain the full secret card code. Keep them offline; do not upload or share them with decryption factors. The CLI stdout summary for `card generate` prints only schema, ID, label, output paths, and a warning, never the code.
 - Optional camera QR scanning in the web workbench uses vendored `jsQR` 1.4.0; frames are processed locally and manual code entry is always available. Scanning is not liveness or a biometric check.
-- A v4/v5 packet/file never contains the card code or secret; it stores only per-share wrapped material and KDF metadata, plus (v5) the public passkey descriptor `{credentialId, salt, rpId}` or `null`. The passkey PRF output is never stored in an artifact or export page.
+- A v4/v5/v7 packet or v5/v6 file never contains the card code or secret; it stores only per-share/per-human wrapped material and KDF metadata, plus (v5+) the public passkey descriptor `{credentialId, salt, rpId}` or `null`. The passkey PRF output is never stored in an artifact or export page.
 
 ## Single Packet v3
 
@@ -338,11 +338,217 @@ Payload AAD:
 
 ### v5 Scope and Compatibility
 
-- Accepted by: `encryptPacket` with `version:"v5"` (1-of-1; requires `cardCode`/`cardSecret`; optional `passphrase` and `passkey` object `{credentialId, salt, rpId, prf}`); `encryptQuorumPacketV5` (participants 1–16 with per-participant `colors`, `cardCode|cardSecret`, optional `passphrase`, `label`, KDF overrides, and optional passkey); `decryptPacket`/`decryptCollection`; `buildExportPage`; CLI `encrypt --format v5`, `decrypt`, `quorum-encrypt` (auto-selects v5 when any participant has `passkey`/`passkeyFile`, else v4), `card generate`; and the web workbench (v5 single passkey/file flows plus **v4 + v5 k-of-n quorum packets** with per-participant WebAuthn PRF; see [USAGE.md](./USAGE.md)).
-- Rejected by: `buildBatchEnvelope`, `validateBatchEnvelope`, `encryptBatchItems`/`encryptBatchText` (`version:"v5"`), bare packet arrays (including `[v5Packet]`), `migrateCollection`, and `rotateCollection`, with clear errors. CLI `batch --format v4/v5`, `migrate` on v4/v5, and `rotate` on v4/v5 fail; CLI `encrypt-file` accepts v2/v3/v5/v6 and rejects v4; CLI `rotate-file` accepts v2/v3 only and rejects v5 and v6. There is no v5 batch schema.
-- v4/v5 packets cannot be rotated or migrated: decrypt with the required shares and create a new packet/file under the new factors. Old ciphertext copies remain decryptable under the old factors. v4 packets remain decryptable with their original factors; there is no automatic v4 → v5 upgrade. v5 is the current opt-in Human Wall packet format; v6 is a separate quorum streaming file format (`tri-color-file/v6`, see below) and does not add v6 packets.
+- Accepted by: `encryptPacket` with `version:"v5"` (1-of-1; requires `cardCode`/`cardSecret`; optional `passphrase` and `passkey` object `{credentialId, salt, rpId, prf}`); `encryptQuorumPacketV5` (participants 1–16 with per-participant `colors`, `cardCode|cardSecret`, optional `passphrase`, `label`, KDF overrides, and optional passkey); `decryptPacket`/`decryptCollection`; `buildExportPage`; CLI `encrypt --format v5`, `decrypt`, `quorum-encrypt` (auto-selects v5 when any participant has `passkey`/`passkeyFile`, else v4), `card generate`; and the web workbench (v5 single passkey/file flows, **v4 + v5 k-of-n quorum packets** with per-participant WebAuthn PRF, and v7 Prism Policy packets; see [USAGE.md](./USAGE.md)).
+- Rejected by: `buildBatchEnvelope`, `validateBatchEnvelope`, `encryptBatchItems`/`encryptBatchText` (`version:"v5"`), bare packet arrays (including `[v5Packet]`), `migrateCollection`, and `rotateCollection`, with clear errors. CLI `batch --format v4/v5/v7`, `migrate` on v4/v5/v7, and `rotate` on v4/v5/v7 fail; CLI `encrypt-file` accepts v2/v3/v5/v6 and rejects v4/v7; CLI `rotate-file` accepts v2/v3 only and rejects v5 and v6. There is no v5 batch schema.
+- v4/v5 packets cannot be rotated or migrated: decrypt with the required shares and create a new packet/file under the new factors. Old ciphertext copies remain decryptable under the old factors. v4 packets remain decryptable with their original factors; there is no automatic v4 → v5 upgrade. v5 remains the opt-in Human Wall 2.0 packet format; v6 is a separate quorum streaming file format (`tri-color-file/v6`, see below) and does not add v6 packets; v7 is a separate Prism Policy packet format (`tri-color-cipher/v7`, see below) and adds no files.
 - CLI v5 single: `encrypt --format v5 --card-code|--card-file [--passphrase ...] [--passkey-file passkey.json]`; `decrypt --card-code|--card-file [--passphrase ...] [--passkey-file passkey.json]`. `passkey.json` = `{credentialId, salt, rpId, prf}` (prf 32-byte standard base64). `--passkey-file` is rejected for non-v5 `encrypt` formats (v1/v2/v3/v4) and for `decrypt` inputs without a passkey-protected v5 share; card flags are rejected for v1/v2/v3 `decrypt` input. A top-level `--passkey-file`, `--card-code`/`--card-file`, or global passphrase (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`) is rejected when `--credential-file` is used.
 - CLI v5 quorum: `quorum-encrypt` participant JSON accepts `{label, colors, passphrase, cardCode|cardFile, passkey?|passkeyFile?, kdf?, iterations?, memoryKiB?, parallelism?}`; v5 is selected when any participant has `passkey` or `passkeyFile` (otherwise v4). Decrypt with repeated `--credential-file` JSON accepting `{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`; top-level colors are optional when credential files are supplied. Do not combine `--credential-file` with top-level card flags or a global passphrase. `cardFile`/`passkeyFile` paths resolve from the current working directory. Participant/credential/passkey files contain secret factors (card codes, PRF outputs); keep them offline.
+
+## Single Packet v7 (Prism Policy)
+
+### Policy Definition (`prism-policy/v1`)
+
+The policy definition is the input to `validatePrismPolicy`, CLI `--policy-file`, and UI `#policyText`. It is **not** the packet format (the packet stores wrapped member objects instead of index arrays):
+
+```json
+{
+  "schema": "prism-policy/v1",
+  "clauses": [
+    { "id": "board", "label": "Board", "threshold": 2, "members": [1, 2, 3] },
+    { "id": "chair-legal", "label": "Chair + Legal", "threshold": 2, "members": [1, 4] }
+  ]
+}
+```
+
+- `schema`: exactly `prism-policy/v1`.
+- `clauses`: array of **1–8** clause objects.
+- `id`: string 1–32 chars matching `[A-Za-z0-9][A-Za-z0-9_-]*`; unique across clauses.
+- `label`: optional string; defaults to the `id`; at most 64 characters; no control characters (C0 or DEL).
+- `members`: non-empty array of **distinct** human share indices (integers 1..totalHumans); array order defines Shamir positions 1..m. Humans are 1–16.
+- `threshold`: integer 1..members.length.
+- Total clause-member slots across all clauses ≤ **64** (`MAX_POLICY_MEMBERS`).
+- Every human index 1..totalHumans must appear in at least one clause.
+- Clauses may share humans; within a clause members are distinct.
+- Per-clause duplicate-factor guard: for every clause with `threshold > 1`, creation rejects reusing the same Prism Card secret or identical factor material among that clause's members. Threshold-1 clauses may repeat; distinct cards sharing colors/passphrase remain allowed; cards may be reused across different clauses when no threshold>1 clause contains both duplicates. Not proof of distinct people.
+- `validatePrismPolicy(policy, totalHumans)` returns the normalized definition `{schema, clauses:[{id,label,threshold,members}]}` with labels defaulted to ids.
+
+Semantics: a **disjunction (OR) of threshold clauses** over human shares (a monotone access structure expressed as a DNF of threshold gates). Any one clause whose threshold of member shares is supplied unlocks the single payload; combining shares from different clauses does not reconstruct the CEK (each clause independently Shamir-splits the same CEK; clause/member positions are bound in AAD). Examples: `board` 2-of-3 `[1,2,3]` OR `chair-legal` 2-of-2 `[1,4]`; `Alice AND (Bob OR Carol)` is two clauses `[1,2]` and `[1,3]` (not one clause); a threshold-1 clause is allowed; a card-only clause (no passkey-required humans) can decrypt with 0 PRFs. No NOT/veto/time/order/weighted policy, no hiding of policy structure, no policy evaluation beyond OR-of-threshold clauses, no policy signature/witness/audit log.
+
+### Packet Schema (`tri-color-cipher/v7`)
+
+```json
+{
+  "version": "tri-color-cipher/v7",
+  "title": "Board or Chair+Legal",
+  "createdAt": "2027-01-02T09:00:00.000Z",
+  "humans": [
+    {
+      "index": 1,
+      "label": "Alice",
+      "kdf": { "name": "argon2id", "salt": "<base64 of 32 bytes>", "memoryKiB": 19456, "iterations": 2, "parallelism": 1 },
+      "hasPassphrase": true,
+      "passkey": { "credentialId": "<unpadded base64url 8-1366 chars>", "salt": "<base64 of 32 bytes>", "rpId": "localhost" }
+    },
+    {
+      "index": 2,
+      "label": "Bob",
+      "kdf": { "name": "pbkdf2-sha256", "salt": "<base64 of 32 bytes>", "iterations": 600000 },
+      "hasPassphrase": false,
+      "passkey": null
+    },
+    {
+      "index": 3,
+      "label": "Carol",
+      "kdf": { "name": "pbkdf2-sha256", "salt": "<base64 of 32 bytes>", "iterations": 600000 },
+      "hasPassphrase": false,
+      "passkey": null
+    },
+    {
+      "index": 4,
+      "label": "Dave",
+      "kdf": { "name": "pbkdf2-sha256", "salt": "<base64 of 32 bytes>", "iterations": 600000 },
+      "hasPassphrase": true,
+      "passkey": null
+    }
+  ],
+  "policyId": "0123456789abcdef",
+  "policy": {
+    "schema": "prism-policy/v1",
+    "clauses": [
+      {
+        "id": "board",
+        "label": "Board",
+        "threshold": 2,
+        "members": [
+          { "index": 1, "wrapIv": "<base64 of 12 bytes>", "wrappedShare": "<base64 of 48 bytes>" },
+          { "index": 2, "wrapIv": "<base64 of 12 bytes>", "wrappedShare": "<base64 of 48 bytes>" },
+          { "index": 3, "wrapIv": "<base64 of 12 bytes>", "wrappedShare": "<base64 of 48 bytes>" }
+        ]
+      },
+      {
+        "id": "chair-legal",
+        "label": "Chair + Legal",
+        "threshold": 2,
+        "members": [
+          { "index": 1, "wrapIv": "<base64 of 12 bytes>", "wrappedShare": "<base64 of 48 bytes>" },
+          { "index": 4, "wrapIv": "<base64 of 12 bytes>", "wrappedShare": "<base64 of 48 bytes>" }
+        ]
+      }
+    ]
+  },
+  "packetSalt": "<base64 of 32 bytes>",
+  "iv": "<base64 of 12 bytes>",
+  "mixedColor": "#557799",
+  "lightTone": "#7F99B2",
+  "darkTone": "#2A3B4C",
+  "packetId": "fedcba9876543210",
+  "cipherText": "<base64 ciphertext || 16-byte GCM tag>"
+}
+```
+
+### Field Notes (v7)
+
+- `version`: exactly `tri-color-cipher/v7`. **No `.gate` field and no top-level `kdf`, `passphrase`, `passkey`, `salt`, `iterations`, or `triFingerprint`.**
+- `title`: non-empty UTF-8 string ≤512 characters; authenticated in payload AAD and public. `createdAt`: ISO-8601 timestamp string ≤64 characters; authenticated in payload AAD and public.
+- `humans`: array of **1–16** human objects ordered by `index` 1..N. Each human:
+  - `index`: integer 1..N matching array position.
+  - `label`: 1–64 characters, no C0 controls or DEL; defaulted at creation when omitted; public and authenticated.
+  - `kdf`: per-human Argon2id `{name:"argon2id", salt, memoryKiB, iterations, parallelism}` (32-byte salt; memory 19,456–262,144 KiB; iterations 2–10; parallelism 1–4; memory ≥ 8 × parallelism) or PBKDF2-SHA256 `{name:"pbkdf2-sha256", salt, iterations}` (32-byte salt; iterations 600,000–2,000,000). Mixed KDFs are allowed. Aggregate gate budgets: Argon2id `Σ(memoryKiB × iterations) ≤ 16,000,000` KiB-iterations; PBKDF2 `Σ(iterations) ≤ 64,000,000`.
+  - `hasPassphrase`: boolean. When true a non-empty passphrase is required for that human; when false the effective passphrase is `""` and a supplied passphrase is ignored.
+  - `passkey`: `null` or `{credentialId, salt, rpId}` with the v5 descriptor bounds (`credentialId` unpadded base64url `[A-Za-z0-9_-]` 8–1366 chars decoding to 8–1024 bytes; `salt` standard base64 of exactly 32 bytes; `rpId` valid hostname 1–253 chars `[A-Za-z0-9.-]`, no leading/trailing dot, no `..`). The 32-byte PRF output is **not** stored. A passkey-required human needs a PRF only when that human's share is used in the satisfied clause.
+- `policyId`: 16 lowercase hex characters. First 16 hex of `SHA-256("PrismSeal:v7:policy-id|" + JSON.stringify(canonicalPolicyDefinition))`, where canonical = `[schema, clauses.map(clause => [id, label, threshold, memberIndices])]` from the normalized (label-defaulted) policy. Public identifier bound in AAD; validation checks the 16-hex format only (not recomputed synchronously at decryption); tampering breaks AAD. It is not a key verifier or signature.
+- `policy`: `{schema:"prism-policy/v1", clauses:[{id,label,threshold,members:[{index,wrapIv,wrappedShare}]}]}`. The full definition rules above apply to the normalized clause fields (labels defaulted, ids unique, members distinct in range, threshold 1..members.length, 1–8 clauses, ≤64 slots, every human referenced, per-clause duplicate-factor guard enforced at creation). `members` is in positional order; `wrapIv` decodes to 12 bytes; `wrappedShare` decodes to 48 bytes (32-byte encrypted sub-share + 16-byte GCM tag).
+- `packetSalt`: standard padded base64 decoding to exactly 32 random bytes; authenticated in payload AAD. `iv`: standard padded base64 decoding to exactly 12 random bytes; payload AES-GCM IV; authenticated in payload AAD.
+- `mixedColor`, `lightTone`, `darkTone`: uppercase `#RRGGBB`. `mixedColor` derives from `SHA-256("PrismSeal:v7:surface|" + rawCEK + "|" + rawPacketSalt + "|" + rawIV)` (channels `48 + (byte % 112)`), so it requires the CEK/valid shares; tones are presentation-only. Bound in payload AAD, not recomputed at decryption.
+- `packetId`: 16 lowercase hex characters = first 16 hex of `SHA-256("PrismSeal:v7:packet-id|" + base64(packetSalt) + "|" + base64(iv))`; public identifier included in AAD, not a key verifier.
+- `cipherText`: standard padded base64, 16 bytes (GCM tag) to 64 MiB decoded; AES-GCM-256 ciphertext || tag under the single random 32-byte CEK. Encryption requires non-empty UTF-8 plaintext ≤ `64 MiB − 16` bytes. The payload is encrypted **once**, not duplicated per clause.
+
+### v7 Key Material, Policy Sharing, and AAD
+
+Each human's 32-byte KEK is derived (Argon2id or PBKDF2 per that human's `kdf`) from:
+
+```text
+JSON.stringify(["PrismSeal:key-material","v7",C1,C2,C3,triSkeleton,
+                normalizePassphrase(passphrase),base64(cardSecret),prfBase64OrNull])
+```
+
+with that human's own salt and `dkLen = 32`; `prfBase64OrNull` is the standard base64 of the 32-byte WebAuthn PRF output for a passkey human, or JSON `null` when `passkey: null`. The KEK is derived **once per supplied human** and reused for every clause that human belongs to.
+
+For each clause, the same random 32-byte CEK is independently Shamir-split over GF(2^8) (AES polynomial `0x11b`) into `m = members.length` 32-byte sub-shares with threshold `t = clause.threshold` (fresh random polynomial coefficients per clause; evaluated at x=1..m in `members` order; for `t = 1` every share equals the CEK by design). Each sub-share is wrapped with AES-GCM-256 under that member human's KEK using a fresh random 12-byte `wrapIv`. The payload is encrypted once under the CEK. Any `t` valid member shares of one clause reconstruct the CEK via Lagrange interpolation at 0; shares from different clauses do not combine. No formal proof or independent audit exists for this construction, including cross-clause independence.
+
+KDF AAD fields reuse v3:
+
+```text
+Argon2id: [name, salt, memoryKiB, iterations, parallelism, null]
+PBKDF2:   [name, salt, null, iterations, null, null]
+```
+
+`humanDescriptorFields = [index, label, ...kdfAadFields, hasPassphrase, passkey.credentialId|null, passkey.salt|null, passkey.rpId|null]`.
+
+Clause-member wrap AAD (`context = "clause"`):
+
+```json
+["PrismSealAAD","v7","clause",packetId,policyId,policy.schema,
+ clause.id,clause.label,clause.threshold,
+ clause.members.map(m=>m.index),position, ...humanDescriptorFields, wrapIv]
+```
+
+Payload AAD (`context = "packet"`):
+
+```json
+["PrismSealAAD","v7","packet",version,title,createdAt,packetId,policyId,policy.schema,
+ clauses.map(c=>[c.id,c.label,c.threshold,
+                  c.members.map((m,i)=>[i+1,m.index,m.wrapIv,m.wrappedShare])]),
+ humans.map(humanDescriptorFields), packetSalt, iv, mixedColor, lightTone, darkTone]
+```
+
+`salt`, `iv`, `packetSalt`, `wrapIv`, `wrappedShare`, and passkey descriptor strings are the stored base64 strings. `wrappedShare` is excluded from its own wrap AAD (it is the GCM ciphertext) but committed by the payload AAD along with every clause member entry and human descriptor. Changing policy schema/clause ids/labels/thresholds/member indices/order/positions/wrap IVs/wrapped shares, human descriptors, `policyId`, `packetId`, salt/IV/surface, title, `createdAt`, or ciphertext invalidates unwrapping and/or payload authentication; malformed edits may fail structural validation first. `policyId` is validated as 16 hex but not recomputed synchronously.
+
+### v7 Decryption Credentials and Errors
+
+- Core API: `decryptPacket(packet, colors, options)` / `decryptCollection` dispatch v7 to `decryptPacketV7(packet, colors, options)`. Credentials are `options.credentials` (array of `{colors, passphrase?, cardCode|cardSecret, passkey?, shareIndex}`) or a single credential built from `colors` + options. `passkey` is `{prf, credentialId?}` with the v5 PRF rules (32 bytes; optional credentialId must match the human descriptor or `Passkey credentialId does not match this share.`).
+- `shareIndex` may be omitted (defaults to 1) only when `humans.length === 1`; multi-human packets require it (`Provide shareIndex for each credential of a v7 policy packet.`); out-of-range → `Share index is out of range for this v7 policy packet.`; no credentials → `A v7 policy packet requires human credentials.` Malformed credential objects can surface as the first structural error when nothing resolved (`Each human credential must be an object.`, `Each human credential requires its three colors.`).
+- Per supplied human: already-resolved humans are skipped; KEK derived once; every clause-member wrap for that index is attempted (a human in several clauses gets its sub-share unwrapped in each clause); wrong factors/tamper fail unwrap; missing card/passphrase/passkey are tracked. Extra malformed credentials are ignored once a clause is satisfied.
+- For each clause in stored order with at least `threshold` unwrapped member shares: take the first `threshold` by member position, combine via Lagrange at 0 to a candidate CEK, try payload decrypt with the payload IV/AAD; the first success returns. If a candidate fails payload decrypt, later satisfied clauses are still tried.
+- 1 human: missing card → `A Prism Card is required to decrypt this v7 policy packet.`; missing passkey → `Passkey verification is required to decrypt this v7 policy packet.`; missing required passphrase → `A passphrase is required to decrypt this v7 policy packet.` Multiple humans: `A Prism Card is required for one or more human shares of this v7 policy packet.` / `Passkey verification is required for one or more human shares of this v7 policy packet.` / `A passphrase is required for one or more human shares of this v7 policy packet.` (reported in that order when no clause succeeds).
+- No clause reaches threshold → `Not enough valid human shares to satisfy any policy clause.` Enough shares for a clause but payload failure → `Decryption failed. Check that the three colors, passphrases, Prism Cards, passkey verifications, and policy clauses match the packet.`
+- A passkey-required human is only needed if their share is used in the satisfied clause; other valid humans satisfying another clause decrypt without that PRF (a card-only clause can decrypt with 0 PRFs). Missing passkey material on an unused human does not block decryption.
+
+### v7 Core APIs, CLI, and Export Page
+
+- Core exports: `TRI_COLOR_PACKET_VERSION_V7 = "tri-color-cipher/v7"`, `PRISM_POLICY_SCHEMA = "prism-policy/v1"`, `MAX_POLICY_CLAUSES = 8`, `MAX_POLICY_MEMBERS = 64`, `validatePrismPolicy(policy, totalHumans)`, `encryptPolicyPacket(plainText, title, participants, policyDefinition, options)`, and `encryptPacket(..., {version:"v7", participants, policy, ...kdf})`. `decryptPacket`/`decryptCollection` dispatch v7; `validatePacket` validates v7; `buildExportPage` dispatches v7; legacy v1–v6 runtime builders include the v7 version constant so shared `validatePacket` does not break older/v4/v5 export pages. v7 is packet-only: no v7 files, batch, migrate/rotate, rotation/re-wrap, resumable path, or passkey JSON download.
+- **Encrypt CLI**: `node cli.js encrypt --format v7 --participant-file <json> ... --policy-file <json> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--kdf ...] [--out packet.json] [--html-out page.html] [--force]`. 1–16 participant files use the quorum/encrypt-file shape:
+
+  ```json
+  {
+    "label": "Alice",
+    "colors": ["#FF0033", "#00C853", "#2979FF"],
+    "passphrase": "optional",
+    "cardCode": "PSPC1-...",
+    "passkey": {"credentialId": "...", "salt": "...", "rpId": "localhost", "prf": "..."},
+    "kdf": "argon2id",
+    "memoryKiB": 19456,
+    "iterations": 2,
+    "parallelism": 1
+  }
+  ```
+
+  `cardCode` may be replaced by `cardFile`; `passkey` may be omitted or replaced by `passkeyFile` (paths resolve from the current working directory). Top-level `--color`/`--colors`, `--card-code`/`--card-file`, `--passkey-file`, passphrase flags, and `PRISMSEAL_PASSPHRASE` are rejected for v7; KDF flags are allowed as defaults. Missing participant/policy files and invalid policy definitions fail with clear errors before KDF/WebAuthn. `--out` writes the v7 packet JSON; `--html-out` writes the v7 export page.
+- **Decrypt CLI**: `node cli.js decrypt --credential-file <json> --credential-file <json> ... --input-file <packet.json|page.html>`; v7 requires repeated `--credential-file <json>` (one per supplied human, fields `{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`):
+
+  ```json
+  {
+    "colors": ["#FF0033", "#00C853", "#2979FF"],
+    "passphrase": "optional",
+    "shareIndex": 1,
+    "cardCode": "PSPC1-...",
+    "passkey": {"credentialId": "...", "salt": "...", "rpId": "localhost", "prf": "..."}
+  }
+  ```
+
+  Without credential files on v7 input: `v7 policy packets require repeated --credential-file JSON files (one per supplied human share).` Existing strict checks reject top-level card/passkey/passphrase alongside credential files; top-level colors are optional/ignored with credential files. Works with `--input-file`, exported HTML, and `--stdin`. `--participant-file`/`--policy-file` on `encrypt` and `--credential-file` on `decrypt` are v7-scoped; `--format v7` with participant/policy files applies only to `encrypt`.
+- **Export page**: self-contained HTML embedding the validated v7 packet, inline vendored Argon2id runtime, and v7 decrypt runtime. Hero shows clause summaries (`label (id): threshold of members humans — member labels`), policy stats, `policyId`, `packetId`, mixed color, `createdAt`. One section per human (`data-share-index`, `data-passkey`, `data-passkey-id`; `.share-color-one/two/three`, `.share-passphrase`, `.share-card-code`, `.share-prf` for passkey humans) with a manual PRF input. Exported pages cannot call WebAuthn (origin-bound); passkey humans need a PRF pasted from the matching origin/CLI. Handler validates the packet then calls `decryptPacketV7`; labels/title/clause labels/descriptors escaped; no card codes/passphrases/plaintext/PRF embedded; wrong/missing factors or insufficient clauses surface locally; XSS tests included.
+- **Scope/rejection matrix**: `batch --format v7`, `migrate` v7, and `rotate` v7 are rejected; bare arrays reject v7; `rotate-file` rejects v5/v6 and accepts v2/v3 only; `encrypt-file` accepts v2/v3/v5/v6 and rejects v4/v7; there is no v7 file container, batch schema, export-page absence (v7 export pages DO exist), migrate/rotate path, resumable path, rotation, or workbench file mode for v7; v6 quorum files remain CLI/core-only in the workbench UI; v7 is packet-only.
 
 ## Batch Envelope v3
 
@@ -383,13 +589,14 @@ Standalone export pages embed the normalized packet in:
 <script id="tri-color-packet" type="application/json">...</script>
 ```
 
-The embedded JSON escapes `<`, `>`, `&`, and line/paragraph separators. The page validates the packet before generating CSS variables and HTML; invalid field shapes are rejected and text fields are HTML-escaped. The exported runtime is self-contained and decrypts the embedded v1, v2, v3, v4, or v5 packet without the main app (v4/v5 pages use dedicated share-input layouts). There is no v6 export-page format: v6 is a k-of-n quorum `.pseal` container only (CLI/core).
+The embedded JSON escapes `<`, `>`, `&`, and line/paragraph separators. The page validates the packet before generating CSS variables and HTML; invalid field shapes are rejected and text fields are HTML-escaped. The exported runtime is self-contained and decrypts the embedded v1, v2, v3, v4, v5, or v7 packet without the main app (v4/v5/v7 pages use dedicated share-input layouts). There is no v6 export-page format: v6 is a k-of-n quorum `.pseal` container only (CLI/core).
 
 - v3 pages inline the vendored Argon2id runtime (about 130 KB) and render a passphrase input only when `hasPassphrase` is true.
 - v1 and v2 pages are self-contained without the Argon2id runtime. v1 pages show the legacy `triFingerprint` and a warning; v2 pages show a legacy v2 migration note.
 - The visible public facts are the mixed color, `createdAt`, and packet ID (v1: `triFingerprint` instead of packet ID).
 - v4 pages use a dedicated self-contained layout: they inline the Argon2id runtime and a v4 decrypt runtime (about 174–175 KB measured for single/quorum pages), render one credential section per share (`data-share-index`) with label, three colors, optional passphrase when that share requires one, and a Prism Card code input, and let the user fill any k sections. Processing is local, no external assets or QR libraries are loaded, and the visible public facts include the human gate threshold/total, share labels/passphrase-mode notices, mixed color, `createdAt`, and packet ID. Title, labels, and timestamps are escaped. The v4 export page does not include the card secret.
 - v5 pages use a dedicated self-contained layout: they inline the Argon2id runtime and a v5 decrypt runtime, render one section per share (`data-share-index`, `data-passkey`, `data-passkey-id`) with label, three colors, optional passphrase when that share requires one, a Prism Card code input, and — for passkey-required shares — a `.share-prf` base64 input with the credential ID and `rpId` shown publicly. The page cannot invoke WebAuthn (origin-bound), so the user obtains the PRF on the matching origin or via CLI/other tool and pastes it. The page does not embed card codes, passphrases, plaintext, or PRF output. Processing is local, no external assets or QR libraries are loaded.
+- v7 pages use a dedicated self-contained layout: they inline the Argon2id runtime and a v7 decrypt runtime, render one section per human (`data-share-index`, `data-passkey`, `data-passkey-id`; `.share-color-one/two/three`, `.share-passphrase`, `.share-card-code`, `.share-prf` for passkey humans) with label, three colors, passphrase input only when that human requires one, Prism Card code input, and a manual PRF input for passkey humans with the credential ID/`rpId` note. The hero shows policy clause summaries (`label (id): threshold of members humans — member labels`), policy stats, `policyId`, `packetId`, mixed color, and `createdAt`. The page validates the packet and calls `decryptPacketV7` with credentials; it cannot invoke WebAuthn (origin-bound), so passkey humans need a PRF obtained on the matching origin or via CLI/other tool and pasted in. It does not embed card codes, passphrases, plaintext, or PRF outputs. Processing is local, no external assets are loaded; title/labels/descriptors are escaped and XSS-tested.
 
 ## `.pseal` File Container v3
 
@@ -611,7 +818,7 @@ Public header JSON:
 ### v6 Core APIs and CLI
 
 - Core exports: `TRI_COLOR_FILE_VERSION_V6`, `FILE_MAGIC_V6_TEXT`, `MAX_V6_FILE_HEADER_BYTES`, `parseFileHeaderV6(containerBytes)` → `{header, headerLength}`, `createFileEncryptorV6(participants, options)`, `createFileDecryptorV6(header, colors, options)`, `encryptQuorumFileBytes(fileBytes, filename, mimeType, participants, options)`, and `encryptFileBytes(..., {version:"v6", participants?, threshold?, ...})` (without `participants`, the 4th `colors` arg + options form a 1-participant gate). `decryptFileBytes` auto-detects v2/v3/v5/v6 magic. In-memory helpers buffer the whole file; streaming APIs process records with `encryptRecord(kind,index,isFinal,plaintext)` / `decryptRecord(kind,index,isFinal,framedRecord)`.
-- **Duplicate-factor guard**: quorum creators for v4/v5/v6 reject duplicate Prism Card secrets and identical human factor material across participants when `threshold > 1` (e.g. passing the same participant file twice). Threshold-1 quorums and distinct cards sharing colors/passphrase are allowed. This prevents silent threshold collapse from a repeated card/file but is not proof of distinct humans.
+- **Duplicate-factor guard**: quorum creators for v4/v5/v6 reject duplicate Prism Card secrets and identical human factor material across participants when `threshold > 1` (e.g. passing the same participant file twice). For **v7 Prism Policy**, the guard is applied **per clause with `threshold > 1`**: duplicate Prism Card secrets or identical factor material among that clause's members are rejected at creation; threshold-1 clauses may repeat; distinct cards sharing colors/passphrase remain allowed; cards may be reused across different clauses when no threshold>1 clause contains both duplicates. This prevents silent threshold collapse from a repeated card/file but is not proof of distinct humans.
 - **Encrypt CLI**: `node cli.js encrypt-file --format v6 --threshold <k> --participant-file <json> ... --input-file <file> --out <file.pseal>`. Requires at least two `--participant-file` JSON files and an explicit `--threshold` (1..participant count). Participant JSON shape (same as `quorum-encrypt`):
 
   ```json
@@ -642,7 +849,7 @@ Public header JSON:
   ```
 
   `cardCode`/`cardFile` and `passkey`/`passkeyFile` are accepted (paths from cwd); each credential targets its `shareIndex` (1..total). Top-level colors, card flags, `--passkey-file`, and global passphrase are rejected for v6. Output summary includes `version`, `packetId` (= `fileId`), `title`, `filename`, `mimeType`, `bytes`, `chunks`, `threshold`, `total`, and `out`.
-- **Scope/rejection matrix**: `--credential-file` on `decrypt-file` is rejected for v2/v3/v5 containers; `--participant-file`/`--threshold` on `encrypt-file` are rejected unless `--format v6`; `rotate-file` rejects v5 and v6 and accepts v2/v3 only; `encrypt-file` accepts v2/v3/v5/v6 and rejects v4; there is no v6 packet version, batch schema, export-page format, migrate/rotate path, resumable path, or workbench UI. v6 files are CLI/core only (not in the workbench UI) (workbench file mode remains v3/v2 + v5 single-share; workbench quorum panels handle v4/v5 packets).
+- **Scope/rejection matrix**: `--credential-file` on `decrypt-file` is rejected for v2/v3/v5 containers; `--participant-file`/`--threshold` on `encrypt-file` are rejected unless `--format v6`; `rotate-file` rejects v5 and v6 and accepts v2/v3 only; `encrypt-file` accepts v2/v3/v5/v6 and rejects v4/v7; there is no v6 packet version, batch schema, export-page format, migrate/rotate path, resumable path, or workbench UI. v6 files are CLI/core only (not in the workbench UI) (workbench file mode remains v3/v2 + v5 single-share; workbench quorum panels handle v4/v5 quorum packets and v7 Prism Policy packets, and v7 export pages exist as self-contained pages).
 
 ## Legacy Formats
 
@@ -721,17 +928,17 @@ AES-GCM ciphertext of:
 
 - `iterations` 100000–2000000; title up to 4096 characters; `triFingerprint` format `12 trits + "..." + 12 trits`; `salt` 16 bytes; `iv` 12 bytes.
 - Batch `tri-color-cipher-batch/v1`: `batchTitle`, `createdAt`, `itemCount`, `triFingerprint`, `mixedColor`, `packets`; up to 200 items and 50,000,000 combined iterations; no HMAC.
-- Bare JSON arrays are accepted only for legacy v1 packets (1–200 items, ≤ 50,000,000 iterations) or for arrays of signed batch envelopes (`tri-color-cipher-batch/v1|v2|v3`, at most 200 total packets; each envelope is validated and its MAC verified independently). Bare v2, v3, v4, and v5 packet arrays are rejected; v2/v3 packets must be supplied inside their signed batch envelopes so `batchMac` cannot be bypassed, and v4/v5 packets are single/quorum artifacts that cannot be batched. Multi-part outputs from `migrate`/`rotate` (a JSON array of v3 envelopes) can therefore be fed back into `decrypt`, `migrate`, and `rotate`.
+- Bare JSON arrays are accepted only for legacy v1 packets (1–200 items, ≤ 50,000,000 iterations) or for arrays of signed batch envelopes (`tri-color-cipher-batch/v1|v2|v3`, at most 200 total packets; each envelope is validated and its MAC verified independently). Bare v2, v3, v4, v5, and v7 packet arrays are rejected; v2/v3 packets must be supplied inside their signed batch envelopes so `batchMac` cannot be bypassed, and v4/v5/v7 packets are single/quorum/policy artifacts that cannot be batched. Multi-part outputs from `migrate`/`rotate` (a JSON array of v3 envelopes) can therefore be fed back into `decrypt`, `migrate`, and `rotate`.
 
 **v1 is legacy decrypt-only.** Its `triFingerprint` and `mixedColor` collapse the public key-search space to thousands of candidates in reproduced samples (see [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md#legacy-v1-weakness)). Do not create new secrets with v1.
 
 ## Compatibility and Migration Rules
 
-- Decryption supports v1/v2/v3 single packets, v4 and v5 single/quorum packets, v1/v2/v3 batch envelopes (including arrays of signed batch envelopes), exported pages containing any supported packet (including v4/v5 single/quorum pages), and `.pseal` v2/v3/v5/v6 containers.
+- Decryption supports v1/v2/v3 single packets, v4 and v5 single/quorum packets, **v7 Prism Policy packets**, v1/v2/v3 batch envelopes (including arrays of signed batch envelopes), exported pages containing any supported packet (including v4/v5/v7 pages), and `.pseal` v2/v3/v5/v6 containers.
 - Encryption defaults to v3 for packets, batches, and files. `--format v1`/`--format v2` (packets/batches) and `--format v2` (files) exist only for deliberate compatibility testing/output; v1 prints a warning. Legacy formats have no passphrase or Argon2id support, and creating v1/v2 packets or batches with passphrase or KDF options is rejected.
-- v4/v5 are opt-in for single/quorum packets (`version:"v4"`/`"v5"` / CLI `encrypt --format v4|v5` or `quorum-encrypt`, where v5 is auto-selected for passkey participants). v5 also supports single-share `.pseal` files (`encrypt-file --format v5`), and v6 supports k-of-n quorum `.pseal` files (`encrypt-file --format v6 --threshold <k> --participant-file ...`, core APIs). v4/v5 packets are rejected by batch, migrate, and rotate paths; `rotate-file` rejects v5 and v6. None of them replaces v3 as the default; v6 is a file format only and is CLI/core only (not in the workbench UI).
+- v4/v5 are opt-in for single/quorum packets (`version:"v4"`/`"v5"` / CLI `encrypt --format v4|v5` or `quorum-encrypt`, where v5 is auto-selected for passkey participants). v5 also supports single-share `.pseal` files (`encrypt-file --format v5`), and v6 supports k-of-n quorum `.pseal` files (`encrypt-file --format v6 --threshold <k> --participant-file ...`, core APIs). **v7 is opt-in for Prism Policy packets** (`version:"v7"` with `participants` + `policy`, CLI `encrypt --format v7 --participant-file ... --policy-file ...`, core `encryptPolicyPacket`), with policy schema `prism-policy/v1` (1–8 OR threshold clauses over 1–16 humans, ≤64 member slots, every human referenced, per-clause duplicate guards). v4/v5/v7 packets are rejected by batch, migrate, and rotate paths; `rotate-file` rejects v5 and v6. None of them replaces v3 as the default; v6 is a file format only and is CLI/core only (not in the workbench UI); v7 is packet-only.
 - `migrateCollection` targets v3. It verifies source MACs and decrypts every source packet (including already-v3 batches) before reusing anything. v1/v2 content is re-encrypted as v3 with fresh randomness. Already-v3 singles are verified and reused unless `force` or a title override applies; already-v3 batches (including arrays of v3 envelopes) are verified packet-by-packet and reused unless `force` or a prefix override applies (a prefix override rebuilds/splits envelopes, reusing packets unless forced). Legacy batches or envelope arrays larger than a v3 envelope allows (20 items or the KDF budget) are split into multiple v3 envelopes with `Part N` titles (sanitized directory names unique within 64 characters; CLI file outputs get `.part-N` suffixes).
-- `rotateCollection` always verifies and decrypts with the old colors (and old passphrase for v3), and re-encrypts as v3 with new colors and/or a new passphrase using fresh randomness and the same splitting rules. It works on v1/v2/v3 inputs and always outputs v3; the new color set may equal the old set for passphrase-only rotation. v4/v5 inputs are rejected by both `migrateCollection` and `rotateCollection`; create a new packet after decrypting with the required human shares. `rotate-file` supports v2/v3 only and rejects v5 and v6.
+- `rotateCollection` always verifies and decrypts with the old colors (and old passphrase for v3), and re-encrypts as v3 with new colors and/or a new passphrase using fresh randomness and the same splitting rules. It works on v1/v2/v3 inputs and always outputs v3; the new color set may equal the old set for passphrase-only rotation. v4/v5/v7 inputs are rejected by both `migrateCollection` and `rotateCollection`; create a new packet after decrypting with the required human shares/clause. `rotate-file` supports v2/v3 only and rejects v5 and v6.
 - Migration and rotation preserve titles and batch prefixes unless overridden (`--title`, `--prefix`).
 - Re-encryption generates fresh salts, IVs, IDs, and timestamps. Old artifacts are not deleted or invalidated by rotation; they remain decryptable under the old credentials.
-- Readers should reject unknown versions instead of guessing field layouts. Bare v2/v3/v4/v5 packet arrays are never accepted; only arrays of properly signed batch envelopes (or legacy v1 packets) are accepted. v4/v5 packets are single artifacts and may not be placed in batch envelopes. v5 containers are single-share only; v6 containers are k-of-n quorum files (1–16 shares, threshold 1..total, header JSON ≤64 KiB, encrypted metadata). v5 files have no quorum, rotation, migration, or resumable variants; v6 files have no rotation, migration, re-wrap, batch, resumable, export-page, or UI variants. There is no v6 packet or batch version.
+- Readers should reject unknown versions instead of guessing field layouts. Bare v2/v3/v4/v5/v7 packet arrays are never accepted; only arrays of properly signed batch envelopes (or legacy v1 packets) are accepted. v4/v5/v7 packets are single artifacts and may not be placed in batch envelopes. v5 containers are single-share only; v6 containers are k-of-n quorum files (1–16 shares, threshold 1..total, header JSON ≤64 KiB, encrypted metadata). v5 files have no quorum, rotation, migration, or resumable variants; v6 files have no rotation, migration, re-wrap, batch, resumable, export-page, or UI variants. There is no v6 packet version, no v6 export page, and no v7 packet batch schema, file container, or migration/rotation path. v7 export pages are supported and self-contained.

@@ -338,6 +338,75 @@ if (!wrongKeyRejected) {
   ) {
     throw new Error("v6 quorum streaming file validation failed");
   }
+  const v7Policy = {
+    schema: core.PRISM_POLICY_SCHEMA,
+    clauses: [
+      { id: "both", label: "Both humans", threshold: 2, members: [1, 2] },
+      { id: "backup", label: "Backup human", threshold: 1, members: [2] }
+    ]
+  };
+  const v7Packet = await core.encryptPolicyPacket(
+    "v7 policy validate",
+    "v7 policy demo",
+    [
+      {
+        label: "Alice",
+        colors,
+        passphrase: "validate pass",
+        cardCode: v4Card.code,
+        passkey: v5Passkey
+      },
+      {
+        label: "Bob",
+        colors: v6ParticipantColors,
+        passphrase: "",
+        cardCode: v6SecondCard.code
+      }
+    ],
+    v7Policy,
+    { kdf: "pbkdf2", iterations: 600000 }
+  );
+  const v7Plain = await core.decryptPacket(v7Packet, null, {
+    credentials: [
+      {
+        colors,
+        passphrase: "validate pass",
+        cardCode: v4Card.code,
+        passkey: { prf: v5Passkey.prf, credentialId: v5Passkey.credentialId },
+        shareIndex: 1
+      },
+      {
+        colors: v6ParticipantColors,
+        passphrase: "",
+        cardCode: v6SecondCard.code,
+        shareIndex: 2
+      }
+    ]
+  });
+  if (v7Plain !== "v7 policy validate") {
+    throw new Error("v7 Prism Policy validation failed");
+  }
+  const v7BackupPlain = await core.decryptPacket(v7Packet, null, {
+    credentials: [{
+      colors: v6ParticipantColors,
+      passphrase: "",
+      cardCode: v6SecondCard.code,
+      shareIndex: 2
+    }]
+  });
+  if (v7BackupPlain !== "v7 policy validate") {
+    throw new Error("v7 Prism Policy alternative clause validation failed");
+  }
+  const v7Html = core.buildExportPage(v7Packet);
+  const v7Blocks = [
+    ...v7Html.matchAll(
+      /<script(?: id="tri-color-packet" type="application\/json")?>([\s\S]*?)<\/script>/g
+    )
+  ];
+  if (v7Blocks.length !== 2) {
+    throw new Error("v7 export page script validation failed");
+  }
+  new Function(v7Blocks[1][1]);
 }
 
 const lines = parseBatchLines("First | One\nSecond line only");

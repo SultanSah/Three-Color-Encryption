@@ -21,9 +21,9 @@
 15. [常见误解澄清](#section-15)
 16. [一句话总结](#section-16)
 
-> **2027-01 · v6.0.0 “Quorum Stream” 修订说明**
+> **2027-01 · v7.0.0 “Prism Policy / 棱镜条款” 修订说明**
 >
-> 本文档初版描述的是 1.0.0（v1）设计。审计发现 v1 公开的 `triFingerprint` 与 `mixedColor` 会把三色密钥的离线搜索空间从约 `2^69.42` 压缩到几千个候选，因此 v1 已降级为“兼容解密”格式，不再适合加密新内容。v2 改用 PBKDF2-SHA256、32 字节盐、AES-GCM-256 与结构化 AAD，并移除公开三色指纹。v3 进一步使用 Argon2id 作为默认 KDF，支持可选第四口令与 PBKDF2 回退、批量封套、16 GiB 分块流式 `.pseal`、轮换与迁移、发布签名。v4 引入 **Human Wall（人类气闸）**：面向 AI 时代的可选单条/阈值格式，使用离线 **Prism Card**（160-bit 卡码 + 二维码 + 12 个校验色块）与 **k-of-n 人类阈值**（Shamir 秘密共享 + 每人独立三色/口令/卡片包装）。v5 引入 **Human Wall 2.0（人类气闸 2.0）**：在 v4 的每份份额上可选增加 **WebAuthn Passkey PRF** 因子（32 字节 PRF，仅保存 `{credentialId, salt, rpId}` 描述，PRF 不写入密文/文件/导出页；浏览器中要求用户手势、用户验证和来源/RP ID 绑定），并新增**单共享流式 v5 `.pseal` 文件**（threshold=1, total=1，最多 16 GiB / 16,384 块）。**v6.0.0 是当前 “Quorum Stream” 版本**：新增 **k-of-n 阈值流式 v6 `.pseal` 文件**（`tri-color-file/v6`，1–16 份份额，threshold 1..total，可选每份额 passkey，v6 独立密钥材料/AAD/surface/fileId 域，头部 JSON ≤64 KiB，元数据加密，任意 k 份有效份额可解密）；v6 阈值文件目前仅 CLI/core 支持，网页工作台尚未实现，但网页的 v4/v5 阈值密文包加密/解密现已支持 v5 的逐参与者 Passkey PRF 选项。v5 单条/阈值包与 v5 单共享文件格式未变、仍可解密；v4 密文包仍可解密；v3 仍是普通内容默认格式；v4/v5 密文包不支持批量/迁移/轮换，`rotate-file` 拒绝 v5 和 v6。完整证据与边界见 `docs/HUMAN-WALL.md`、`docs/ANALYSIS-2027-01.md`、`docs/CRYPTOGRAPHY.md`、`docs/SCHEMA.md`、`docs/THREAT_MODEL.md` 与 `SECURITY.md`。
+> 本文档初版描述的是 1.0.0（v1）设计。审计发现 v1 公开的 `triFingerprint` 与 `mixedColor` 会把三色密钥的离线搜索空间从约 `2^69.42` 压缩到几千个候选，因此 v1 已降级为“兼容解密”格式，不再适合加密新内容。v2 改用 PBKDF2-SHA256、32 字节盐、AES-GCM-256 与结构化 AAD，并移除公开三色指纹。v3 进一步使用 Argon2id 作为默认 KDF，支持可选第四口令与 PBKDF2 回退、批量封套、16 GiB 分块流式 `.pseal`、轮换与迁移、发布签名。v4 引入 **Human Wall（人类气闸）**：面向 AI 时代的可选单条/阈值格式，使用离线 **Prism Card**（160-bit 卡码 + 二维码 + 12 个校验色块）与 **k-of-n 人类阈值**（Shamir 秘密共享 + 每人独立三色/口令/卡片包装）。v5 引入 **Human Wall 2.0（人类气闸 2.0）**：在 v4 的每份份额上可选增加 **WebAuthn Passkey PRF** 因子（32 字节 PRF，仅保存 `{credentialId, salt, rpId}` 描述，PRF 不写入密文/文件/导出页；浏览器中要求用户手势、用户验证和来源/RP ID 绑定），并新增**单共享流式 v5 `.pseal` 文件**（threshold=1, total=1，最多 16 GiB / 16,384 块）。v6 “Quorum Stream” 新增 **k-of-n 阈值流式 v6 `.pseal` 文件**（`tri-color-file/v6`，1–16 份份额，threshold 1..total，可选每份额 passkey，v6 独立密钥材料/AAD/surface/fileId 域，头部 JSON ≤64 KiB，元数据加密，任意 k 份有效份额可解密）；v6 阈值文件仍仅 CLI/core 支持，网页工作台不支持 v6 文件。**v7.0.0 是当前 “Prism Policy / 棱镜条款” 版本（稳定基线 v6.0.0）**：新增 **Prism Policy 密文包**（`tri-color-cipher/v7`，策略 schema `prism-policy/v1`）——把访问结构定义为 **1–8 个阈值条款的析取（OR）**，覆盖 **1–16 位人类份额**（总条款-成员槽位 ≤64，每位人类 1..N 至少被引用一次，同一人类可出现在多个条款）。每个条款独立用 Shamir GF(2^8)（AES 多项式 `0x11b`）把同一个随机 32 字节 CEK 拆成阈值 t 的成员子份额；每个子份额由该人类的 v7 KEK（三色 + 可选口令 + Prism Card 秘密 + 可选 32 字节 passkey PRF，每人只派生一次并复用于所属条款）以 AES-GCM-256 包装；**明文只加密一次**，任一满足门槛的条款即可解锁；不同条款份额不能混用。v7 支持自包含 v7 导出页（顶部显示条款摘要、策略统计、`policyId`、`packetId`、混合色、`createdAt`，按人类显示输入区与 passkey 手动 PRF 输入）、CLI `encrypt --format v7 --participant-file ... --policy-file ...` / `decrypt --credential-file ...`、网页 Prism Policy 编辑器与阈值/策略解密；**v7 仅密文包**（没有 v7 文件/批量/迁移/轮换，`rotate-file` 仍只接受 v2/v3 并拒绝 v5/v6）；策略结构/标签/阈值/成员/人类描述/`policyId`/标题/`createdAt` 是公开且受认证的，`policyId` 是绑定 AAD 的公开标识符（只校验 16 位十六进制格式、不同步重算），不是签名或密钥校验器；重复因子保护按条款应用于 threshold>1 的条款成员。v5 单条/阈值包与 v5 单共享文件格式未变、仍可解密；v6 阈值文件格式不变；v4 密文包仍可解密；v3 仍是普通内容默认格式；v4/v5/v7 密文包不支持批量/迁移/轮换。**没有形式化证明或独立第三方审计（v1–v7）**，v7 的访问结构构造与跨条款份额独立性同样未经独立审计。完整证据与边界见 `docs/HUMAN-WALL.md`、`docs/ANALYSIS-2027-01.md`、`docs/CRYPTOGRAPHY.md`、`docs/SCHEMA.md`、`docs/THREAT_MODEL.md` 与 `SECURITY.md`。
 
 <a id="section-1"></a>
 ## 1. 文档定位
@@ -44,7 +44,7 @@
 
 这个项目的核心思想非常简单：
 
-1. 用户输入三组原始颜色代码，并可选择一个可选的第四口令（PASSPHRASE）；人类气闸 v4/v5 还可按份额使用离线 Prism Card，v5 再可选使用 WebAuthn Passkey PRF。
+1. 用户输入三组原始颜色代码，并可选择一个可选的第四口令（PASSPHRASE）；人类气闸 v4/v5/v7 还可按份额使用离线 Prism Card，v5/v7 再可选使用 WebAuthn Passkey PRF；v7 Prism Policy 可把解锁条件写成 1–8 个阈值条款的 OR（任一满足门槛的条款解锁）。
 2. 系统把这三组颜色视为同一把“颜色密钥”，顺序不影响结果。
 3. 系统把规范化颜色、三进制骨架与可选口令组合成密钥材料，用 Argon2id（默认）或 PBKDF2-SHA256 回退派生密钥。
 4. 系统用 AES-GCM-256 加密文本，并用结构化 AAD 认证版本、KDF 参数、口令模式、标题、时间、公开表面与包 ID。
@@ -137,6 +137,7 @@
 - 口令模式（`hasPassphrase`）以及公开表面色、公开 `packetId`
 - v1 的旧 `triFingerprint` 在 v2/v3 中已移除
 - 人类气闸 v4 的包包含 `gate`（gate v1）与每个份额的 Prism Card 包装；v5 的包包含 `gate`（gate v2）与每个份额可选的 `passkey` 描述 `{credentialId, salt, rpId}` 或 `null`，PRF 输出不写入密文包
+- v7 Prism Policy 包没有 `gate`，包含 `humans`（按 index 1..N 排序，每人有 label/KDF/hasPassphrase/passkey 描述）、`policyId`、`policy`（`prism-policy/v1` + 1–8 个条款，每个条款有 id/label/threshold 与带 `{index, wrapIv, wrappedShare}` 的成员）、`packetSalt`、`iv`、混合色/色调、`packetId`、`cipherText`；没有顶层 kdf/passphrase/passkey。策略定义 JSON 只是输入（CLI `--policy-file`、网页 `#policyText`），不是密文包格式
 
 ### 5.6 批量容器
 
@@ -146,7 +147,7 @@
 
 系统可以把单条密文或批量结果导出为独立的 HTML 页面。这个页面本身就带有解密界面，便于分享、归档或离线保存。
 
-人类气闸 v4/v5 导出页面按份额显示三色、可选口令和 Prism Card 码；v5 的 passkey 份额还会显示 `share-prf` 输入框。由于 passkey 绑定来源/RP ID，导出页面不能直接调用 WebAuthn，需要用户粘贴在原来源（工作台）或通过 CLI/其他工具取得的 32 字节 base64 PRF；PRF 输入属于敏感秘密，页面不内嵌卡码、口令、明文或 PRF 输出。
+人类气闸 v4/v5 导出页面按份额显示三色、可选口令和 Prism Card 码；v5 的 passkey 份额还会显示 `share-prf` 输入框。由于 passkey 绑定来源/RP ID，导出页面不能直接调用 WebAuthn，需要用户粘贴在原来源（工作台）或通过 CLI/其他工具取得的 32 字节 base64 PRF；PRF 输入属于敏感秘密，页面不内嵌卡码、口令、明文或 PRF 输出。**v7 Prism Policy 导出页面**是新的自包含页面：顶部显示条款摘要（`label (id): threshold of members humans — member labels`）、策略统计、`policyId`、`packetId`、混合色和 `createdAt`，按人类显示三色、需要时的口令、Prism Card 码和 passkey 人类的 `.share-prf` 手动 PRF 输入框，本地调用 v7 解密运行时，任一满足门槛的条款即可解锁；页面不加载外部资源、不能调用 WebAuthn、不内嵌卡码/口令/明文/PRF，标签与描述符已转义并有 XSS 测试。**v6 没有导出页格式**（v6 只提供 `.pseal` 阈值文件）。
 
 <a id="section-6"></a>
 ## 6. 项目工作原理
@@ -187,9 +188,11 @@
 
 只要再次输入完全一致的三组原始颜色（以及设置过的口令），系统就能重新派生出同一把密钥，并完成解密。解密失败时不会泄露具体是颜色错、口令错还是数据被篡改。
 
-### 人类气闸 v4/v5/v6 的工作方式（补充）
+### 人类气闸 v4/v5/v6/v7 的工作方式（补充）
 
-人类气闸不直接用三色密钥加密正文，而是先为每个密文包（或 v5/v6 文件）生成一个随机 256-bit 内容密钥（CEK），用 CEK 以 AES-GCM-256 加密正文；再把 CEK 用 Shamir 秘密共享拆成 k-of-n 份（v5 文件固定为 1-of-1；v6 文件为 1..total）。每份份额由该人类自己的三色 + 可选口令 + 离线 Prism Card 秘密（20 字节/160-bit）派生 KEK 包装（AES-GCM-256）；v5/v6 若该份额启用 passkey，则 KEK 的材料还包含 WebAuthn PRF 的 32 字节输出（base64）或 JSON `null`。密文包的 AAD 认证整个 gate（schema、threshold、total、所有份额的 KDF、口令模式、wrap 信息、wrappedShare 以及 passkey 描述）；v5 文件对每条记录再认证整个 gate 和记录序号/是否最后一条；v6 文件使用独立 v6 域（密钥材料、AAD、surface、fileId），每条记录认证完整 gate（含所有 wrappedShare 与 passkey 描述）及记录序号/是否最后一条，文件头 JSON 上限 64 KiB。解密时每份凭证只尝试目标份额，凑够 k 份有效份额即可恢复 CEK；没有卡、口令或 PRF（如该份额需要）就无法解出对应份额。v6 阈值文件目前仅 CLI/core，使用参与者/凭证 JSON 传递因子。
+人类气闸不直接用三色密钥加密正文，而是先为每个密文包（或 v5/v6 文件）生成一个随机 256-bit 内容密钥（CEK），用 CEK 以 AES-GCM-256 加密正文；再把 CEK 用 Shamir 秘密共享拆成 k-of-n 份（v5 文件固定为 1-of-1；v6 文件为 1..total）。每份份额由该人类自己的三色 + 可选口令 + 离线 Prism Card 秘密（20 字节/160-bit）派生 KEK 包装（AES-GCM-256）；v5/v6/v7 若该份额/人类启用 passkey，则 KEK 的材料还包含 WebAuthn PRF 的 32 字节输出（base64）或 JSON `null`。密文包的 AAD 认证整个 gate（schema、threshold、total、所有份额的 KDF、口令模式、wrap 信息、wrappedShare 以及 passkey 描述）；v5 文件对每条记录再认证整个 gate 和记录序号/是否最后一条；v6 文件使用独立 v6 域（密钥材料、AAD、surface、fileId），每条记录认证完整 gate（含所有 wrappedShare 与 passkey 描述）及记录序号/是否最后一条，文件头 JSON 上限 64 KiB。解密时每份凭证只尝试目标份额，凑够 k 份有效份额即可恢复 CEK；没有卡、口令或 PRF（如该份额需要）就无法解出对应份额。v6 阈值文件目前仅 CLI/core，使用参与者/凭证 JSON 传递因子。
+
+**v7 Prism Policy 的补充**：v7 把“单一阈值”推广为 **1–8 个阈值条款的析取（OR）**（单调访问结构；与 Ito–Saito–Nishizeki / Benaloh–Leichter 风格的阈值 DNF 秘密共享理论相关，属于项目自定义规则系统，并非声称发明秘密共享）。每个条款独立把**同一个**随机 CEK 拆成成员子份额（阈值 t、成员顺序 x=1..m），逐成员用该人类的 v7 KEK 包装；**明文只加密一次**（条款只包装 CEK 子份额，不复制密文）。每位人类的 KEK 在一次解密中只派生一次并复用于其所属的所有条款；子份额的条款位置、条款 id/标签/阈值、完整成员索引列表与人类描述都绑定在 clause-member wrap AAD 中，payload AAD 认证完整策略、所有条款成员条目（含 wrapIv 与 wrappedShare）、所有人类描述、盐/IV/表面、标题与时间。`policyId` 是规范化策略（`[schema, clauses.map([id,label,threshold,memberIndices])]`）的 SHA-256 前 16 位十六进制，绑定在 AAD 中，只校验格式、不同步重算，不是密钥校验器或签名。任意一个条款的 threshold 份有效成员份额即可用 Lagrange 还原 CEK；不同条款的份额不能拼合（独立随机多项式）；纯卡条款可 0 PRF 解密，passkey 人类只在被满足条款实际使用其份额时才需要 PRF。重复因子检查按条款应用于 threshold>1 的条款成员（threshold=1 条款允许重复；不同卡共享三色/口令允许；不同条款可复用卡，只要不同时出现在某 threshold>1 条款中）。v7 仅密文包：没有 v7 文件/批量/迁移/轮换；CLI 使用 `--policy-file` + 1–16 个 `--participant-file`，解密必须重复 `--credential-file`；网页有 Prism Policy 编辑器与阈值/策略解密区；v7 导出页自包含、不能调用 WebAuthn。**没有形式化证明或独立第三方审计（v1–v7）**，跨条款份额独立性、策略构造与 AAD/policyId 处理均未经独立审计。
 
 <a id="section-7"></a>
 ## 7. 为什么采用这种设计
@@ -217,7 +220,7 @@
 | `dist/` | 构建后的发布产物目录 |
 | `scripts/build-pages.mjs` | 生成 `dist/` 的构建脚本 |
 | `scripts/validate.mjs` | 校验核心功能和发布文件完整性的脚本 |
-| `shared/tri-color-core.js` | v1/v2/v3/v4/v5/v6 加解密、批量、文件、迁移与轮换的唯一核心实现（含 v5 passkey 描述/PRF 校验、v5 文件格式与 v6 k-of-n 阈值文件格式） |
+| `shared/tri-color-core.js` | v1/v2/v3/v4/v5/v6/v7 加解密、批量、文件、迁移与轮换的唯一核心实现（含 v5 passkey 描述/PRF 校验、v5 文件格式、v6 k-of-n 阈值文件格式、v7 Prism Policy 策略校验/按条款 Shamir 共享/AAD/policyId 与 v7 导出页运行时） |
 | `shared/prism-card.js` | 离线 Prism Card 生成/解析与可打印二维码卡片页面 |
 | `vendor/noble-hashes/` | 以 MIT 许可引入的 Argon2id 最小子集（`@noble/hashes@2.5.1`） |
 | `release/` | 发布签名公钥与验证说明 |
@@ -247,9 +250,9 @@
 
 适合把 v1/v2 旧内容升级到 v3，或在怀疑三色密钥/口令泄露时更换密钥与口令。网页“迁移 / 轮换”页签与命令行 `migrate`、`rotate`、`rotate-file` 均可完成；轮换使用全新随机数重新加密。
 
-### 9.6 人类气闸 / Prism Card（v4/v5/v6）
+### 9.6 人类气闸 / Prism Card / Prism Policy（v4/v5/v6/v7）
 
-适合“在 AI 面前放一道只有持有离线卡片（以及可选 passkey 用户验证）才能打开的门”：家庭/个人无 AI 房间、AI 代理最后一步人类批准、吹哨人与记者交接、董事会/HR/法务敏感材料、创作者防抓取发布、考试/评审封存、ARG/实体卡隐藏内容、数字遗产等。每人持有自己的离线 Prism Card，可单独使用（1-of-1）或设置 k-of-n 阈值（如 2-of-3 真人共同解封）。v5 还可为每份份额可选增加 WebAuthn Passkey PRF：浏览器要求用户手势、authenticator 用户验证（PIN/生物识别）与来源/RP ID 绑定，并支持单个共享的 v5 流式 `.pseal` 文件；网页工作台支持 v4/v5 阈值密文包（v5 阈值可为每位参与者单独勾选并创建新 passkey，全部不勾选则生成 v4）。v6 新增 k-of-n 阈值流式 `.pseal` 文件（1–16 份份额，任意 k 份有效份额可解密；仅 CLI/core，头部 JSON ≤64 KiB，无网页 UI/断点续传/轮换）。它不是“AI 数学上永远破解不了”的承诺：卡片被拍照/复制、passkey 被同步到其他设备、authenticator/设备/浏览器被入侵、PRF 泄露、本地代理触发 WebAuthn 且用户批准、人类被胁迫时仍可能失效；k-of-n 仍是份额阈值而非 k 个不同真人的证明；当前版本未包含活体检测、attestation/认证器信任策略，也尚未独立第三方审计（v1–v6）。`127.0.0.1` 会被 WebAuthn 拒绝，请用 `localhost` 或 HTTPS；导出的 v5 页面需要粘贴 PRF，不能直接调用 passkey；v6 没有导出页。
+适合“在 AI 面前放一道只有持有离线卡片（以及可选 passkey 用户验证）才能打开的门”：家庭/个人无 AI 房间、AI 代理最后一步人类批准、吹哨人与记者交接、董事会/HR/法务敏感材料、创作者防抓取发布、考试/评审封存、ARG/实体卡隐藏内容、数字遗产等。每人持有自己的离线 Prism Card，可单独使用（1-of-1）或设置 k-of-n 阈值（如 2-of-3 真人共同解封）。v5 还可为每份份额可选增加 WebAuthn Passkey PRF：浏览器要求用户手势、authenticator 用户验证（PIN/生物识别）与来源/RP ID 绑定，并支持单个共享的 v5 流式 `.pseal` 文件；网页工作台支持 v4/v5 阈值密文包（v5 阈值可为每位参与者单独勾选并创建新 passkey，全部不勾选则生成 v4）及 v7 Prism Policy 编辑器与阈值/策略解密。v6 新增 k-of-n 阈值流式 `.pseal` 文件（1–16 份份额，任意 k 份有效份额可解密；仅 CLI/core，头部 JSON ≤64 KiB，无网页 UI/断点续传/轮换）。**v7 新增 Prism Policy 密文包**：用 1–8 个阈值条款的 OR（≤64 条款-成员槽位、1–16 位人类、每位人类至少被引用一次）表达替代路径/角色组合，例如 `board` 2-of-3 `[1,2,3]` OR `chair-legal` 2-of-2 `[1,4]`，或把 `Alice AND (Bob OR Carol)` 写成两个条款 `[Alice,Bob]` 与 `[Alice,Carol]`；每个条款独立 Shamir 拆分同一个 CEK，每位人类只派生一次 v7 KEK，明文只加密一次，任一满足门槛的条款解锁；纯卡条款可 0 PRF 解密；策略 JSON 在网页 Prism Policy 卡片（复用阈值参与者行、策略先校验再触发 WebAuthn、不需要当前生效的 Prism Card）或 CLI `encrypt --format v7` 中给出，解密在网页阈值/策略区、v7 导出页或 CLI `decrypt --credential-file` 完成。v7 仅密文包（无 v7 文件/批量/迁移/轮换；`rotate-file` 仍只接受 v2/v3）。它不是“AI 数学上永远破解不了”的承诺：卡片被拍照/复制、passkey 被同步到其他设备、authenticator/设备/浏览器被入侵、PRF 泄露、本地代理触发 WebAuthn 且用户批准、人类被胁迫时仍可能失效；k-of-n 与 v7 条款仍是份额阈值而非 k 个不同真人的证明，同一人类凑齐某条款所需卡/passkey 即可满足该条款，任何已满足条款都会解锁；v7 策略结构/标签/阈值/成员/人类描述/`policyId`/标题/时间公开且受认证，`policyId` 不是签名或密钥校验器，重复因子保护按条款且不证明不同真人，没有 NOT/否决/时间/顺序/加权策略、没有隐藏策略结构、没有策略签名/见证/审计日志。当前版本未包含活体检测、attestation/认证器信任策略，也尚未独立第三方审计或形式化证明（v1–v7）。`127.0.0.1` 会被 WebAuthn 拒绝，请用 `localhost` 或 HTTPS；导出的 v5/v7 页面需要粘贴 PRF，不能直接调用 passkey；v6 没有导出页；v6 阈值文件仍仅 CLI/core。
 
 <a id="section-10"></a>
 ## 10. 典型使用场景
@@ -263,6 +266,7 @@
 - 给创意作品增加一个带有视觉记忆点的加密入口
 - 为 AI 代理时代设置“人类专属房间”：离线 Prism Card + 多人类阈值，让远程代理即使拿到密文也无法解封
 - 在需要用户验证的场景使用 v5 passkey PRF 份额：在 `localhost`/HTTPS 工作台点击并完成 PIN/生物识别后释放 32 字节 PRF，适合高价值单条密文或单个共享的 `.pseal` 文件
+- 在需要“组织审批有多条路径”的场景使用 v7 Prism Policy：例如“2 名董事 OR 主席+法务”“Alice 且（Bob 或 Carol）”或带纯卡后备条款的策略，用一份随机 CEK 和一次密文加密表达 OR 阈值条款；任一满足门槛的条款解锁，策略结构公开但受认证
 - 创作者发布 AI 不可读的“人类限定版”内容、家庭数字遗产、AI 代理流程中的人类最后批准
 
 <a id="section-11"></a>
@@ -274,8 +278,8 @@
 2. 你只需要记住三组颜色代码（可再加一个可选口令），就能把它们当成密码；人类气闸还需要 Prism Card 和（v5 可选的）passkey。
 3. 三组颜色的顺序不重要，但颜色内容必须完全一致。
 4. 你可以加密一条内容，也可以批量加密很多条内容。
-5. 你可以导出 JSON、HTML 页面、ZIP 文件和最大 16 GiB 的分块 `.pseal` 文件。
-6. 你忘了原始三组颜色、口令或人类气闸的卡/passkey，就可能无法恢复内容。
+5. 你可以导出 JSON、HTML 页面（含 v7 Prism Policy 导出页）、ZIP 文件和最大 16 GiB 的分块 `.pseal` 文件（v7 是密文包，不是文件）。
+6. 你忘了原始三组颜色、口令或人类气闸/Prism Policy 的卡/passkey，就可能无法恢复内容；v7 策略还要求至少有一个条款仍能被满足。
 
 <a id="section-12"></a>
 ## 12. 项目安全边界
@@ -293,8 +297,9 @@
 - v3 批量封套带 `batchMac` 认证；v3 文件逐记录认证，元数据加密，且路径与长度经过严格校验
 - 支持三色/口令轮换与 v1/v2→v3 迁移
 - v4 人类气闸：随机内容密钥 + Shamir k-of-n 人类份额 + 离线 Prism Card（160-bit 卡码）+ 每份额独立三色/口令/Argon2id；导出页与网页端本地解封
-- v5 人类气闸 2.0：在 v4 基础上增加每份额可选 WebAuthn Passkey PRF（32 字节 PRF 不写入密文，仅存 credentialId/salt/rpId 描述；浏览器要求用户手势、用户验证与来源/RP ID 绑定；`127.0.0.1` 不可用，需 `localhost`/HTTPS）；支持 v5 单条/阈值包、v5 导出页、v5 单共享流式 `.pseal` 文件（最多 16 GiB / 16,384 块，仅 threshold=1, total=1）；网页工作台支持 v4/v5 阈值密文包（v5 可逐参与者勾选 Passkey PRF，混合纯卡参与者；v5 阈值 UI 不提供 passkey JSON 下载）；v4 包仍可解密，v3 仍是普通内容默认格式；v4/v5 包被批量/迁移/轮换拒绝，`rotate-file` 拒绝 v5 和 v6
+- v5 人类气闸 2.0：在 v4 基础上增加每份额可选 WebAuthn Passkey PRF（32 字节 PRF 不写入密文，仅存 credentialId/salt/rpId 描述；浏览器要求用户手势、用户验证与来源/RP ID 绑定；`127.0.0.1` 不可用，需 `localhost`/HTTPS）；支持 v5 单条/阈值包、v5 导出页、v5 单共享流式 `.pseal` 文件（最多 16 GiB / 16,384 块，仅 threshold=1, total=1）；网页工作台支持 v4/v5 阈值密文包（v5 可逐参与者勾选 Passkey PRF，混合纯卡参与者；v5 阈值 UI 不提供 passkey JSON 下载）与 v7 Prism Policy 编辑器/策略解密（v7 仅密文包；v6 阈值文件仍仅 CLI/core）；v4 包仍可解密，v3 仍是普通内容默认格式；v4/v5/v7 包被批量/迁移/轮换拒绝，`rotate-file` 拒绝 v5 和 v6
 - v6 Quorum Stream：新增 `tri-color-file/v6` k-of-n 阈值流式 `.pseal` 文件（1–16 份份额，threshold 1..total；每人自己的三色/可选口令/Prism Card/可选 passkey；随机 32 字节 CEK 经 GF(2^8) Shamir 拆分并逐份 AES-GCM-256 包装；v6 独立 key-material/AAD/surface/fileId 域；头部 JSON ≤64 KiB、元数据加密 ≤16 KiB、每个记录 AAD 绑定完整 gate；任意 k 份有效份额可解密）；仅 CLI/core，无网页 UI、导出页、批量、迁移/轮换或断点续传
+- v7 Prism Policy：新增 `tri-color-cipher/v7` 策略密文包（`prism-policy/v1`）——1–8 个阈值条款的 OR、1–16 位人类、≤64 条款-成员槽位、每位人类至少被引用一次；每条款独立 Shamir 拆分同一个随机 CEK 并逐成员用该人类 v7 KEK（三色/可选口令/Prism Card/可选 passkey PRF，每人只派生一次）包装；明文只加密一次；任一满足门槛的条款解锁（不同条款份额不可拼合）；按条款对 threshold>1 条款做重复因子保护；结构化 clause-member wrap AAD 与完整策略 payload AAD；`policyId` 绑定 AAD（只校验格式、不同步重算，不是签名/密钥校验器）；自包含 v7 导出页（条款摘要、策略统计、policyId、packetId、每人类输入区与 passkey 手动 PRF）；CLI `encrypt --format v7 --participant-file ... --policy-file ...` / `decrypt --credential-file ...`；网页 Prism Policy 编辑器（策略先校验再 WebAuthn、复用阈值参与者行、不需要当前 Prism Card、无 v7 passkey JSON 下载）与阈值/策略解密（v4/v5/v7；v7 按人类行、条款摘要、passkey 按钮、0 PRF 纯卡条款、普通按钮中性提示、替换包重渲染、普通解密面板路由 v7 含单人类 v7）；仅密文包（无 v7 文件/批量/迁移/轮换/断点续传）；无 NOT/否决/时间/顺序/加权策略、无隐藏策略结构、无策略签名/见证/审计日志、无形式化证明、无独立第三方审计（v1–v7）
 - 发布产物带 SHA-256 清单与 Ed25519 签名，可离线校验
 
 ### 12.2 使用时仍需注意的风险
@@ -311,8 +316,9 @@
 - Prism Card 是“持有即拥有”的离线凭证：被拍照、复制或窃取后可能被冒用；k-of-n（含 v6 阈值文件）假设 k 份卡/passkey 由不同真人分别保管；同一人持有 k 份即可满足阈值，passkey 份额若不在实际使用的 k 份中也可以被绕过。为防止误配置，threshold > 1 时 v4/v5/v6 阈值创建会拒绝重复的 Prism Card 秘密或完全相同的因子材料（threshold 1 仍允许重复），但这不构成“不同真人”的证明
 - v5 passkey PRF 是 32 字节可复用因子：同步/云 passkey 可能被平台复制到其他设备；被入侵的 authenticator/系统/浏览器/扩展、本地代理触发 WebAuthn 且用户批准、PRF 泄露（日志/聊天/剪贴板/passkey JSON/粘贴到不可信页面）都可能破坏该份额；WebAuthn 用户验证只发生在 authenticator 本地，不是活体检测；没有 attestation/认证器信任策略
 - 导出的 v5 HTML 页面无法直接调用 WebAuthn（passkey 绑定来源/RP ID），passkey 份额需要粘贴从原来源工作台或 CLI/其他工具取得的 32 字节 base64 PRF；PRF 输入是敏感秘密
-- v5 `.pseal` 文件只支持单个共享；v6 是独立的 k-of-n 阈值 `.pseal` 文件格式（仅 CLI/core，单容器，不支持断点续传、网页 UI、导出页或 v6 `rotate-file`/`migrate`/`rotate`）；v4/v5 包不支持批量/迁移/轮换；`rotate-file` 拒绝 v5 和 v6
+- v5 `.pseal` 文件只支持单个共享；v6 是独立的 k-of-n 阈值 `.pseal` 文件格式（仅 CLI/core，单容器，不支持断点续传、网页 UI、导出页或 v6 `rotate-file`/`migrate`/`rotate`）；v4/v5/v7 包不支持批量/迁移/轮换（v7 仅密文包，无文件/轮换/迁移）；`rotate-file` 拒绝 v5 和 v6
 - v6 阈值文件的公开头部可增至 64 KiB（容纳最多 16 个大型 passkey 描述），包含全部 wrappedShare、KDF 参数与 passkey 描述（无文件名/时间）；元数据在加密记录中。v6 的参与者/凭证 JSON 含卡码或 PRF，必须离线保存
+- v7 Prism Policy：策略结构（条款 id/标签/阈值/成员）、人类标签、KDF 参数、口令模式、passkey 描述、`policyId`、`packetId`、标题、`createdAt`、混合色都是公开且受认证的（不隐藏策略结构，也不要把秘密写进标签）；`policyId` 是公开标识符并绑定 AAD（只校验 16 位十六进制格式、不同步重算），不是策略签名或密钥校验器。任何已满足的条款都会解锁；同一人类若凑齐某条款所需全部卡/passkey 即可满足该条款；重复因子检查仅按条款应用于 threshold>1 的条款成员（threshold=1 条款允许重复；不同卡共享三色/口令允许；不同条款可复用卡，只要不同时出现在某 threshold>1 条款中），不证明不同真人；passkey PRF 只在被满足条款实际使用该人类份额时才必需（纯卡条款可 0 PRF 解锁）；策略/条款元数据泄露审批配方与参与者，公开可见。没有 NOT/否决/时间/顺序/加权阈值、没有策略签名/见证/审计日志；v7 仅密文包：无 v7 文件/批量/迁移/轮换/断点续传；`rotate-file` 仍只接受 v2/v3 并拒绝 v5/v6；v6 阈值文件仍仅 CLI/core；v7 导出页不能调用 WebAuthn，passkey 人类需手动粘贴来自匹配来源的 PRF；没有形式化证明或独立审计（含跨条款份额独立性）；v7 参与者/凭证 JSON 与策略文件中的卡码/口令/PRF 必须离线保存
 
 ### 12.3 建议的安全实践
 
@@ -320,8 +326,9 @@
 - 为重要内容设置足够强的第四口令；不要把三色密钥或口令写在和密文同一个公开位置
 - 定期使用“迁移 / 轮换”或 `rotate` / `rotate-file` 更换三色密钥和口令
 - 优先使用 v3，及时迁移 v1/v2 旧内容
-- 对高价值或“AI 不应读取”的内容使用 v4/v5/v6 人类气闸：生成离线 Prism Card、离线保存卡片、为不同真人分配不同卡片，并根据需要设置 k-of-n 阈值；需要用户验证时使用 v5 passkey 份额（在 `localhost`/HTTPS 工作台操作），并分别离线保存 passkey/PRF（`passkey.json` 及 v6 参与者/凭证 JSON 是敏感文件），不要把卡码、口令和 PRF 放在同一在线位置；需要 k-of-n 阈值文件时使用 v6 CLI/core（1–16 人，任意 k 份有效份额；v6 尚无网页 UI）
-- v5 阈值包若希望强制使用某份 passkey 份额，应把阈值设为 k=n 或用策略要求；因为任意 k 份有效份额即可解密，k<n 时其他 k 份可以绕过该 passkey 份额
+- 对高价值或“AI 不应读取”的内容使用 v4/v5/v6/v7 人类气闸/Prism Policy：生成离线 Prism Card、离线保存卡片、为不同真人分配不同卡片，并根据需要设置 k-of-n 阈值或 OR 阈值条款；需要用户验证时使用 v5/v7 passkey 份额（在 `localhost`/HTTPS 工作台操作），并分别离线保存 passkey/PRF（`passkey.json` 及 v6/v7 参与者/凭证 JSON 是敏感文件），不要把卡码、口令和 PRF 放在同一在线位置；需要 k-of-n 阈值文件时使用 v6 CLI/core（1–16 人，任意 k 份有效份额；v6 尚无网页 UI）；需要 OR 阈值条款时使用 v7 Prism Policy（策略先校验再触发 WebAuthn，不需要当前生效的 Prism Card；CLI 需要参与者/策略/凭证 JSON）
+- v5 阈值包若希望强制使用某份 passkey 份额，应把阈值设为 k=n，或使用 v7 Prism Policy 条款把该人类/该 passkey 纳入门槛；因为 v5 任意 k 份有效份额即可解密，k<n 时其他 k 份可以绕过该 passkey 份额
+- 设计 v7 策略时牢记 OR 语义：包的强度取决于最容易被满足的条款；纯卡条款/低阈值条款会按设计提供更弱的解锁路径；不要将同一张卡或相同因子放入 threshold>1 条款的多个成员；仔细核对成员索引顺序与条款标签（它们公开且受认证）
 - 对下载的发布包核对 SHA-256 清单与 Ed25519 签名（见 `release/README.md`）
 - 真正重要的数据不要只依赖单一工具
 
@@ -366,11 +373,11 @@
 
 不是。它是一个前端静态加密工具和演示型密码工作台，不是完整的企业安全平台。
 
-### 误解五：v5/v6 的 passkey 等于活体检测或“唯一真人证明”
+### 误解五：v5/v6/v7 的 passkey 等于活体检测或“唯一真人证明”
 
-不是。passkey PRF 增加的是凭证/用户验证因子：浏览器要求用户手势和 authenticator 本地的 PIN/生物识别，WebAuthn 绑定来源/RP ID；但同步 passkey 可能被复制到多台设备，authenticator/设备/浏览器被入侵、本地代理触发 WebAuthn 且用户批准、PRF 被泄露时都可能失效；v6 阈值文件在 CLI/core 中把 PRF 当作静态因子使用，不做来源/UV 校验；k-of-n 也仍是份额阈值而非不同真人证明。当前没有活体检测、attestation 验证或认证器信任策略，也没有独立第三方审计（v1–v6）。
+不是。passkey PRF 增加的是凭证/用户验证因子：浏览器要求用户手势和 authenticator 本地的 PIN/生物识别，WebAuthn 绑定来源/RP ID；但同步 passkey 可能被复制到多台设备，authenticator/设备/浏览器被入侵、本地代理触发 WebAuthn 且用户批准、PRF 被泄露时都可能失效；v6 阈值文件与 v7 CLI 在核心中把 PRF 当作静态因子使用，不做来源/UV 校验；k-of-n 与 v7 条款仍是份额阈值而非不同真人证明（同一人类凑齐某条款所需卡/passkey 即可满足该条款，任何已满足条款都会解锁）。v7 的策略结构公开且受认证、`policyId` 不是签名或密钥校验器、没有隐藏策略结构、没有策略签名/见证/审计日志、没有 NOT/否决/时间/顺序/加权策略，也没有形式化证明（含跨条款份额独立性）；当前没有活体检测、attestation 验证或认证器信任策略，也没有独立第三方审计（v1–v7）。
 
 <a id="section-16"></a>
 ## 16. 一句话总结
 
-`Three-Color-Encryption` 是一个把“三组颜色代码”变成“可视化密码”的浏览器端加密工具，既能做概念演示，也能完成实际的轻量级文本加密、批量处理、独立页面导出，以及基于离线 Prism Card 与可选 WebAuthn Passkey PRF 的人类气闸（v5 Human Wall 2.0 的单条/阈值包与单共享文件、v6 “Quorum Stream” 的 k-of-n 阈值流式文件；v3 仍是普通内容默认格式，v6 阈值文件目前仅 CLI/core）。
+`Three-Color-Encryption` 是一个把“三组颜色代码”变成“可视化密码”的浏览器端加密工具，既能做概念演示，也能完成实际的轻量级文本加密、批量处理、独立页面导出（含 v7 Prism Policy 导出页），以及基于离线 Prism Card 与可选 WebAuthn Passkey PRF 的人类气闸（v5 Human Wall 2.0 的单条/阈值包与单共享文件、v6 “Quorum Stream” 的 k-of-n 阈值流式文件、v7 “Prism Policy / 棱镜条款”的 1–8 个 OR 阈值条款密文包、自包含导出页、CLI 与网页编辑器/策略解密；v3 仍是普通内容默认格式，v6 阈值文件目前仅 CLI/core，v7 仅密文包；v1–v7 均无独立第三方审计或形式化证明）。

@@ -1,60 +1,62 @@
-# Human Wall (人类气闸) — PrismSeal v6.0.0 "Quorum Stream"
+# Human Wall (人类气闸) — PrismSeal v7.0.0 "Prism Policy / 棱镜条款"
 
 ## Status
 
-The Human Wall is an **opt-in** PrismSeal human-gate design. **v6.0.0 "Quorum Stream"** builds on **v5 "Human Wall 2.0"** (optional per-share **WebAuthn Passkey PRF** on top of v4's factors: three colors + optional passphrase + offline Prism Card secret) and adds k-of-n quorum streaming files:
+The Human Wall is an **opt-in** PrismSeal human-gate design. **v7.0.0 "Prism Policy / 棱镜条款"** builds on **v6 "Quorum Stream"** (k-of-n quorum streaming files), **v5 "Human Wall 2.0"** (optional per-share **WebAuthn Passkey PRF** on top of v4's factors: three colors + optional passphrase + offline Prism Card secret), and **v4** (Prism Card + Shamir quorum):
 
+- **v7 policy packet** (`tri-color-cipher/v7`, policy schema `prism-policy/v1`): a **disjunction (OR) of 1–8 threshold ceremony clauses** over **1–16 human shares** (≤64 clause-member slots). A single 2-of-3 clause is classic quorum; multiple clauses express alternatives, fallback paths, or role+quorum recipes (for example `board` 2-of-3 `[1,2,3]` OR `chair-legal` 2-of-2 `[1,4]`). For each clause, the same random 32-byte CEK is independently Shamir-split over GF(2^8) (AES polynomial `0x11b`) into `m` 32-byte member sub-shares with threshold `t`; each sub-share is wrapped AES-GCM-256 under that human's v7 KEK (colors + optional passphrase + Prism Card secret + optional passkey PRF, derived once per supplied human). The payload is encrypted **once** under the CEK; clauses wrap only CEK sub-shares (not copies of the ciphertext). Any one clause whose threshold of member shares is supplied unlocks the packet; combining shares across different clauses does not reconstruct the CEK. Supported by the core, CLI (`encrypt --format v7` / `decrypt --credential-file`), self-contained v7 export pages, and the browser workbench (Prism Policy composer + quorum/policy decrypt). v7 is **packet-only**: no v7 files, batch, migrate/rotate, or rotation.
 - **v5 packet** (`tri-color-cipher/v5`, gate schema `prism-seal-human-gate/v2`): single packets and k-of-n quorum packets. Supported by the core, CLI, v5 export pages, and the browser workbench (v4 + v5 quorum packets; v5 quorum supports a per-participant Passkey PRF checkbox).
-- **v5 streaming file** (`tri-color-file/v5`, magic `PRISMSEALFILEv5\n`): a single human share only (threshold 1 of 1), with three colors + Prism Card + optional passphrase + optional passkey. Unchanged in v6.
-- **v6 streaming file** (`tri-color-file/v6`, magic `PRISMSEALFILEv6\n`): a **k-of-n quorum file** — one container holds 1–16 human shares with threshold 1..total, per-share colors/optional passphrase/required Prism Card/optional passkey, Shamir-split CEK, v6 key-material/AAD/surface/`fileId` domains, encrypted metadata, and per-record v6 chunk AAD binding the full gate. **v6 is currently core + CLI only**; the browser workbench does not create or decrypt v6 files yet, and there is no v6 export-page format.
+- **v5 streaming file** (`tri-color-file/v5`, magic `PRISMSEALFILEv5\n`): a single human share only (threshold 1 of 1), with three colors + Prism Card + optional passphrase + optional passkey. Unchanged in v7.
+- **v6 streaming file** (`tri-color-file/v6`, magic `PRISMSEALFILEv6\n`): a **k-of-n quorum file** — one container holds 1–16 human shares with threshold 1..total, per-share colors/optional passphrase/required Prism Card/optional passkey, Shamir-split CEK, v6 key-material/AAD/surface/`fileId` domains, encrypted metadata, and per-record v6 chunk AAD binding the full gate. **v6 is core + CLI only**; unchanged in v7, the browser workbench does not create or decrypt v6 files yet, and there is no v6 export-page format.
 - **v4 packets** (`tri-color-cipher/v4`, gate schema `prism-seal-human-gate/v1`) remain fully decryptable; their Prism Card semantics are unchanged.
-- **v3 remains the default** for ordinary packets, batches, `.pseal` files, `migrate`, `rotate`, and `rotate-file`. v4/v5 packets are not the default and are not accepted by batch, `migrate`, or `rotate`; `rotate-file` accepts only v2/v3 containers and rejects v5 and v6. There is no v4/v5/v6 batch or migration/rotation path; v5 files remain single-share only and v6 quorum files have no rotation, migration, or resumable/seekable variant.
+- **v3 remains the default** for ordinary packets, batches, `.pseal` files, `migrate`, `rotate`, and `rotate-file`. v4/v5/v7 packets are not the default and are not accepted by batch, `migrate`, or `rotate`; `rotate-file` accepts only v2/v3 containers and rejects v5 and v6. There is no v4/v5/v7 packet batch or migration/rotation path, no v7 file format, v5 files remain single-share only, and v6 quorum files have no rotation, migration, or resumable/seekable variant.
 
 A Human Wall packet/file is a "human gate": a possession-and-knowledge (and, with a passkey share, a user-verification) ceremony around a random content key. It is **not** a mathematical proof of humanity, liveness detection, or an AI detector.
 
-**No independent third-party cryptographic or security audit has been performed for v1, v2, v3, v4, v5, or v6.** The repository's release signing and SHA-256 manifest tooling authenticate artifact integrity/provenance; they do not prove that this design or implementation is secure or that its claims hold. See [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md), [SCHEMA.md](./SCHEMA.md), and [THREAT_MODEL.md](./THREAT_MODEL.md) for exact details.
+**No independent third-party cryptographic or security audit has been performed for v1, v2, v3, v4, v5, v6, or v7**, and there is no formal proof of the Prism Policy access-structure construction or cross-clause share independence. The repository's release signing and SHA-256 manifest tooling authenticate artifact integrity/provenance; they do not prove that this design or implementation is secure or that its claims hold. See [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md), [SCHEMA.md](./SCHEMA.md), and [THREAT_MODEL.md](./THREAT_MODEL.md) for exact details.
 
 ## 1. Vision: a human gate in an AI-agent era
 
 Software agents can read, search, summarize, call APIs, operate browsers, and act on a human's behalf at machine speed. That creates a practical question for people and institutions: **which secrets and releases should require a person with factors that were never uploaded anywhere?**
 
-The Human Wall is PrismSeal's answer. Every v5 packet and v5/v6 streaming file encrypts its payload with a fresh random 256-bit content encryption key (CEK). That CEK is split into shares; each human share is wrapped under that human's own three colors, optional passphrase, offline Prism Card secret, and — when enabled for that share — a 32-byte PRF output released by a WebAuthn passkey after user verification. A single-card v5 packet or v5 file is 1-of-1. A k-of-n quorum packet or v6 quorum file needs any k valid human shares to reconstruct the CEK. Nothing about the card, colors, passphrases, or PRF output is stored in the packet/file; only the passkey **descriptor** (credential ID, 32-byte evaluation salt, RP ID) is public.
+The Human Wall is PrismSeal's answer. Every v5 packet, v5/v6 streaming file, and v7 Prism Policy packet encrypts its payload with a fresh random 256-bit content encryption key (CEK). For v5/v6 the CEK is split into k-of-n shares; for v7 Prism Policy the **same CEK is independently Shamir-split once per policy clause**, so any one clause whose threshold of member shares is supplied reconstructs it. Each human share is wrapped under that human's own three colors, optional passphrase, offline Prism Card secret, and — when enabled for that share — a 32-byte PRF output released by a WebAuthn passkey after user verification. A single-card v5 packet or v5 file is 1-of-1. A k-of-n quorum packet or v6 quorum file needs any k valid human shares to reconstruct the CEK; a v7 policy needs any one satisfied clause. Nothing about the card, colors, passphrases, or PRF output is stored in the packet/file; only the passkey **descriptor** (credential ID, 32-byte evaluation salt, RP ID) is public. For v7, the policy structure itself (clause ids/labels/thresholds/members) and human descriptors are also public and authenticated.
 
 The intended effect is narrower than "AI can never decrypt". Under the assumptions below, a purely remote autonomous agent or scraper that does not possess the offline card, the human's colors/passphrases, and cannot obtain a matching PRF from the passkey has no practical way to recover the CEK from the packet alone. When a passkey share is used, the browser also requires a user gesture and the authenticator's user verification (PIN/biometric); this is a stronger presence signal than a static card code, but it is still **not** proof of a unique living human. It is a human-ceremony speed bump and a possession/verification boundary.
 
-### What v6.0.0 is
+### What v7.0.0 is
 
-| Property | v6.0.0 |
+| Property | v7.0.0 |
 | --- | --- |
-| Product version | PrismSeal 6.0.0 "Quorum Stream" (2027-01-01); latest stable baseline was 5.0.0 |
-| Packet version | `tri-color-cipher/v5` (single or k-of-n quorum) — unchanged from v5 |
-| Gate schema | `prism-seal-human-gate/v2` |
-| Human factors | Three colors + optional per-share passphrase + offline Prism Card (160-bit secret) + optional per-share WebAuthn Passkey PRF factor |
-| Quorum | Shamir secret sharing over GF(2^8); 1–16 shares; threshold 1..total; passkey optional per share (mixed passkey/no-passkey participants allowed) — for both v5 quorum packets and v6 quorum files |
+| Product version | PrismSeal 7.0.0 "Prism Policy / 棱镜条款" (2027-01-02); latest stable baseline was 6.0.0 |
+| Packet versions | `tri-color-cipher/v7` (Prism Policy; policy schema `prism-policy/v1`) — new; `tri-color-cipher/v5` (single or k-of-n quorum) and `tri-color-cipher/v4` unchanged/decrypt-compatible |
+| Gate/policy schema | `prism-policy/v1` for v7; `prism-seal-human-gate/v2` for v5/v6, `prism-seal-human-gate/v1` for v4 |
+| Human factors | Three colors + optional per-human passphrase + offline Prism Card (160-bit secret) + optional per-human WebAuthn Passkey PRF factor (same factors as v5) |
+| Quorum / policy | v5/v6: Shamir secret sharing over GF(2^8); 1–16 shares; threshold 1..total; passkey optional per share. **v7: OR of 1–8 threshold ceremony clauses over 1–16 humans (≤64 member slots), each clause an independent Shamir split of the same CEK with per-clause duplicate-factor guard when threshold>1; any one clause whose threshold of member shares is supplied unlocks the packet; clauses may share humans; every human 1..N must be referenced at least once** |
 | Default format | v3 remains the default for ordinary packets, batches, `.pseal` files, `migrate`, `rotate`, and `rotate-file` |
-| v5 packet scope | Single packets, quorum packets, standalone export pages, CLI; web workbench single v5 packets with passkey PRF (card-only v5 single via CLI/core), **v4 + v5 quorum packets** (v5 per-participant WebAuthn PRF), and v5 single-share files |
+| v5 packet scope | Single packets, quorum packets, standalone export pages, CLI; web workbench single v5 packets with passkey PRF (card-only v5 single via CLI/core), **v4 + v5 quorum packets** (v5 per-participant WebAuthn PRF), v7 Prism Policy packets, and v5 single-share files |
 | v5 file scope | Streaming `.pseal` containers (`tri-color-file/v5`), single human share only (threshold=1, total=1), three colors + Prism Card + optional passphrase + optional passkey — unchanged |
 | v6 file scope | Streaming `.pseal` containers (`tri-color-file/v6`), **k-of-n quorum** (1–16 shares, threshold 1..total; CLI requires ≥2 participant files and explicit `--threshold`), three colors + optional passphrase + Prism Card + optional passkey per share; CLI/core only (not in the workbench UI); header JSON ≤ 64 KiB; metadata encrypted; up to 16 GiB / 16,384 chunks |
-| UI scope | Workbench quorum encrypt/decrypt handles v4 and v5 quorum packets (v5 passkey only when a participant row is checked; no quorum passkey JSON download); v6 quorum files are **not** in the workbench UI or file mode (file mode remains v3/v2 + v5 single-share) |
-| Not in v6.0.0 | v4/v5/v6 batch envelopes, v4/v5/v6 `migrate`/`rotate`, v5 `rotate-file`, v6 `rotate-file`, v5 quorum files (v6 is the quorum-file format), v6 UI UX, resumable/seekable files, liveness/biometric gesture, attestation/trust policy, independent audit |
-| Legacy compatibility | v4 packets (`prism-seal-human-gate/v1`) remain decryptable; v5 packets and v5 single-share files remain unchanged; v3 remains default; v1/v2 decrypt/migrate compatibility unchanged |
+| v7 policy scope | **Packets only** (`tri-color-cipher/v7`): 1–8 clauses, 1–16 humans, ≤64 clause-member slots, per-human KDF bounds/aggregate budgets; policy definition JSON via CLI `--policy-file` and UI `#policyText`; self-contained v7 export pages; CLI `encrypt --format v7` / `decrypt --credential-file`; Web UI Prism Policy composer + quorum/policy decrypt. No v7 files, batch, migrate/rotate, rotation, resumable path, or passkey JSON download |
+| UI scope | Workbench quorum encrypt handles v4/v5 quorum packets (v5 passkey only when a participant row is checked; no quorum passkey JSON download) and the Prism Policy composer creates v7 packets; quorum/policy decrypt handles **v4/v5 quorum packets and v7 Prism Policy packets** (v7 rows per human, clause metadata, passkey button for passkey-required humans, 0-PRF card-only clauses, neutral normal-button prompt for passkey v7, Decrypt-panel routing of v7 including single-human v7). v6 quorum files are **not** in the workbench UI or file mode (file mode remains v3/v2 + v5 single-share) |
+| Not in v7.0.0 | v7 file containers, batch envelopes, `migrate`/`rotate`/rotation/re-wrap for v4/v5/v7 packets, v5/v6/v7 rotation, v6 quorum file UI, v5 quorum files (v6 is the quorum-file format), NOT/veto/time/ordered/weighted policies, hiding of policy structure, policy signature/witness/audit log, policy evaluation beyond OR-of-threshold clauses, resumable/seekable files, liveness/biometric gesture, attestation/trust policy, formal proof, independent audit |
+| Legacy compatibility | v4 packets (`prism-seal-human-gate/v1`) remain decryptable; v5 packets and v5 single-share files remain unchanged; v6 quorum files unchanged; v3 remains default; v1/v2 decrypt/migrate compatibility unchanged |
 
 ### Compatibility matrix
 
-| Artifact / operation | v3 | v4 | v5 | v6 |
-| --- | --- | --- | --- | --- |
-| Ordinary single packet | **Default / supported** | Not used for ordinary packets | Opt-in (`--format v5` / Human Wall) | Not used for ordinary packets |
-| Human-gate single packet | — | **Supported** (Prism Card) | **Supported** (Prism Card + optional passkey PRF) | — |
-| Human-gate quorum packet | — | **Supported** | **Supported** (passkey optional per share; core/CLI/export pages/UI) | — |
-| Batch envelope | **Default / supported** | **Rejected** | **Rejected** | **Rejected** (no v6 batch) |
-| Streaming `.pseal` file | **Default / supported** | No v4 file format | **Supported, single share only** (`tri-color-file/v5`) | **Supported, k-of-n quorum** (`tri-color-file/v6`); CLI/core only (not in the workbench UI) |
-| Export HTML page | Supported | Supported | Supported (passkey rows need a pasted PRF; no WebAuthn on the page) | No v6 export-page format (v6 is `.pseal` only) |
-| `migrate` | Target/verify | Rejected | Rejected | Rejected |
-| `rotate` | Supported | Rejected | Rejected | Rejected |
-| `rotate-file` | Supported | — | Rejected (decrypt and re-encrypt manually) | Rejected (decrypt and re-encrypt manually) |
-| Prism Card | — | Required for every share | Required for every share; semantics unchanged | Required for every share; semantics unchanged |
+| Artifact / operation | v3 | v4 | v5 | v6 | v7 |
+| --- | --- | --- | --- | --- | --- |
+| Ordinary single packet | **Default / supported** | Not used for ordinary packets | Opt-in (`--format v5` / Human Wall) | Not used for ordinary packets | Opt-in Prism Policy (`--format v7` / Prism Policy composer) |
+| Human-gate single packet | — | **Supported** (Prism Card) | **Supported** (Prism Card + optional passkey PRF) | — | **Supported** (prism-policy/v1 with 1 clause; passkey per human) |
+| Human-gate quorum packet | — | **Supported** | **Supported** (passkey optional per share; core/CLI/export pages/UI) | — | **Supported** as multi-clause/multi-member policies (OR of threshold clauses; passkey per human; core/CLI/export pages/UI) |
+| Batch envelope | **Default / supported** | **Rejected** | **Rejected** | **Rejected** (no v6 batch) | **Rejected** (no v7 batch) |
+| Streaming `.pseal` file | **Default / supported** | No v4 file format | **Supported, single share only** (`tri-color-file/v5`) | **Supported, k-of-n quorum** (`tri-color-file/v6`); CLI/core only (not in the workbench UI) | No v7 file format (v7 is packet-only) |
+| Export HTML page | Supported | Supported | Supported (passkey rows need a pasted PRF; no WebAuthn on the page) | No v6 export-page format (v6 is `.pseal` only) | **Supported** (self-contained v7 page; passkey humans need a pasted PRF; no WebAuthn on the page) |
+| `migrate` | Target/verify | Rejected | Rejected | Rejected | Rejected |
+| `rotate` | Supported | Rejected | Rejected | Rejected | Rejected |
+| `rotate-file` | Supported | — | Rejected (decrypt and re-encrypt manually) | Rejected (decrypt and re-encrypt manually) | — (v7 has no file format) |
+| Prism Card | — | Required for every share | Required for every share; semantics unchanged | Required for every share; semantics unchanged | Required for every human used (card code per human row; no active card needed in UI composer) |
 
-## 2. Why "Human Wall 2.0" and "Quorum Stream"?
+## 2. Why "Human Wall 2.0", "Quorum Stream", and "Prism Policy"?
 
 v4 established the core idea: a random CEK behind per-human shares, each requiring offline Prism Card possession plus the human's colors and optional passphrase, with a k-of-n threshold. v5 strengthens the *presence* layer and broadens the *artifact scope* without changing v3's default status; v6 "Quorum Stream" extends the same human gate to k-of-n streaming files:
 
@@ -64,23 +66,24 @@ v4 established the core idea: a random CEK behind per-human shares, each requiri
 - **Quorum flexibility**: any participant share may or may not require a passkey; the gate still decrypts with any k valid shares. If a supplied passkey-required share lacks its PRF, it cannot be used, but other valid shares may still satisfy the threshold.
 - **v6 quorum streaming files ("Quorum Stream")**: v6 extends chunked `.pseal` containers to k-of-n quorum: a single container holds 1–16 wrapped shares and a Shamir-split random CEK; any k valid shares decrypt. v6 uses its own key-material/AAD/surface/file-id domains (v6 share wrap AAD binds `fileId`; v6 chunk AAD binds the full gate and all passkey descriptors), a 64 KiB header bound so up to 16 large passkey descriptors fit, encrypted metadata, and the v3/v5 record framing/nonce/limits. v5 single-share files and v5 packets are unchanged; v6 files are currently CLI/core only.
 - **Workbench quorum (v4 + v5)**: the browser workbench now creates/decrypts v4 and v5 k-of-n quorum packets. Any checked participant-row “Passkey PRF 用户验证（v5）” creates a fresh passkey for that participant at encrypt time (mixed passkey/card-only participants are allowed); none checked keeps v4. v5 passkey-requiring quorum packets require the explicit “使用 Passkey PRF 验证并解密” button; k card-only rows can still decrypt when threshold is met. The workbench has no v6 quorum file UI.
+- **v7 Prism Policy ("Prism Policy / 棱镜条款")**: a real organization rarely has only one "k of n" rule. It may want "2 of 3 board members OR chair + legal" — alternatives, fallback paths, or role+quorum recipes. Prism Policy generalizes the threshold to a **disjunction (OR) of 1–8 threshold ceremony clauses** over 1–16 human shares (≤64 clause-member slots; clauses may share humans; every human 1..N must be referenced at least once). Theoretically this is a **monotone access structure** expressed as a DNF of threshold gates (OR of AND/threshold clauses), related to known monotone access-structure secret sharing (Ito–Saito–Nishizeki / Benaloh–Leichter style threshold-DNF constructions); Prism Policy is a project-specific rule system integrating that theory with Human Wall factors (per-human colors, passphrase, Prism Card, optional WebAuthn PRF), not a claim to have invented secret sharing. Each clause independently Shamir-splits the **same** random CEK over GF(2^8) into member sub-shares; each sub-share is wrapped under that human's v7 KEK (derived once per supplied human). Unlike "multi-encrypt the payload per clause", only the CEK sub-shares are wrapped per clause — the payload is encrypted **once**. Any one clause whose threshold of member shares is supplied reconstructs the CEK; shares from different clauses are not combinable (independent random polynomials; clause id/order/member positions are bound in AAD). The workbench adds a **Prism Policy composer** (reusing the quorum rows and KDF selector; policy JSON validated before any WebAuthn; no active Prism Card needed) and extends the quorum decrypt section to v4/v5/v7. v7 is packet-only: no v7 files/batch/migrate/rotate. Policy structure, human/clause labels, thresholds, members, passkey descriptors, `policyId`, and packet title/`createdAt` are public and authenticated; `policyId` is a public identifier derived from the normalized policy and bound in AAD, not a key verifier, not a signature, and not recomputed synchronously at decryption. There is no NOT/veto/time/order/weighted policy, no hiding of policy structure, no policy signature/witness/audit log, and no formal proof or independent audit. A single human holding enough cards/passkeys for a clause can satisfy it; the per-clause duplicate guard (threshold > 1) is a creation-time misconfiguration check, not proof of distinct people.
 
-**Honest boundary up front:** a synced passkey may be replicated across devices by the platform/provider; a local agent can invoke WebAuthn and ask the user to approve; authenticator/OS/browser compromise, malicious extensions, a photographed Prism Card, coercion, or a human handing over their PRF/card/passphrase can break the gate. WebAuthn user verification is authenticator-local and provides no liveness; there is no attestation verification or authenticator trust policy. "Human Wall 2.0" is a stronger ceremony, not a proof of unique personhood.
+**Honest boundary up front:** a synced passkey may be replicated across devices by the platform/provider; a local agent can invoke WebAuthn and ask the user to approve; authenticator/OS/browser compromise, malicious extensions, a photographed Prism Card, coercion, or a human handing over their PRF/card/passphrase can break the gate. WebAuthn user verification is authenticator-local and provides no liveness; there is no attestation verification or authenticator trust policy. "Human Wall 2.0"/"Prism Policy" is a stronger ceremony, not a proof of unique personhood.
 
 ## 3. Layers L0–L4
 
-| Layer | Mechanism | Status in v6.0.0 |
+| Layer | Mechanism | Status in v7.0.0 |
 | --- | --- | --- |
 | **L0 — Base cryptography** | AES-GCM-256 payload; Argon2id default or explicit PBKDF2-HMAC-SHA256 fallback; structured AAD; strict schema and KDF budgets | **Implemented** (v3 primitives reused) |
 | **L1 — Per-human knowledge** | Three canonical colors (~2^69.42 set entropy) plus an optional NFC-normalized passphrase per human share | **Implemented** (v3-style inputs; v4/v5 bind them per share) |
 | **L2 — Offline possession** | Prism Card: random 20-byte (160-bit) secret encoded as a `PSPC1-…` card code; printable QR card and 12 verification swatches | **Implemented** (unchanged from v4) |
-| **L3 — Human quorum** | Shamir secret sharing over GF(2^8) (AES polynomial `0x11b`) splits a random CEK into up to 16 shares; each share has its own wrapped share, KDF, label, optional passphrase, and optional passkey descriptor; any k valid shares reconstruct the CEK | **Implemented** for v4/v5 quorum packets and **v6 quorum files**; extended by v5 per-share passkey |
-| **L4 — Presence / user verification** | Optional per-share WebAuthn Passkey PRF: `navigator.credentials.create`/`get` with the PRF extension, 32-byte salt, `userVerification: "required"`, discoverable credential for create, RP ID origin binding | **Partially implemented** in v5/v6 for v5 single/quorum packets, v5 single-share files, v6 quorum files, and the v5 quorum workbench encrypt/decrypt flows; **optional per share** |
+| **L3 — Human quorum / policy** | Shamir secret sharing over GF(2^8) (AES polynomial `0x11b`) splits a random CEK into up to 16 shares; each share has its own wrapped share, KDF, label, optional passphrase, and optional passkey descriptor; any k valid shares reconstruct the CEK. v7 generalizes this to an OR of 1–8 threshold clauses (DNF of threshold gates) over 1–16 humans: each clause independently splits the same CEK, each clause-member share is individually wrapped, and any one satisfied clause unlocks the packet | **Implemented** for v4/v5 quorum packets, **v6 quorum files**, and **v7 Prism Policy packets**; extended by v5/v7 per-share/per-human passkey |
+| **L4 — Presence / user verification** | Optional per-share/per-human WebAuthn Passkey PRF: `navigator.credentials.create`/`get` with the PRF extension, 32-byte salt, `userVerification: "required"`, discoverable credential for create, RP ID origin binding | **Partially implemented** for v5 single/quorum packets, v5 single-share files, v6 quorum files (CLI/core PRF input), and the v5 quorum + **v7 Prism Policy** workbench encrypt/decrypt flows; **optional per share/human**, required only if a used share has a passkey descriptor |
 | **L4 — Attestation / liveness** | Hardware-wallet attestation, remote attestation, authenticator trust policy, camera liveness/biometric gesture | **Not implemented — roadmap only** |
 
-**Important:** v5/v6 add an optional passkey PRF factor (a user-verification / credential factor), not a liveness check or attestation policy. The web camera QR scan (where available) remains a convenience for reading the printed card code, not a liveness or biometric check. JavaScript gates, user-agent checks, and UI-only ceremony are not security boundaries. Authenticators without PRF support fail clearly; synced passkeys may be copied by the platform; PRF output is not a guarantee of "one physical person".
+**Important:** v5/v6/v7 add an optional passkey PRF factor (a user-verification / credential factor), not a liveness check or attestation policy. The web camera QR scan (where available) remains a convenience for reading the printed card code, not a liveness or biometric check. JavaScript gates, user-agent checks, and UI-only ceremony are not security boundaries. Authenticators without PRF support fail clearly; synced passkeys may be copied by the platform; PRF output is not a guarantee of "one physical person".
 
-## 4. How v5/v6 work
+## 4. How v5/v6/v7 work
 
 ### 4.1 Factors and key hierarchy
 
@@ -102,7 +105,7 @@ v4 established the core idea: a random CEK behind per-human shares, each requiri
      ["PrismSeal:key-material","v5",C1,C2,C3,triSkeleton,normalizePassphrase(passphrase),base64(cardSecret),prfBase64OrNull]
      ```
 
-     where `C1<C2<C3` are the sorted canonical uppercase colors, `triSkeleton` is their 48-trit skeleton, `normalizePassphrase` is Unicode NFC (maximum 1024 characters; empty/omitted becomes `""`), `cardSecretBase64` is the standard base64 of the 20-byte Prism Card secret, and `prfBase64OrNull` is either the standard base64 of the 32-byte WebAuthn PRF output or JSON `null` when the share has no passkey. The KDF (Argon2id/PBKDF2) and its salt are the same v3/v4 KDF configuration. **v6 quorum files use the same layout with version `"v6"`** (see 4.10).
+     where `C1<C2<C3` are the sorted canonical uppercase colors, `triSkeleton` is their 48-trit skeleton, `normalizePassphrase` is Unicode NFC (maximum 1024 characters; empty/omitted becomes `""`), `cardSecretBase64` is the standard base64 of the 20-byte Prism Card secret, and `prfBase64OrNull` is either the standard base64 of the 32-byte WebAuthn PRF output or JSON `null` when the share has no passkey. The KDF (Argon2id/PBKDF2) and its salt are the same v3/v4 KDF configuration. **v6 quorum files use the same layout with version `"v6"`** (see 4.10). **v7 Prism Policy packets use version `"v7"` and derive one KEK per human (not per clause), reused for every clause that human belongs to** (see 4.11).
    - Wrap the 32-byte share with AES-GCM-256 under that KEK, using `wrapIv` and the share wrap AAD. The stored `wrappedShare` is 48 bytes: 32-byte encrypted share plus the 16-byte GCM tag.
 4. Generate a random 32-byte `packetSalt` and 12-byte payload/file `iv`.
 5. Derive the public surface (`mixedColor`, `lightTone`, `darkTone`) from the CEK, `packetSalt`, and `iv` (see 4.4).
@@ -234,7 +237,7 @@ Decryption first validates the packet structurally, then processes the supplied 
 
 ### 4.6 Shamir secret sharing
 
-The CEK is 32 bytes. Sharing treats each byte position independently as a polynomial over GF(2^8) with the AES irreducible polynomial (`0x11b`): the constant term is the CEK byte, and degrees 1..k−1 get random coefficients from the platform CSPRNG. Share `i` (for `i = 1..n`) is the polynomial evaluated at `x = i`. Any k distinct shares interpolate the polynomial at `x = 0` to recover the CEK; with k−1 or fewer shares, the missing coefficients remain uniformly random in the standard secret-sharing model. For `k = 1`, every share equals the CEK (there are no random coefficients), so any one share suffices by design. v5 packets, v6 quorum files, and v4/v5 quorum packets use the same GF(2^8) routine; it has **not** been formally verified or independently audited. For v5 files, `k = n = 1` and the single wrapped share is the content key itself; for v6 files, `k` is 1..n over the 1–16 shares and the decryptor reconstructs the CEK from the first k valid shares by index.
+The CEK is 32 bytes. Sharing treats each byte position independently as a polynomial over GF(2^8) with the AES irreducible polynomial (`0x11b`): the constant term is the CEK byte, and degrees 1..k−1 get random coefficients from the platform CSPRNG. Share `i` (for `i = 1..n`) is the polynomial evaluated at `x = i`. Any k distinct shares interpolate the polynomial at `x = 0` to recover the CEK; with k−1 or fewer shares, the missing coefficients remain uniformly random in the standard secret-sharing model. For `k = 1`, every share equals the CEK (there are no random coefficients), so any one share suffices by design. v5 packets, v6 quorum files, v4/v5 quorum packets, and v7 Prism Policy clauses use the same GF(2^8) routine; it has **not** been formally verified or independently audited. For v5 files, `k = n = 1` and the single wrapped share is the content key itself; for v6 files, `k` is 1..n over the 1–16 shares and the decryptor reconstructs the CEK from the first k valid shares by index. For v7 packets, each clause independently splits the same CEK into `m` member shares at `x = 1..m` with threshold `t` (fresh random coefficients per clause); the decryptor combines the first `t` unwrapped member shares of a satisfied clause by member position, and shares from different clauses are not combinable.
 
 ### 4.7 Passkey PRF protocol (WebAuthn)
 
@@ -353,7 +356,165 @@ node cli.js decrypt-file \
 - `decrypt-file` auto-detects v6 magic and requires at least one repeated `--credential-file <json>`; each credential JSON is `{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`. `cardFile`/`passkeyFile` resolve from cwd. Top-level colors, card flags, `--passkey-file`, and global passphrase (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`) are rejected for v6. Errors mirror the core (missing card/passphrase/passkey, credentialId mismatch, generic failure, insufficient shares). The stdout summary includes `version`, `packetId`, `title`, `filename`, `mimeType`, `bytes`, `chunks`, `threshold`, `total`, and `out`.
 - `--credential-file` on `decrypt-file` is **v6-only** (rejected for v2/v3/v5); `--participant-file` and `--threshold` on `encrypt-file` are **v6-only** (rejected for v2/v3/v5); `rotate-file` rejects v5 and v6 and accepts v2/v3 only.
 
-**Scope and UI.** v6 files are a single container: not resumable/seekable, no rotation/migration/re-wrap, no batch, and no audit. **The browser workbench does not support v6 quorum files** (no v6 file mode, no v6 decrypt); its file mode remains v3/v2 + v5 single-share, and its quorum panels handle v4/v5 packets. v6 has no standalone export-page format (`.pseal` only). Keep participant/credential JSON and any passkey JSON offline: they contain card codes and PRF outputs.
+**Scope and UI.** v6 files are a single container: not resumable/seekable, no rotation/migration/re-wrap, no batch, and no audit. **The browser workbench does not support v6 quorum files** (no v6 file mode, no v6 decrypt); its file mode remains v3/v2 + v5 single-share, and its quorum/policy panels handle v4/v5 quorum packets and v7 Prism Policy packets. v6 has no standalone export-page format (`.pseal` only). Keep participant/credential JSON and any passkey JSON offline: they contain card codes and PRF outputs.
+
+### 4.11 v7 Prism Policy packets (`tri-color-cipher/v7`)
+
+**Concept and theory.** A Prism Policy packet is a **monotone access structure** over human shares expressed as a **disjunction (OR) of 1–8 threshold ceremony clauses** — a DNF of threshold gates (OR of AND/threshold clauses). A single 2-of-3 clause is classic quorum; two clauses such as `board` 2-of-3 `[1,2,3]` OR `chair-legal` 2-of-2 `[1,4]` express alternatives, fallback paths, or role+quorum recipes; `Alice AND (Bob OR Carol)` is expressed as two clauses `[Alice,Bob]` and `[Alice,Carol]` (not one clause); a threshold-1 clause is allowed. This is related to known monotone access-structure secret sharing (Ito–Saito–Nishizeki / Benaloh–Leichter style threshold-DNF constructions); Prism Policy is a project-specific rule system integrating that theory with Human Wall factors (per-human colors, passphrase, Prism Card, optional WebAuthn passkey PRF), not a claim to have invented secret sharing. There is no NOT/veto/ordered/time/weighted threshold support and no hiding of policy structure; the policy metadata is public and authenticated.
+
+**How the CEK is shared.** The packet encrypts its UTF-8 plaintext **once** with AES-GCM-256 under a fresh random 32-byte CEK (random 12-byte payload `iv`, payload AAD). For **each clause**, the same CEK is independently Shamir-split over GF(2^8) (AES polynomial `0x11b`) into `m` 32-byte shares with threshold `t`, evaluated at `x = 1..m` in `clause.members` order (fresh random polynomial coefficients per clause; for `t = 1` every share equals the CEK by design). Each clause-member sub-share is wrapped with AES-GCM-256 under that human's v7 KEK using a fresh random 12-byte `wrapIv` (48-byte `wrappedShare` = 32-byte ciphertext + 16-byte tag). A human's KEK is derived **once** from that human's three canonical colors, optional NFC passphrase, 160-bit Prism Card secret, and optional base64 32-byte passkey PRF (or JSON `null`) with that human's own Argon2id/PBKDF2 salt/parameters (`dkLen = 32`), then reused for all clauses the human belongs to. Thus the payload is not duplicated per clause ("multi-encryption"); only the CEK sub-shares are wrapped per clause. Any `t` member shares of one clause reconstruct the CEK via Lagrange interpolation at 0; combining shares from different clauses does **not** reconstruct the CEK (independent random polynomials; clause/order/member positions are bound in AAD). A passkey-required human only needs to release a PRF if their share is used in the satisfied clause; a clause made of card-only humans decrypts with 0 PRFs. This construction has **no formal proof and no independent audit**, including cross-clause share independence.
+
+**Policy definition input** (CLI `--policy-file`, UI `#policyText`):
+
+```json
+{
+  "schema": "prism-policy/v1",
+  "clauses": [
+    { "id": "board", "label": "Board", "threshold": 2, "members": [1, 2, 3] },
+    { "id": "chair-legal", "label": "Chair + Legal", "threshold": 2, "members": [1, 4] }
+  ]
+}
+```
+
+Rules (`validatePrismPolicy(policy, totalHumans)` returns the normalized definition):
+
+- `schema` must be exactly `prism-policy/v1`; `clauses` is an array of **1–8** clauses.
+- Each clause `id` is 1–32 characters matching `[A-Za-z0-9][A-Za-z0-9_-]*` and unique across clauses.
+- `label` is optional (defaults to the `id`), a string ≤64 characters with no control characters.
+- `members` is an array of distinct human share indices in `1..totalHumans`; **array order defines Shamir positions 1..m** (and is preserved in the packet and AAD).
+- `threshold` is an integer in `1..members.length`.
+- Total clause-member slots across all clauses are **≤64**.
+- Every human index `1..totalHumans` must be referenced in at least one clause; humans are 1–16.
+- Clauses may share humans; within a clause members are distinct. The policy definition file is **not** the packet format: the packet stores wrapped member objects (`{index, wrapIv, wrappedShare}`) instead of index arrays.
+- Same card/factor duplicate guard as v4/v5/v6, applied **per clause with `threshold > 1`**: reusing the same Prism Card secret or identical factor material among that clause's members is rejected at creation. Threshold-1 clauses may repeat factors; distinct cards sharing colors/passphrase remain allowed; cards may be reused across different clauses if no threshold>1 clause contains both duplicates. This is a creation-time sanity check, not proof of distinct people.
+
+**Packet schema (summary).** The v7 packet has exactly these top-level fields — **no `.gate` field and no top-level `kdf`/`passphrase`/`passkey`**:
+
+```json
+{
+  "version": "tri-color-cipher/v7",
+  "title": "Board or Chair+Legal",
+  "createdAt": "2027-01-02T09:00:00.000Z",
+  "humans": [
+    {
+      "index": 1,
+      "label": "Alice",
+      "kdf": { "name": "argon2id", "salt": "<32B base64>", "memoryKiB": 19456, "iterations": 2, "parallelism": 1 },
+      "hasPassphrase": true,
+      "passkey": { "credentialId": "<base64url>", "salt": "<32B base64>", "rpId": "localhost" }
+    },
+    { "index": 2, "label": "Bob", "kdf": { "name": "pbkdf2-sha256", "salt": "<32B base64>", "iterations": 600000 }, "hasPassphrase": false, "passkey": null }
+  ],
+  "policyId": "0123456789abcdef",
+  "policy": {
+    "schema": "prism-policy/v1",
+    "clauses": [
+      {
+        "id": "board",
+        "label": "Board",
+        "threshold": 2,
+        "members": [
+          { "index": 1, "wrapIv": "<12B base64>", "wrappedShare": "<48B base64>" },
+          { "index": 2, "wrapIv": "<12B base64>", "wrappedShare": "<48B base64>" },
+          { "index": 3, "wrapIv": "<12B base64>", "wrappedShare": "<48B base64>" }
+        ]
+      }
+    ]
+  },
+  "packetSalt": "<32B base64>",
+  "iv": "<12B base64>",
+  "mixedColor": "#557799",
+  "lightTone": "#7F99B2",
+  "darkTone": "#2A3B4C",
+  "packetId": "fedcba9876543210",
+  "cipherText": "<base64 ciphertext || 16-byte GCM tag>"
+}
+```
+
+- `humans` has 1–16 entries ordered by `index` 1..N; each has `label` (1–64 chars, no controls; defaults generated when omitted at creation), `kdf` (Argon2id `{name,salt,memoryKiB,iterations,parallelism}` or PBKDF2-SHA256 `{name,salt,iterations}`, same bounds as v3–v6: Argon2id memory 19,456–262,144 KiB, iterations 2–10, parallelism 1–4, memory ≥ 8 × parallelism; PBKDF2 600,000–2,000,000; mixed KDFs allowed; aggregate gate budgets Argon2id `Σ(memoryKiB × iterations) ≤ 16,000,000` KiB-iterations and PBKDF2 `Σ(iterations) ≤ 64,000,000`), `hasPassphrase` boolean, and `passkey` either `null` or `{credentialId, salt, rpId}` (credentialId unpadded base64url 8–1366 chars / 8–1024 decoded bytes; salt 32 bytes; rpId hostname 1–253 chars). The PRF output is never stored.
+- `policyId` is 16 lowercase hex characters = first 16 hex of `SHA-256("PrismSeal:v7:policy-id|" + JSON.stringify(canonicalPolicyDefinition))`, where canonical = `[schema, clauses.map(clause => [id, label, threshold, memberIndices])]` with the normalized (label-defaulted) definition. It is a **public identifier** derived from the normalized policy and bound in AAD; validation checks its 16-hex format only (it is **not** recomputed synchronously at decryption) and tampering breaks AAD. It is not a key verifier or a signature.
+- `policy.clauses` mirrors the validated definition with `members` as `{index, wrapIv, wrappedShare}` objects; `wrapIv` is 12 bytes and `wrappedShare` is 48 bytes (base64).
+- `packetSalt` 32 bytes; `iv` 12 bytes; `mixedColor`/`lightTone`/`darkTone` are the v7 surface (`PrismSeal:v7:surface|` + raw CEK + `|` + raw packetSalt + `|` + raw iv, channels `48 + (byte % 112)`) and presentation tones; `packetId` = first 16 hex of `SHA-256("PrismSeal:v7:packet-id|" + b64(packetSalt) + "|" + b64(iv))`. `cipherText` is base64 AES-GCM ciphertext+tag under the single CEK; plaintext non-empty and ≤ `64 MiB − 16` bytes UTF-8. `title` non-empty ≤512 chars; `createdAt` ISO timestamp ≤64 chars; both public and authenticated in payload AAD.
+
+**Domains and AAD.**
+
+- Key material (per human; Argon2id or PBKDF2 with that human's KDF/salt, `dkLen = 32`):
+
+  ```text
+  JSON.stringify(["PrismSeal:key-material","v7",...canonicalColors,triSkeleton,
+                  normalizePassphrase(passphrase),cardSecretBase64,prfBase64OrNull])
+  ```
+
+- AAD builder: `JSON.stringify(["PrismSealAAD","v7",context,...fields])`.
+- `humanDescriptorFields = [index, label, ...kdfAadFields, hasPassphrase, passkey.credentialId|null, passkey.salt|null, passkey.rpId|null]` (`kdfAadFields` reuse v3: Argon2id `[name,salt,memoryKiB,iterations,parallelism,null]`; PBKDF2 `[name,salt,null,iterations,null,null]`; stored base64 strings as-is).
+- **Clause-member wrap AAD** (`context = "clause"`):
+
+  ```json
+  ["PrismSealAAD","v7","clause",packetId,policyId,policy.schema,
+   clause.id,clause.label,clause.threshold,
+   clause.members.map(m=>m.index),position, ...humanDescriptorFields, wrapIv]
+  ```
+
+  where `position` is 1..m in clause member order; `wrappedShare` is omitted from its own wrap AAD (it is the GCM ciphertext) but committed in the payload AAD.
+- **Payload AAD** (`context = "packet"`):
+
+  ```json
+  ["PrismSealAAD","v7","packet",version,title,createdAt,packetId,policyId,policy.schema,
+   clauses.map(c=>[c.id,c.label,c.threshold,
+                    c.members.map((m,i)=>[i+1,m.index,m.wrapIv,m.wrappedShare])]),
+   humans.map(humanDescriptorFields), packetSalt, iv, mixedColor, lightTone, darkTone]
+  ```
+
+  Changing policy schema/clause ids/labels/thresholds/member indices/order/positions/wrap IVs/wrapped shares, human descriptors (index/label/KDF/hasPassphrase/passkey descriptor), `policyId`, `packetId`, `packetSalt`, `iv`, surface fields, title, `createdAt`, or ciphertext invalidates unwrapping and/or payload authentication (some malformed changes fail structural validation first).
+
+**Decryption and failure behavior (v7).** `decryptPacketV7` (reached via `decryptPacket`/`decryptCollection`) accepts an `options.credentials` array (`{colors, passphrase?, cardCode|cardSecret, passkey?, shareIndex}`) or a single credential built from `colors` + options. `shareIndex` defaults to 1 only when `humans.length === 1`; multi-human packets require `shareIndex` (missing → `Provide shareIndex for each credential of a v7 policy packet.`; out of range → `Share index is out of range for this v7 policy packet.`). For each supplied human: already-resolved humans are skipped; KEK is derived once (missing passkey/passphrase/card tracked; wrong factors fail); then every clause-member wrap for that index is attempted (each clause position has its own AAD; a human in several clauses gets its share unwrapped in each clause it belongs to). Once a clause has at least `threshold` unwrapped member shares, the first `threshold` by member position are combined via Lagrange to a candidate CEK and payload decryption is attempted; clauses are tried in stored order and the first success returns. Extra malformed credentials are ignored once a clause is satisfied. Explicit errors:
+
+- no credentials / non-array misuse as applicable → `A v7 policy packet requires human credentials.`; structural malformed credentials surface as the first credential error when nothing resolved (`Each human credential must be an object.`, `Each human credential requires its three colors.`, etc.);
+- missing Prism Card → single human `A Prism Card is required to decrypt this v7 policy packet.`; multiple humans `A Prism Card is required for one or more human shares of this v7 policy packet.`;
+- missing passkey (for a passkey-descriptor human whose credential supplied no passkey object) → `Passkey verification is required to decrypt this v7 policy packet.` / `Passkey verification is required for one or more human shares of this v7 policy packet.`;
+- missing required passphrase → `A passphrase is required to decrypt this v7 policy packet.` / `A passphrase is required for one or more human shares of this v7 policy packet.`;
+- no clause reached threshold → `Not enough valid human shares to satisfy any policy clause.`;
+- a clause reached threshold but payload decryption failed (wrong reconstructed key or payload/AAD tamper) → `Decryption failed. Check that the three colors, passphrases, Prism Cards, passkey verifications, and policy clauses match the packet.`
+
+A passkey-required human needs a PRF only if their share is used in the satisfied clause: supplying other valid humans whose clause reaches threshold without that human decrypts successfully with 0 PRFs, and missing passkey material on an unused human does not block decryption. CredentialId mismatch and malformed PRF errors follow the v5 rules (`Passkey credentialId does not match this share.`, `Passkey PRF output must be exactly 32 bytes.`).
+
+**Core APIs (v7).** Exports `TRI_COLOR_PACKET_VERSION_V7 = "tri-color-cipher/v7"`, `PRISM_POLICY_SCHEMA = "prism-policy/v1"`, `MAX_POLICY_CLAUSES = 8`, `MAX_POLICY_MEMBERS = 64`, `validatePrismPolicy(policy, totalHumans)` → normalized definition `{schema, clauses:[{id,label,threshold,members}]}`, `encryptPolicyPacket(plainText, title, participants, policyDefinition, options)` (participants 1–16: `{label?, colors, passphrase?, cardCode|cardSecret, passkey?, kdf?/iterations?/memoryKiB?/parallelism?}`; options `{kdf defaults}`), and `encryptPacket(plainText, title, colors, {version:"v7", participants, policy, ...kdf})`. `decryptPacket`/`decryptCollection` dispatch v7; `validatePacket` validates v7; `buildExportPage` dispatches v7. Legacy v1–v6 runtime builders also include the v7 version constant so shared `validatePacket` does not break older/v4/v5 export pages.
+
+**CLI v7.**
+
+```bash
+# Policy definition file: policy.json (shown above)
+node cli.js encrypt --format v7 \
+  --participant-file "./alice.participant.json" \
+  --participant-file "./bob.participant.json" \
+  --participant-file "./carol.participant.json" \
+  --participant-file "./dave.participant.json" \
+  --policy-file "./policy.json" \
+  --title "Board or Chair+Legal" --text "any one clause unlocks this" \
+  --out "./memo.v7.json" --html-out "./memo.v7.html"
+
+# Decrypt with any humans satisfying one clause; Alice's credential may carry passkey/passkeyFile
+node cli.js decrypt \
+  --credential-file "./bob.credential.json" \
+  --credential-file "./carol.credential.json" \
+  --input-file "./memo.v7.json"
+node cli.js decrypt \
+  --credential-file "./alice.credential.json" \
+  --credential-file "./dave.credential.json" \
+  --input-file "./memo.v7.json"
+```
+
+- `encrypt --format v7 --participant-file <json> ... --policy-file <json> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--kdf ...] [--out packet.json] [--html-out page.html] [--force]`; 1–16 participant files use the quorum/encrypt-file shape `{label?, colors, passphrase, cardCode|cardFile, passkey?|passkeyFile?, kdf?, iterations?, memoryKiB?, parallelism?}`. Top-level `--color`/`--colors`, card flags, `--passkey-file`, passphrase flags, and `PRISMSEAL_PASSPHRASE` are rejected for v7 (put factors in participant files; KDF flags are allowed as defaults). Missing participant/policy files produce clear errors; policy validation errors surface before KDF/WebAuthn.
+- `decrypt` v7 **requires repeated `--credential-file <json>`** (one per supplied human, fields `{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`); a v7 input with no credential files reports `v7 policy packets require repeated --credential-file JSON files (one per supplied human share).` Existing strict checks reject top-level card/passkey/passphrase alongside credential files; top-level colors are optional/ignored with credential files. Works with `--input-file`, exported HTML, and `--stdin`.
+- `batch --format v7`, `migrate` v7, and `rotate` v7 are rejected; `rotate-file` is unchanged (v2/v3 only, rejects v5/v6). v7 is packet-only: file commands do not support it.
+
+**v7 export page.** `buildExportPage` dispatches v7 packets to a self-contained page with the validated packet embedded (JSON-escaped), the inline vendored Argon2id runtime, and a v7 decrypt runtime (including `decryptPacketV7`). The hero shows policy clause summaries (`label (id): threshold of members humans — member labels`), policy stats (clause/human/passkey counts), `policyId`, `packetId`, mixed color, and `createdAt`. There is one input section per human (`data-share-index`, `data-passkey`, `data-passkey-id`; classes `.share-color-one/two/three`, `.share-passphrase`, `.share-card-code`, and `.share-prf` for passkey humans) with a manual PRF input; exported pages cannot invoke WebAuthn (origin-bound) and the page note tells passkey users to paste a PRF from the matching origin. The handler validates the packet then calls `decryptPacketV7` with credentials. No card codes, passphrases, plaintext, or PRF outputs are embedded; labels/title/clause labels/descriptors are escaped; wrong/missing factors or insufficient clauses surface locally. XSS tests are included in `tests/v7.test.mjs`.
+
+**Web UI (v7).** The Human Wall panel adds a **Prism Policy** card: `#policyText` (prefilled 2-human single-clause example), `#policyTemplateBtn` (“按当前参与者生成模板” — builds a single-clause template from the current complete participant count and current k; template only, no encryption/output change), `#policyRunBtn` (“生成 v7 棱镜条款密文包”), `#policyStatus`, `#policyOutput` (readonly JSON), `#policyDownloadJsonBtn`, `#policyDownloadHtmlBtn`. It reuses `#quorumTitle`, `#quorumPlain`, `#quorumParticipants` rows (labels/colors/passphrase/card code/passkey checkbox) and the KDF selector; `#quorumThreshold` is used only for the template. At least 1 complete participant (2+ recommended); empty rows are skipped; incomplete rows error. Policy JSON is parsed and validated via `validatePrismPolicy` **before** any WebAuthn; only checked participants sequentially register fresh passkeys via `createPasskeyPrf`; `encryptPolicyPacket` is called with `{kdf:getKdf()}`; no active Prism Card is needed (each row's manual card code is used). Status shows v7/policyId/clause summaries/human count/KDF/passkey labels/rpIds; JSON/HTML downloads use `sanitizeFilename`; the HTML note says exported pages cannot call WebAuthn and passkey shares need manually pasted PRFs from the matching origin. Busy state disables template/run/download/add-participant and restores.
+
+The quorum decrypt section now decrypts **v4/v5 quorum packets and v7 Prism Policy packets**. For v7 it renders one row per human (`data-share-index` = `human.index`), “Human x / N”, passphrase/Prism Card inputs, and a passkey descriptor note (`.quorum-share-passkey-note`, `data-passkey-required`, `.quorum-passkey-share`, origin-mismatch red). Metadata shows “any one clause unlocks” plus clause summaries with labels/thresholds/member labels. `#quorumPasskeyDecryptBtn`/`#quorumPasskeyDecryptNote` are shown for passkey-required humans; only filled passkey rows acquire PRFs, filled card-only rows need none, and any satisfied clause decrypts (for example 0 PRF via 2+3 of the pure-card board clause). The normal `#quorumDecryptBtn` on a v7 packet with passkey humans shows a neutral prompt (no decryption); on no-passkey v7 packets it decrypts normally. Core errors are displayed. The stale-packet fingerprint for v7 includes version, packetId, policyId, full humans, and full policy so replacement packets re-render labels/passkey/clause info; v5/v4 fingerprint logic remains. The general Decrypt panel routes v7 packets (including single-human v7) to this section with a clear message; the v5 single passkey/decrypt flow is unchanged. No v7 passkey JSON download; PRFs stay in page memory for the encryption operation. v6 quorum files remain CLI/core-only in the UI; v7 is packet-only.
+
+**Scope and limits (v7).** v7 has 1–8 clauses, ≤64 clause-member slots, 1–16 humans, every human referenced, unique clause ids, distinct within-clause members, and per-clause duplicate guards. Policy structure, clause/human labels, thresholds, members, KDF parameters, passphrase modes, passkey descriptors, packet title/`createdAt`, `policyId`, and `packetId` are public and authenticated — do not put secrets in labels. There is no NOT/veto/time/order/weighted policy, no hiding of policy structure, no policy evaluation beyond OR-of-threshold clauses, no policy signature/witness/audit log, and no formal proof or independent audit. One human holding the cards/passkeys needed for a threshold>1 clause (or k colluding humans) can satisfy that clause; the per-clause duplicate guard only catches repeated cards/identical factor material among that clause's members and does not prove distinct people; shared cards across different clauses are allowed when not co-occurring in a threshold>1 clause. Same passkey/PRF cautions as v5/v6 apply (synced/compromised authenticators, PRF leakage/replay, local-agent WebAuthn prompts, coercion, copied cards). v7 is packet-only: no v7 files/batch/migrate/rotate/rotation/re-wrap/resumable path; `rotate-file` rejects v5/v6; v6 quorum files remain UI-less. There is no liveness/attestation/trust policy and no independent third-party audit (v1–v7).
 
 ## 5. Prism Card (`prism-card/v1`) — unchanged
 
@@ -370,9 +531,9 @@ node cli.js decrypt-file \
 
 A v5 packet/file never contains the card code or secret; it stores only per-share wrapped material, KDF metadata, and (when enabled) the passkey descriptor. The PRF output is also never stored in the packet/file.
 
-## 6. Threat matrix (v5/v6 additions and unchanged v4 risks)
+## 6. Threat matrix (v5/v6/v7 additions and unchanged v4 risks)
 
-| Threat | v6.0.0 status | Notes |
+| Threat | v7.0.0 status | Notes |
 | --- | --- | --- |
 | Remote autonomous agent/scraper/multimodal model without card/colors/passphrases/PRF | **Addressed only under stated assumptions** | For a passkey share it also needs a PRF from the matching credential after user verification on the origin. If the agent has the factors, controls the device, or can prompt the user to approve, the gate does not hold. Not proof of humanity or an AI detector. |
 | Passkey credential/passkey provider compromised or synced to another device | **Not protected** | A synced passkey may be replicated by the platform/provider; a compromised authenticator/OS/browser/credential store can release the PRF. v5 does not verify attestation or authenticator trust. |
@@ -397,6 +558,16 @@ A v5 packet/file never contains the card code or secret; it stores only per-shar
 | v6 quorum file: header/passkey-descriptor bloat or duplicate credential lists | **Limited** | Header JSON ≤ 64 KiB and 1–16 shares; KDF bounds and aggregate gate budgets are checked before derivation; decryption targets only supplied credentials' share indexes (no all-shares loop), but repeated duplicate credentials for a not-yet-unwrapped index can repeat KDF work. Public header still reveals labels/passkey descriptors and can be up to 64 KiB. |
 | v6 quorum file: tampering header/gate/wrapped shares/passkey descriptors/chunks | **Mitigated** | v6 share wrap AAD binds fileId + gate/share/passkey fields without wrappedShare; every v6 chunk AAD binds the full gate (including all wrapped shares and passkey descriptors), header fields, kind, index, isFinal; structural validation rejects malformed headers/descriptors; wrong factors/tamper give generic `File decryption failed...`. |
 | v6 quorum file: rotation/migration/resumability/audit | **Not implemented** | v6 files are a single container; no rotate-file, migrate/rotate, re-wrap, resumable/seekable path, or audit/log. Changing factors requires decrypting with k valid shares (and passkeys when used) and creating a new file. |
+| v7 Prism Policy: fewer than threshold valid shares in every clause | **By design** | Any one clause whose threshold of member shares is supplied unlocks the single payload; nothing unlocks when no clause reaches its threshold. Error text says `Not enough valid human shares to satisfy any policy clause.` |
+| v7 Prism Policy: mixing shares from different clauses | **Mitigated (unverified construction)** | Each clause independently Shamir-splits the same CEK; sub-shares from different clauses are not interchangeable. Clause id/label/threshold, the ordered member-index list, member position, and packet/policy identifiers are bound in the clause-member wrap AAD. There is no formal proof or independent audit of cross-clause independence. |
+| v7 Prism Policy: a passkey-required human is omitted or not needed | **By design** | A passkey-required human's PRF is needed only if their share is used in the satisfied clause. A pure-card clause (for example 2+3 of `board` 2-of-3) decrypts with 0 PRFs. To force a particular human/passkey, use a clause whose threshold requires them (e.g. threshold 2 of `[1,4]` with Alice passkey-required) or a single-clause policy. |
+| v7 Prism Policy: duplicate cards/identical factors inside a threshold>1 clause | **Rejected at creation (misconfiguration guard)** | Same Prism Card secret or identical factor material among a clause's members is rejected when that clause has threshold > 1. Threshold-1 clauses may repeat; distinct cards sharing colors/passphrase remain allowed; cards may be reused across clauses when no threshold>1 clause contains both duplicates. The guard is per clause and is not proof of distinct people. |
+| v7 Prism Policy: one human holding enough cards/passkeys for a clause, or k colluding humans | **Not protected** | A clause with threshold t is satisfied by any t valid member shares; one human with all t cards/passkeys or t colluding humans can satisfy it. OR semantics also means any clause satisfied by its members unlocks the packet. |
+| v7 Prism Policy: public policy metadata / `policyId` / label leakage | **Accepted / partially mitigated** | Clause ids/labels/thresholds/members, human labels, KDF parameters, passphrase modes, passkey descriptors, packet title/`createdAt`, `policyId`, and `packetId` are public and authenticated. Nothing hides policy structure. `policyId` is a public identifier bound in AAD (validated as 16 hex, not recomputed synchronously) — not a key verifier, not a signature. Put no secrets in labels. |
+| v7 Prism Policy: tampering policy/clauses/member positions/wrap material/human descriptors/payload | **Mitigated** | Structural validation plus clause-member wrap AAD (`packetId`, `policyId`, schema, clause id/label/threshold, ordered member indices, position, human descriptor, wrapIv) and payload AAD (all clauses/member entries/wrapIv/wrappedShare, all human descriptors, salt/IV/surface/title/createdAt). Wrong factors or tamper that survives validation produces generic v7 failures; malformed edits may fail validation first. `policyId` is not recomputed synchronously, but changing it breaks AAD. |
+| v7 Prism Policy: invalid policy or ordering with WebAuthn in the UI composer | **Mitigated in the UI flow** | Policy JSON is parsed/validated via `validatePrismPolicy` before any WebAuthn; only checked participant rows sequentially register fresh passkeys; empty rows skipped and incomplete rows rejected; no active Prism Card needed; busy state disables template/run/download; downloads use `sanitizeFilename`; no v7 passkey JSON download; PRFs stay in page memory. A compromised browser/extension or user-approved malicious WebAuthn prompt remains outside the guarantee. |
+| v7 Prism Policy: export page XSS / injected metadata | **Mitigated in builder** | Packet is validated before HTML/CSS generation; title, human/clause labels, and passkey descriptors are escaped; embedded JSON escapes `<`, `>`, `&`, U+2028, U+2029; VM tests include hostile metadata; no external assets. Exported pages cannot call WebAuthn; passkey humans need a pasted PRF from the matching origin (sensitive). |
+| v7 Prism Policy: NOT/veto/time/order/weighted policy, policy signature/witness/audit log, policy-aware files | **Not implemented** | Policy evaluation is only OR-of-threshold clauses. No NOT/veto/ordered/time/weighted thresholds, no hiding of policy structure, no policy signature, no witness/audit log recording which clause unlocked, no v7 files/batch/migrate/rotate/rotation/resumable path, and no policy support for v6 files or policy-aware streaming. |
 | Lost/compromised local secrets in memory | **Not addressed** | No secure memory wiping; pure-JS Argon2id and WebCrypto are not claimed constant-time or side-channel hardened. |
 | Audit / formal proof | **None** | No independent audit; no formal verification of GF(2^8) sharing, AAD coverage, PRF handling, or UI flows. Release signing is self-attestation of integrity/provenance. |
 
@@ -412,6 +583,8 @@ These are patterns where a human gate can make sense. None is a substitute for a
 - **Exams/competitions / offline ARG / physical cards**: the Prism Card and printable HTML remain tabletop-friendly; a passkey adds an online-origin verification option only where the environment supports WebAuthn (localhost/HTTPS). Caveat: cards are bearer tokens; anyone reading the code can redeem it.
 - **Single-share human-gated files**: v5 `.pseal` files are suitable for a single human's secret file (up to 16 GiB, chunked) with card + optional passphrase + optional passkey. Caveat: v5 has no quorum variant (v6 is the separate quorum-file format), no resumable upload, no v5 rotation; rotate by decrypting and re-encrypting.
 - **Quorum human-gated files (v6)**: a v6 `.pseal` file can require any k of 1–16 participants to supply their own colors/passphrase/Prism Card and optional passkey PRF. Caveat: threshold-of-shares, single container, no resumable upload, no v6 rotation/migration, CLI/core only (not in the workbench UI), and no independent audit.
+- **OR-of-clause approvals (v7 Prism Policy)**: a packet can be unlocked by "2 of 3 board members OR chair + legal" (`board` 2-of-3 `[1,2,3]` OR `chair-legal` 2-of-2 `[1,4]`), or by "Alice AND (Bob OR Carol)" expressed as two clauses `[Alice,Bob]` and `[Alice,Carol]`. This fits organizations with alternative approval paths/fallback roles while keeping one random CEK and one ciphertext. Caveat: policy structure and labels are public; any satisfied clause unlocks; one human holding enough cards/passkeys for a clause can satisfy it; the per-clause duplicate guard is not proof of distinct people; there is no NOT/veto/time/order/weighted policy and no policy signature/witness/audit log; packet-only (no v7 files/batch/migrate/rotate); no formal proof or independent audit.
+- **Pure-card fallback clause / threshold-1 clause**: a policy may include a card-only clause (no passkey-required humans) so recipients can unlock with 0 PRFs when that clause is satisfied, or a threshold-1 clause to designate a single-member path (for example `{"id":"solo","threshold":1,"members":[1]}`). Caveat: OR semantics means the packet is only as strong as its weakest satisfied clause; use policies deliberately and force specific humans/passkeys with thresholds when needed.
 
 ## 8. Accessibility and operational notes
 
@@ -422,6 +595,7 @@ These are patterns where a human gate can make sense. None is a substitute for a
 - **Export pages**: v5 exported pages cannot invoke WebAuthn (origin binding). Passkey-required share rows expose a `share-prf` base64 input; the user must obtain the PRF on the origin that created the passkey (workbench) or via a CLI/other tool and paste it. Pasting a PRF is sensitive; do it offline and only on a trusted page.
 - **Accessibility tradeoff**: passkeys add authenticator/hardware/browser dependencies and UV prompts; this is why they are optional. Liveness/biometric gesture and attestation policy remain roadmap items with their own privacy, accessibility, and false-accept/false-reject analysis.
 - **v6 accessibility/UX**: v6 quorum files currently require the CLI (participant/credential JSON) or core API; there is no workbench UI yet. For large participant sets, the public header can grow up to 64 KiB to accommodate passkey descriptors, and users must supply one credential file per human share they attempt.
+- **v7 accessibility/UX**: the workbench Prism Policy composer reuses the quorum participant rows (labels, colors, passphrase, manual Prism Card code, passkey checkbox) and KDF selector, so no active Prism Card or camera is needed for v7; exported pages show one row per human with a manual PRF field for passkey-required humans. Policy JSON must be authored or templated and understood — clause summaries (`label (id): threshold of members humans — member labels`) and status text in the UI/export page explain which row groups can unlock. A policy with many clauses increases the public metadata and the number of wraps a human may hold; limits are 8 clauses and 64 member slots. The CLI requires participant files, a policy file, and repeated credential files, which is more ceremony than a single k-of-n quorum packet.
 
 ## 9. CLI, web, and export usage pointers
 
@@ -596,19 +770,98 @@ node cli.js rotate-file --color "#FF0033" --color "#00C853" --color "#2979FF" \
 - Output summaries include `version:"tri-color-file/v6"`, `threshold`, `total`, `chunks`, and `packetId` (= `fileId`); `decrypt-file` also includes threshold/total. Missing card/passphrase/passkey and credentialId mismatch are explicit; wrong factors/tamper give generic `File decryption failed...`; too few shares gives `Not enough valid human shares to decrypt this v6 file (k of n required).`
 - v6 files are single containers: not resumable, no v6 rotate/migrate/re-wrap, no v6 batch or export page, and no workbench UI. v5 files remain single-share and unchanged.
 
+### v7 Prism Policy packets
+
+Policy definition file (`--policy-file`; the same JSON can be pasted into the UI `#policyText`):
+
+```json
+{
+  "schema": "prism-policy/v1",
+  "clauses": [
+    { "id": "board", "label": "Board", "threshold": 2, "members": [1, 2, 3] },
+    { "id": "chair-legal", "label": "Chair + Legal", "threshold": 2, "members": [1, 4] }
+  ]
+}
+```
+
+Participant JSON (1–16 files; same shape as `quorum-encrypt`/v6 participant files):
+
+```json
+{
+  "label": "Alice",
+  "colors": ["#FF0033", "#00C853", "#2979FF"],
+  "passphrase": "alice's optional passphrase",
+  "cardFile": "./alice-card.json",
+  "passkeyFile": "./alice-passkey.json",
+  "kdf": "pbkdf2",
+  "iterations": 600000
+}
+```
+
+Credential JSON (`--credential-file`; repeat for each supplied human; `shareIndex` is required for multi-human v7 and matches the human's 1-based index in the participant list):
+
+```json
+{
+  "colors": ["#FF0033", "#00C853", "#2979FF"],
+  "passphrase": "alice's optional passphrase",
+  "shareIndex": 1,
+  "cardFile": "./alice-card.json",
+  "passkeyFile": "./alice-passkey.json"
+}
+```
+
+```bash
+# 4 humans, board 2-of-3 OR chair-legal 2-of-2; Alice (index 1) is the only passkey human
+node cli.js encrypt --format v7 \
+  --participant-file "./alice.participant.json" \
+  --participant-file "./bob.participant.json" \
+  --participant-file "./carol.participant.json" \
+  --participant-file "./dave.participant.json" \
+  --policy-file "./policy.json" \
+  --title "Board or Chair+Legal" --text "any one clause unlocks this" \
+  --out "./memo.v7.json" --html-out "./memo.v7.html"
+
+# Satisfy the pure-card board clause with Bob + Carol (0 PRFs)
+node cli.js decrypt \
+  --credential-file "./bob.credential.json" \
+  --credential-file "./carol.credential.json" \
+  --input-file "./memo.v7.json"
+
+# Satisfy chair-legal with Alice (passkey PRF) + Dave (card)
+node cli.js decrypt \
+  --credential-file "./alice.credential.json" \
+  --credential-file "./dave.credential.json" \
+  --input-file "./memo.v7.json"
+
+# Also works with exported HTML or --stdin
+node cli.js decrypt --credential-file "./bob.credential.json" --credential-file "./carol.credential.json" \
+  --input-file "./memo.v7.html"
+```
+
+- `--format v7` requires `--policy-file` and 1–16 `--participant-file` inputs. Top-level `--color`/`--colors`, `--card-code`/`--card-file`, `--passkey-file`, passphrase flags, and `PRISMSEAL_PASSPHRASE` are rejected for v7 (factors belong in participant files; KDF flags are allowed as defaults). Missing participant/policy files give clear errors; policy validation errors (for example a clause not referencing every human, duplicate clause ids, out-of-range members, >64 member slots, duplicate members or out-of-range threshold) surface before KDF/WebAuthn.
+- `decrypt` v7 requires repeated `--credential-file <json>` (`{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`); a v7 input without credential files errors with `v7 policy packets require repeated --credential-file JSON files (one per supplied human share).` Existing strict checks reject top-level card/passkey/passphrase alongside credential files; top-level colors are optional/ignored with credential files. Works with `--input-file`, exported HTML, and `--stdin`.
+- Semantics: any one clause whose threshold of member shares is supplied unlocks the packet. Each clause independently Shamir-splits the same random CEK; each human's KEK is derived once and reused for all clauses containing that human; shares from different clauses are not combinable. A passkey-required human needs a PRF only if their share is used in the satisfied clause.
+- Errors mirror the core: missing Prism Card (`A Prism Card is required to decrypt this v7 policy packet.` / `A Prism Card is required for one or more human shares of this v7 policy packet.`), missing passkey (`Passkey verification is required ...`), missing passphrase (`A passphrase is required ...`), insufficient shares (`Not enough valid human shares to satisfy any policy clause.`), and generic payload failure (`Decryption failed. Check that the three colors, passphrases, Prism Cards, passkey verifications, and policy clauses match the packet.`).
+- Duplicate guard: when a clause has `threshold > 1`, creation rejects the same Prism Card secret or identical factor material among that clause's members; threshold-1 clauses and cards reused across clauses (not co-occurring in a threshold>1 clause) remain allowed; distinct cards sharing colors/passphrase remain allowed. Not proof of distinct people.
+- Public metadata/limits: policy schema/clause ids/labels/thresholds/members, human labels, KDF parameters, passphrase modes, passkey descriptors, `policyId`, `packetId`, title, `createdAt`, and surface are public and authenticated. `policyId` = first 16 hex of `SHA-256("PrismSeal:v7:policy-id|" + JSON.stringify([schema, clauses.map([id,label,threshold,memberIndices])]))`; bound in AAD and validated as 16 hex, not recomputed synchronously, not a signature/key verifier. Clause ids 1–32 chars `[A-Za-z0-9][A-Za-z0-9_-]*` and unique; labels optional (default id), ≤64 chars without controls; members distinct 1..total; threshold 1..members.length; ≤64 total member slots; every human 1..n referenced. There is no NOT/veto/ordered/time/weighted policy, no hiding of policy structure, no policy signature/witness/audit log, and no v7 file/batch/migrate/rotate/rotation path. `batch --format v7`, `migrate` v7, and `rotate` v7 are rejected; `rotate-file` is unchanged (v2/v3 only, rejects v5/v6). v7 export pages are self-contained and cannot call WebAuthn (passkey humans need a manually pasted PRF from the matching origin).
+
 ### Web workbench
 
 The browser workbench is the human-facing application shape. It manages Prism Cards (generate/download/import/scan, in-memory active card), v4 single/quorum flows, **v4+v5 quorum packet encrypt/decrypt flows**, and these v5 single/file flows: in the single-encryption panel, checking the Human Wall option plus the **v5 Passkey PRF** option (`singleHumanGate` + `singlePasskeyGate`) creates a v5 1-of-1 packet via real WebAuthn PRF (`navigator.credentials.create` then `get`, 32-byte salt, user gesture, `userVerification: "required"`); without the passkey option the same checkbox generates v4. After v5 passkey encryption, the workbench can download a passkey JSON (`{credentialId, salt, rpId, prf}`; contains the secret, for CLI interop). In the Decrypt panel, a v5 single passkey packet is detected and shows a **“使用 Passkey 验证并解密”** button (`passkeyDecryptBtn`) that re-invokes WebAuthn on the original origin with the stored descriptor, uses the active Prism Card + sidebar colors/passphrase, checks `rpId === location.hostname`, and reports origin mismatch clearly; v5 card-only packets (no passkey) decrypt with the card + colors/passphrase without the passkey button. In the File panel, checking **“v5 人类气闸（使用当前 Prism Card）”** (`fileHumanGate`) switches to a v5 single-share `.pseal`; an additional **Passkey PRF** checkbox (`filePasskeyGate`) creates a new passkey and binds it to the file; without it, the v5 file is card-only. v5 files with a passkey descriptor invoke WebAuthn with the stored descriptor on decryption (origin must match). A passkey JSON containing the PRF secret can be downloaded after v5 single/file passkey encryption for CLI interop.
 
 **v5 quorum in the workbench:** quorum participant rows each have a **Passkey PRF 用户验证（v5）** checkbox (`.quorum-participant-passkey`, unchecked by default). If any row is checked, the workbench calls WebAuthn create+get sequentially for each checked participant (fresh passkey PRF bound to a fresh 32-byte salt), attaches each participant's passkey, and calls `encryptQuorumPacketV5`; unchecked participants remain card-only. If no row is checked, it calls `encryptQuorumPacket` and produces v4 unchanged. `#quorumRunBtn` is labeled **“生成 v4/v5 阈值密文包”**; both JSON and standalone HTML exports work for v4 and v5 (v5 HTML keeps the pasted-PRF convention for passkey shares). There is **no quorum passkey JSON download** — quorum passkey PRFs are used only for that encryption and remain in page memory. The quorum decrypt section accepts v4 and v5 multi-human packets/exported HTML. For a v5 packet containing passkey-required shares, `#quorumPasskeyDecryptBtn` (**“使用 Passkey PRF 验证并解密”**, `.quorum-passkey-decrypt`, hidden unless such shares are loaded) appears beside `#quorumDecryptBtn`; it calls `acquirePasskeyPrf()` only for filled rows whose share has a passkey descriptor (after the stored `rpId` origin check), leaves filled non-passkey rows without a passkey, and decrypts with any k valid shares (so k filled card-only rows can clear the gate with 0 PRFs). Rows for passkey shares carry `data-passkey-required="true"` / `.quorum-passkey-share`, header meta **“需要 Passkey PRF”**, and `.quorum-share-passkey-note` with credentialId/rpId (origin mismatch highlighted in red; `#quorumPasskeyDecryptNote` carries the global note). On a v5 packet with passkey shares, the normal `#quorumDecryptBtn` only shows a neutral prompt to use the Passkey button and does not decrypt; v4 and v5 packets without passkey shares decrypt with the normal button. The general Decrypt panel routes v4/v5 multi-human quorum packets to the Human Wall quorum decrypt section (v5 single-card packets stay in the Decrypt panel). **The workbench still has no v6 quorum file UI**: v6 quorum files are created/decrypted only through the CLI or core API; the file panel remains v3/v2 + v5 single-share.
 
-The UI is a thin layer over the shared core; actual control labels/IDs are documented in [USAGE.md](./USAGE.md). Existing v3/v4/v5 UI behavior remains available.
+**v7 Prism Policy in the workbench:** a new Prism Policy card in the Human Wall panel provides `#policyText` (prefilled 2-human single-clause example), `#policyTemplateBtn` (“按当前参与者生成模板” — builds a single-clause template from the current complete participant count and current k; template only), `#policyRunBtn` (“生成 v7 棱镜条款密文包”), `#policyStatus`, `#policyOutput` (readonly JSON), `#policyDownloadJsonBtn`, `#policyDownloadHtmlBtn`. It reuses `#quorumTitle`, `#quorumPlain`, `#quorumParticipants` rows (labels/colors/passphrase/card code/passkey checkbox) and the KDF selector; `#quorumThreshold` is used only for the template. At least 1 complete participant (2+ recommended); empty rows are skipped; incomplete rows error. Policy JSON is parsed and validated via `validatePrismPolicy` **before** any WebAuthn; only checked participants sequentially register fresh passkeys via `createPasskeyPrf`; `encryptPolicyPacket` is called with `{kdf:getKdf()}`; **no active Prism Card is needed** (each row's manual card code is used). Status shows v7/policyId/clause summaries/human count/KDF/passkey labels/rpIds; JSON/HTML downloads use `sanitizeFilename`; the HTML note explains that exported pages cannot call WebAuthn and passkey shares need manually pasted PRFs from the matching origin. Busy state disables template/run/download/add-participant and restores afterwards. **v7 decrypt**: the quorum decrypt section accepts v4/v5 quorum packets and v7 Prism Policy packets; v7 renders one row per human (`data-share-index` = `human.index`), “Human x / N”, passphrase/Prism Card inputs, and a passkey descriptor note (`.quorum-share-passkey-note`, `data-passkey-required`, `.quorum-passkey-share`, origin-mismatch red); metadata shows “any one clause unlocks” with clause summaries (labels/thresholds/member labels). `#quorumPasskeyDecryptBtn`/`#quorumPasskeyDecryptNote` appear for passkey-required humans; only filled passkey rows acquire PRFs, filled card-only rows need none, and any satisfied clause decrypts (e.g. 0 PRF via 2+3 of the pure-card board clause). The normal `#quorumDecryptBtn` on a v7 packet with passkey humans shows a neutral prompt (no decryption); on no-passkey v7 packets it decrypts normally. Core errors are displayed. The stale-packet fingerprint for v7 includes version, packetId, policyId, full humans, and full policy so replacement packets re-render labels/passkey/clause info; v4/v5 fingerprint logic remains. The general Decrypt panel routes v7 packets (including single-human v7) to this section with a clear message; the v5 single passkey/decrypt flow is unchanged. No v7 passkey JSON download; PRFs stay in page memory for the encryption operation. v6 quorum files remain CLI/core-only in the UI; v7 is packet-only.
+
+The UI is a thin layer over the shared core; actual control labels/IDs are documented in [USAGE.md](./USAGE.md). Existing v3/v4/v5/v6 behavior remains available.
 
 All card, passkey, and plaintext processing is local; QR camera frames stay in the browser; manual card-code entry is always available. Passkey creation/use needs a user gesture, a PRF-capable authenticator, and `localhost` or HTTPS; `127.0.0.1` fails WebAuthn RP ID validation. The workbench never uploads PRF output, colors, passphrases, or plaintext, and stores the active card and latest passkey PRF only in page memory (not `localStorage`); downloaded passkey JSON is a secret file. See [USAGE.md](./USAGE.md) for workbench/CLI walkthroughs.
 
 ### Export pages
 
 Standalone v5 export pages are self-contained: they embed the validated packet, the inline vendored Argon2id runtime, and a v5 decrypt runtime. They render one section per share (`data-share-index`) with three colors, an optional passphrase field when that share requires one, a Prism Card code field, and — for passkey-required shares — a `share-prf` base64 input with the credential ID and `rpId` shown as public facts. The page processes shares locally and loads no external assets or QR libraries. Because exported pages cannot call WebAuthn directly (passkeys are origin-bound), passkey-required rows require a PRF obtained on the origin that created the passkey (workbench) or via CLI/other tool. The exported page does **not** embed card codes, passphrases, plaintext, or PRF output.
+
+Standalone **v7 Prism Policy** export pages are likewise self-contained: they embed the validated v7 packet (JSON-escaped), the inline vendored Argon2id runtime, and a v7 decrypt runtime. The hero shows policy clause summaries (`label (id): threshold of members humans — member labels`), policy stats, `policyId`, `packetId`, mixed color, and `createdAt`. There is one section per human (`data-share-index`, `data-passkey`, `data-passkey-id`; classes `.share-color-one/two/three`, `.share-passphrase`, `.share-card-code`, and `.share-prf` for passkey humans) with a manual PRF input. The handler validates the packet and calls `decryptPacketV7`; exported pages cannot invoke WebAuthn (origin-bound), and passkey humans need a PRF pasted from the matching origin/CLI. Labels/title/clause labels/descriptors are escaped; wrong/missing factors or insufficient clauses surface locally; no secrets (card codes, passphrases, plaintext, PRFs) are embedded. XSS tests are included in `tests/v7.test.mjs`.
 
 ## 10. Honest limitations and non-goals
 
@@ -620,42 +873,45 @@ Standalone v5 export pages are self-contained: they embed the validated packet, 
 - **Quorum is threshold-of-shares, not threshold-of-people.** One human can hold k cards/passkeys; k cardholders/passkey holders can collude. A passkey share is only required if it is among the k shares used; choose threshold k=n or policy to force it. Distribution and custody are policy, not cryptography.
 - **No recovery/escrow.** Lost cards, colors, passphrases, or passkeys/PRF cannot be recovered. Quorum may tolerate up to `total − threshold` lost shares if enough others remain, but the format does not track lost/revoked cards.
 - **Weak inputs stay weak.** Three colors are ~2^69.42; passphrases can be weak; Argon2id is pure JavaScript and not constant-time/native-hardened. There is no secure memory wiping.
-- **Scope limits.** No v4/v5/v6 batch, no v4/v5/v6 `migrate`/`rotate`, no v5 `rotate-file`, no v6 `rotate-file`, no v5 quorum file (v6 is the separate quorum-file format), and no resumable/seekable file. v5 files remain single human share only; v6 files are k-of-n quorum files (CLI/core only, not in the workbench UI; single container; no file-mode support). v4/v5 packets are single/quorum artifacts only. v3 remains the default for ordinary content. Legacy v1/v2 artifacts still decrypt under their old credentials.
+- **Scope limits.** No v4/v5/v7 packet batch, no v4/v5/v7 `migrate`/`rotate`, no v5 `rotate-file`, no v6 `rotate-file`, no v5 quorum file (v6 is the separate quorum-file format), and no resumable/seekable file. v5 files remain single human share only; v6 files are k-of-n quorum files (CLI/core only, not in the workbench UI; single container; no file-mode support); v7 is packet-only. v4/v5/v7 packets are single/quorum/policy artifacts only. v3 remains the default for ordinary content. Legacy v1/v2 artifacts still decrypt under their old credentials.
 - **Public metadata.** Labels, threshold/total, KDF parameters, passphrase modes, wrap metadata, passkey descriptor (credential ID, salt, rpId), packet/file ID are public/authenticated. Do not put secrets in labels.
 - **v6 header/public metadata.** The v6 public header is limited to 64 KiB to fit up to 16 large passkey descriptors; it exposes all share labels, KDF parameters, passkey descriptors/credential IDs, wrapped shares, fileId, and chunk size (but no filename/title/MIME/timestamp). Filename/MIME/title/createdAt are encrypted in record 0 (≤16 KiB plaintext). The 64 KiB bound limits parser cost but the header is still public metadata; credential lists can be large if repeated.
-- **v6 operational limits.** v6 quorum files are a single container (not resumable/seekable), have no re-wrap/rotation/migration, no batch path, no audit/log, and no workbench UI. Losing a share/card/passphrase/passkey removes that share; any k of the remaining valid shares are needed. A local agent can still trigger WebAuthn prompts for a v5/v6 passkey share if the user approves.
-- **No independent audit or formal proof.** Internal tests, review, browser smoke, and release signing are not substitutes. No v5/v6 passkey/PRF handling, v6 quorum file format, GF(2^8), AAD, export-page, or UI path has been independently audited.
+- **v6 operational limits.** v6 quorum files are a single container (not resumable/seekable), have no re-wrap/rotation/migration, no batch path, no audit/log, and no workbench UI. Losing a share/card/passphrase/passkey removes that share; any k of the remaining valid shares are needed. A local agent can still trigger WebAuthn prompts for a v5/v6/v7 passkey share/human if the user approves.
+- **v7 Prism Policy metadata and semantics.** Policy structure (clause ids/labels/thresholds/members), human labels, KDF parameters, passphrase modes, passkey descriptors, title/`createdAt`, `policyId`, and `packetId` are public and authenticated; `policyId` is a public identifier bound in AAD, not a key verifier or signature, and not recomputed synchronously at decryption. There is no NOT/veto/time/order/weighted policy, no policy evaluation beyond OR-of-threshold clauses, no hiding of policy structure, and no policy signature/witness/audit log proving which clause unlocked. One human holding enough cards/passkeys for a clause (or enough colluding humans) satisfies that clause; the per-clause duplicate guard (threshold>1) catches repeated cards/identical factor material within that clause but does not prove distinct people; cards may repeat in threshold-1 clauses or across clauses that never co-occur in a threshold>1 clause. Any satisfied clause unlocks — a card-only or low-threshold clause makes that path available by design. v7 is packet-only: no v7 files/batch/migrate/rotate/rotation/re-wrap; `rotate-file` rejects v5/v6. PRFs stay in page memory during UI encryption, exported pages cannot call WebAuthn, and there is no v7 passkey JSON download. v6 quorum files remain UI-less.
+- **No independent audit or formal proof.** Internal tests, review, browser smoke, and release signing are not substitutes. No v5/v6/v7 passkey/PRF handling, v6 quorum file format, v7 Prism Policy construction (including cross-clause share independence), GF(2^8), AAD, export-page, or UI path has been independently audited or formally verified.
 
 ## 11. Roadmap (not implemented)
 
 These are future directions, not current features or commitments:
 
-1. **Independent third-party audit and formal verification**: cryptographic/security review of v5/v6 passkey/PRF handling, v6 quorum file key-material/AAD/header bounds, GF(2^8) sharing, export-page runtime, and UI flows.
+1. **Independent third-party audit and formal verification**: cryptographic/security review of v5/v6/v7 passkey/PRF handling, v6 quorum file key-material/AAD/header bounds, v7 Prism Policy access-structure construction and cross-clause share independence, policyId/AAD binding, GF(2^8) sharing, export-page runtime, and UI flows.
 2. **Workbench UI for v6 quorum streaming files**: a file-mode/quorum UX for creating and decrypting v6 k-of-n files (currently CLI/core only), without exposing PRFs or card codes beyond page memory.
 3. **Liveness / biometric gesture**: a separate presence ceremony with privacy, accessibility, and false-accept/false-reject analysis; not implemented.
 4. **WASM/native Argon2id** for performance and memory-hardness at high parameters.
 5. **Resumable/seekable v5/v6 files**: resumable upload/decryption with authenticated random access.
-6. **v5/v6 rotation/migration**: a deliberate re-wrap or share-replacement ceremony for v5/v6 packets/files without exposing the CEK; today the path is decrypt-and-recreate.
+6. **v5/v6/v7 rotation/migration and re-wrap**: a deliberate re-wrap or share-replacement ceremony for v5/v6 packets/files and v7 policy packets without exposing the CEK; today the path is decrypt-and-recreate. No v7 rotation/re-wrap or v5/v6 file migration exists.
 7. **Attestation policy and authenticator trust**: optional authenticator attestation verification / allow-lists and a documented trust policy; not implemented.
 8. **More authenticator/browser testing**: broader real-device testing of WebAuthn PRF, UV, synced passkeys, cross-browser behavior, and accessibility.
-9. **Batch gates / richer UX**: v4/v5/v6 batch support if ever added, richer multi-party approval UX, and clearer ceremony explanations.
+9. **Batch gates / richer UX**: v4/v5/v6/v7 batch support if ever added, richer multi-party approval UX, and clearer ceremony explanations.
+10. **Policy-aware streaming / v6 file policies**: policy support for v6 files or policy-aware streaming (v7 Prism Policy is packet-only today); no NOT/veto/time/order/weighted policies are planned or implemented.
 
 ## 12. Verification status
 
 - `node --test tests/v5.test.mjs` covers v5 single passkey packet encrypt/decrypt with/without passkey, missing/wrong PRF and 32-byte validation, credentialId mismatch, tamper rejection (gate/passkey descriptor/ciphertext), v5 quorum with mixed passkey/no-passkey shares and any-k subsets, v5 export pages (VM-executed; passkey shares processed locally with a pasted PRF; no secret material embedded), v5 streaming files (header/gate/passkey binding, chunk tamper/truncation/extra data/empty file, single-share enforcement, incremental record APIs), and v5 rejection by batch/migrate/rotate/bare packet arrays.
 - CLI tests cover v5 single/quorum encrypt/decrypt, passkey-file and participant/credential passkey handling, missing/wrong passkey errors, v5 file encrypt/decrypt, missing card/passkey, and `rotate-file` rejecting v5.
-- `node --test tests/v6.test.mjs` covers v6 quorum streaming files: k-of-n any-k decryption (mixed passkey/card-only shares, reordered colors, extra malformed credentials, missing-passkey/wrong-card/insufficient-share errors), header/gate/passkey-descriptor/fileId/record tamper rejection, streaming APIs + single-share convenience + 1-of-3 thresholds, and large 16-share header/structural/aggregate-KDF-budget limits, plus duplicate Prism Card / identical factor rejection for threshold > 1 across v4/v5/v6 quorums. The CLI v6 end-to-end test covers `encrypt-file --format v6` / `decrypt-file --credential-file`, any-k subsets, missing/wrong factors, top-level flag rejections, participant/credential JSON handling, and `rotate-file` rejecting v6. `npm test` passes **79 tests** locally (66 prior base incl. v5 CLI + 7 v5 + 5 v6 core + 1 v6 CLI); verify the current count with `npm test`.
-- Browser smoke covers the v5 single passkey flow end to end (real WebAuthn PRF create+get through a CDP virtual authenticator configured with `hasPrf: true`; v5 packet shape, no plaintext/passphrase/card/PRF leakage into the packet, passkey JSON download, automatic-decrypt prompt, passkey-button decrypt, missing Prism Card rejection, origin mismatch (foreign `rpId`) rejection, hidden passkey controls for v4/v5 card-only packets) and the v5 file passkey flow (v5 single-share header/magic, 3 chunks, passkey JSON download, WebAuthn decrypt, missing card and origin mismatch rejection, and returning to v3 when the v5 gate is unchecked). It also covers **v5 quorum 2-of-3** (passkey checked only on Alice, active card cleared; packet shape/gate v2/no PRF leakage; JSON/HTML export; normal button neutral prompt; Passkey-button decrypt with shares 1+2; card-only shares 2+3 decrypt with 0 PRFs; insufficient-share rejection; Decrypt-panel routing; core-generated v5 quorum without passkey; quorum origin-mismatch rejection). It does not exercise v5 exported HTML pages in a browser (the v5 suite simulates those pages with a pasted PRF) and does not exercise v6 UI (v6 is core/CLI only). `127.0.0.1` fails WebAuthn RP ID validation; use `localhost` or HTTPS. Real-device/browser coverage remains limited.
+- `node --test tests/v6.test.mjs` covers v6 quorum streaming files: k-of-n any-k decryption (mixed passkey/card-only shares, reordered colors, extra malformed credentials, missing-passkey/wrong-card/insufficient-share errors), header/gate/passkey-descriptor/fileId/record tamper rejection, streaming APIs + single-share convenience + 1-of-3 thresholds, and large 16-share header/structural/aggregate-KDF-budget limits, plus duplicate Prism Card / identical factor rejection for threshold > 1 across v4/v5/v6 quorums. The CLI v6 end-to-end test covers `encrypt-file --format v6` / `decrypt-file --credential-file`, any-k subsets, missing/wrong factors, top-level flag rejections, participant/credential JSON handling, and `rotate-file` rejecting v6.
+- `node --test tests/v7.test.mjs` covers **v7 Prism Policy**: any-satisfied-clause encryption/decryption (including a shared human across clauses and 0-PRF card-only decryption), policy validation, per-clause duplicate-factor guards and limits, tamper/AAD binding, the v7 export page VM including XSS, and batch/migrate/rotate/bare-array scope rejection. The CLI v7 end-to-end test covers `encrypt --format v7 --participant-file ... --policy-file ...` / `decrypt --credential-file ...`, any-clause subsets (e.g. 1+2, 1+4, 2+3), missing policy/participant errors, top-level flag rejections, invalid/duplicate policies, JSON/HTML output without secrets, insufficient-share failure, and no-credential v7 error. `npm test` passes **85 tests** locally (66 prior base incl. v5 CLI + 7 v5 + 5 v6 core + 1 v6 CLI + 5 v7 core + 1 v7 CLI); verify the current count with `npm test`.
+- Browser smoke covers the v5 single passkey flow end to end (real WebAuthn PRF create+get through a CDP virtual authenticator configured with `hasPrf: true`; v5 packet shape, no plaintext/passphrase/card/PRF leakage into the packet, passkey JSON download, automatic-decrypt prompt, passkey-button decrypt, missing Prism Card rejection, origin mismatch (foreign `rpId`) rejection, hidden passkey controls for v4/v5 card-only packets) and the v5 file passkey flow (v5 single-share header/magic, 3 chunks, passkey JSON download, WebAuthn decrypt, missing card and origin mismatch rejection, and returning to v3 when the v5 gate is unchecked). It also covers **v5 quorum 2-of-3** (passkey checked only on Alice, active card cleared; packet shape/gate v2/no PRF leakage; JSON/HTML export; normal button neutral prompt; Passkey-button decrypt with shares 1+2; card-only shares 2+3 decrypt with 0 PRFs; insufficient-share rejection; Decrypt-panel routing; core-generated v5 quorum without passkey; quorum origin-mismatch rejection). It covers **v7 Prism Policy** (default+template; invalid policy rejected before WebAuthn with downloads disabled; 4-human 2-clause `board` 2-of-3 OR `chair-legal` 2-of-2 with Alice passkey-only and no active card, +1 credential; JSON/HTML validity and no secrets; passkey-button decrypt with humans 1+2 (1 PRF); pure-card decrypt with humans 2+3 (0 PRF); insufficient shares rejected; no-passkey v7 normal decrypt; Decrypt-panel routing for passkey and single-human v7; replacement v7 packet re-render) and retains v3/v4/v5 regressions with no page errors. The CDP virtual authenticator's resident credentials are capped at 3, so smoke calls `WebAuthn.clearCredentials` between the v7 and v5 file tests. It does not exercise v5/v7 exported HTML pages in a browser (the v5/v7 suites simulate those pages) and does not exercise v6 UI (v6 is core/CLI only). `127.0.0.1` fails WebAuthn RP ID validation; use `localhost` or HTTPS. Real-device/browser coverage remains limited.
 - v5 export pages were measured/documented in tests; see `tests/v5.test.mjs`. No external assets or QR libraries are used.
-- There is **no independent third-party audit** of v5/v6, the passkey/PRF path, the Prism Card, Shamir/GF(2^8) code, v6 quorum file format/header bounds, jsQR/qrcode-generator integration, the UI camera/passkey/quorum paths, or the export-page runtime.
+- There is **no independent third-party audit** of v5/v6/v7, the passkey/PRF path, the Prism Card, Shamir/GF(2^8) code, v6 quorum file format/header bounds, v7 Prism Policy construction/cross-clause independence, jsQR/qrcode-generator integration, the UI camera/passkey/quorum/policy paths, or the export-page runtimes.
 - Release artifacts can be checked with the repository's SHA-256 manifest and Ed25519 tooling (`npm run release:verify`); that verifies artifact integrity/provenance against a trusted public key, not the security of the Human Wall.
 
 ## References
 
-- [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md) — v5/v6 key schedules, domain strings, AAD, passkey descriptor/PRF handling, v5/v6 file formats, v4 unchanged
-- [SCHEMA.md](./SCHEMA.md) — v5 packet and gate v2, passkey descriptor, v5/v6 file headers/framing, CLI v6 JSON, compatibility
-- [THREAT_MODEL.md](./THREAT_MODEL.md) — assumptions, passkey/origin/synced-credential threats, v6 quorum file threats, limits, non-goals
-- [ARCHITECTURE.md](./ARCHITECTURE.md) — modules, CLI/UI/export flows, v5/v6 runtimes
+- [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md) — v5/v6/v7 key schedules, domain strings, AAD, passkey descriptor/PRF handling, v5/v6 file formats, v7 Prism Policy construction, v4 unchanged
+- [SCHEMA.md](./SCHEMA.md) — v5 packet and gate v2, passkey descriptor, v5/v6 file headers/framing, v7 policy definition/packet schema and CLI JSON, compatibility
+- [THREAT_MODEL.md](./THREAT_MODEL.md) — assumptions, passkey/origin/synced-credential threats, v6 quorum file threats, v7 Prism Policy threats, limits, non-goals
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — modules, CLI/UI/export flows, v5/v6/v7 runtimes
 - [USAGE.md](./USAGE.md) — workbench/CLI walkthroughs
 - [FAQ.md](./FAQ.md) — short answers, especially card/quorum/passkey/AI caveats
 - [SECURITY.md](../SECURITY.md) — supported versions, audit status, dependency disclosure
