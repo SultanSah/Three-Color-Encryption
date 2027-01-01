@@ -1,7 +1,7 @@
 interface:
   display_name: "PrismSeal Agent"
-  short_description: "PrismSeal CLI crypto, Prism Cards, and Human Wall v5 tools."
-  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, create Prism Card Human Wall v5 packets/files (with optional passkey PRF and quorum), rotate, migrate, or package tri-color content in this repository."
+  short_description: "PrismSeal CLI: Prism Cards, Human Wall, and v6 quorum files."
+  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, create Prism Card Human Wall v4/v5 packets, v5 single-share files, or v6 k-of-n quorum streaming files (with optional passkey PRF), rotate, migrate, or package tri-color content in this repository."
 
 policy:
   allow_implicit_invocation: true

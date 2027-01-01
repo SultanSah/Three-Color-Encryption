@@ -5,6 +5,7 @@ import {
   FILE_MAGIC_V2_TEXT,
   FILE_MAGIC_V3_TEXT,
   FILE_MAGIC_V5_TEXT,
+  FILE_MAGIC_V6_TEXT,
   MAX_FILE_CHUNKS,
   MAX_FILE_CONTAINER_BYTES,
   MAX_FILE_METADATA_BYTES,
@@ -26,6 +27,7 @@ import {
   encryptBatchText,
   encryptPacket,
   encryptQuorumPacket,
+  encryptQuorumPacketV5,
   extractPacketJsonFromHtml,
   formatTriSkeleton,
   normalizeHex,
@@ -55,6 +57,7 @@ const TEXT_DECODER = new TextDecoder();
 const FILE_MAGIC_V2_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V2_TEXT);
 const FILE_MAGIC_V3_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V3_TEXT);
 const FILE_MAGIC_V5_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V5_TEXT);
+const FILE_MAGIC_V6_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V6_TEXT);
 const FILE_HEADER_PROBE_BYTES =
   Math.max(FILE_MAGIC_V3_BYTES.length, FILE_MAGIC_V5_BYTES.length) + 4 + MAX_FILE_METADATA_BYTES;
 
@@ -79,6 +82,9 @@ const state = {
   quorumEncryptBusy: false,
   quorumDecryptPacket: null,
   quorumDecryptPacketId: "",
+  quorumDecryptVersion: "",
+  quorumDecryptFingerprint: "",
+  quorumDecryptPasskeyShareIndices: [],
   quorumDecryptBusy: false,
   quorumDecryptParseTimer: null,
   cardStream: null,
@@ -206,6 +212,8 @@ const ui = {
   quorumDecryptMeta: $("quorumDecryptMeta"),
   quorumDecryptRows: $("quorumDecryptRows"),
   quorumDecryptBtn: $("quorumDecryptBtn"),
+  quorumPasskeyDecryptBtn: $("quorumPasskeyDecryptBtn"),
+  quorumPasskeyDecryptNote: $("quorumPasskeyDecryptNote"),
   quorumDecryptStatus: $("quorumDecryptStatus"),
   quorumDecryptOutput: $("quorumDecryptOutput")
 };
@@ -355,8 +363,8 @@ function getActiveModeText() {
       badge: "v3 Batch Run",
       title: prefix,
       summary: count > 0
-        ? "Batch mode has detected " + count + " item(s). Batch stays on v3: every packet and the batch MAC share the same tri-color key set, passphrase mode, and KDF. v4 human-gate packets cannot enter batch envelopes."
-        : "Batch mode treats each non-empty line as one item. v3 envelopes hold up to 20 packets with a shared KDF and passphrase mode; v4 human-gate packets stay single artifacts."
+        ? "Batch mode has detected " + count + " item(s). Batch stays on v3: every packet and the batch MAC share the same tri-color key set, passphrase mode, and KDF. v4/v5 human-gate packets cannot enter batch envelopes."
+        : "Batch mode treats each non-empty line as one item. v3 envelopes hold up to 20 packets with a shared KDF and passphrase mode; v4/v5 human-gate packets stay single artifacts."
     };
   }
 
@@ -364,7 +372,7 @@ function getActiveModeText() {
     return {
       badge: "Decrypt Check",
       title: "Restore with the original tri-color key",
-      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, v4 single-card packets, and v5 human-gate packets (card-only or WebAuthn passkey PRF). v5 passkey packets use the explicit passkey verification button; v4 quorum packets are routed to the Human Wall panel, while v5 quorum packets are CLI/exported-page only."
+      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, v4/v5 single-card packets, and v5 human-gate packets (card-only or WebAuthn passkey PRF). v5 passkey packets use the explicit passkey verification button; v4 and v5 k-of-n quorum packets are routed to the Human Wall panel, where v5 passkey-required shares are unlocked with the quorum Passkey PRF button."
     };
   }
 
@@ -388,7 +396,7 @@ function getActiveModeText() {
     return {
       badge: "Migrate / Rotate",
       title: "Upgrade old packets or rotate the tri-color key",
-      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed. v4 human-gate packets are not supported by migrate/rotate."
+      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed. v4/v5 human-gate packets are not supported by migrate/rotate."
     };
   }
 
@@ -397,8 +405,8 @@ function getActiveModeText() {
       badge: "v4/v5 Human Wall",
       title: "Prism Card · Passkey PRF · k-of-n Quorum",
       summary: state.activeCard
-        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4/v5 single-card packets bind this offline card; v5 can add a WebAuthn passkey PRF factor in the Single and File panels. A k-of-n quorum needs any k complete human share rows. Card codes stay in page memory only."
-        : "Generate or import an offline Prism Card to seal a v4/v5 single-card packet or a v5 passkey file, or build a k-of-n human quorum. Ordinary single, batch and rotate flows keep using v3."
+        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4/v5 single-card packets bind this offline card; v5 can add a WebAuthn passkey PRF factor in the Single and File panels. A k-of-n quorum needs any k complete human share rows; v5 quorum packets can bind a fresh WebAuthn passkey PRF to each selected participant. Card codes stay in page memory only."
+        : "Generate or import an offline Prism Card to seal a v4/v5 single-card packet or a v5 passkey file, or build a v4/v5 k-of-n human quorum (v5 with optional per-participant WebAuthn passkey PRF). Ordinary single, batch and rotate flows keep using v3."
     };
   }
 
@@ -1261,6 +1269,11 @@ async function handleFileDecrypt() {
     const probe = new Uint8Array(
       await file.slice(0, Math.min(file.size, FILE_HEADER_PROBE_BYTES)).arrayBuffer()
     );
+    if (hasMagicPrefix(probe, FILE_MAGIC_V6_BYTES)) {
+      throw new Error(
+        "v6 quorum streaming files are currently supported via the CLI/core (`encrypt-file --format v6` / `decrypt-file --credential-file`); browser v6 quorum-file support is not available in this release."
+      );
+    }
     if (hasMagicPrefix(probe, FILE_MAGIC_V5_BYTES)) {
       await decryptStreamingV5(file, probe);
     } else if (hasMagicPrefix(probe, FILE_MAGIC_V3_BYTES)) {
@@ -1428,10 +1441,12 @@ function describePasskeyDecryptState(info) {
     const passkeyCount = info.passkeyShares ? info.passkeyShares.length : 0;
     const note =
       "v5 multi-human quorum packet (" + info.threshold + " of " + info.total + " shares required" +
-      (passkeyCount > 0 ? ", " + passkeyCount + " passkey share(s)" : "") +
-      "). This page's quorum decrypt section only renders v4 share rows. Decrypt v5 quorum packets with the CLI " +
-      "(repeated --credential-file JSON files; put a passkey or passkeyFile inside each participant's credential " +
-      "object for passkey shares) or with the exported v5 HTML page (paste each share's PRF output manually).";
+      (passkeyCount > 0 ? ", " + passkeyCount + " passkey share(s)" : ", no passkey shares") +
+      "). Use the Human Wall panel's quorum decrypt section: paste it there or click「执行解密」to route it, " +
+      "fill at least " + info.threshold + " complete share rows, and click " +
+      (passkeyCount > 0
+        ? "「使用 Passkey PRF 验证并解密」(it requests passkey PRFs only for filled passkey rows)."
+        : "「用人类份额解密」.");
     return { showButton: false, note, noteDanger: false };
   }
   return { showButton: false, note: "", noteDanger: false };
@@ -1511,7 +1526,19 @@ async function handleDecrypt() {
     return;
   }
   if (probe.kind === "v5-quorum") {
-    setStatus(ui.decryptStatus, describePasskeyDecryptState(probe).note, "danger");
+    setQuorumDecryptSource(ui.decryptInput.value);
+    const passkeyCount = probe.passkeyShares ? probe.passkeyShares.length : 0;
+    setStatus(
+      ui.decryptStatus,
+      "This is a v5 multi-human quorum packet (" + probe.threshold + " of " + probe.total +
+        " shares required" + (passkeyCount > 0 ? ", " + passkeyCount + " passkey share(s)" : "") +
+        "). It was loaded into the Human Wall panel's quorum decrypt section; fill at least " +
+        probe.threshold + " complete share rows there" +
+        (passkeyCount > 0
+          ? " and use「使用 Passkey PRF 验证并解密」— it requests passkey PRFs only for filled passkey rows."
+          : " and click「用人类份额解密」."),
+      "danger"
+    );
     return;
   }
 
@@ -2313,7 +2340,7 @@ function handleCardClear() {
   );
 }
 
-/* ---------- v4 Human Wall: k-of-n quorum encrypt ---------- */
+/* ---------- v4/v5 Human Wall: k-of-n quorum encrypt ---------- */
 
 function createQuorumParticipantRow() {
   const row = document.createElement("section");
@@ -2341,7 +2368,11 @@ function createQuorumParticipantRow() {
     <div class="field">
       <label>Prism Card 代码</label>
       <input type="text" class="quorum-card-code" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="参与者 Prism Card 代码" autocomplete="off" spellcheck="false">
-    </div>`;
+    </div>
+    <label class="check-row quorum-passkey-check">
+      <input type="checkbox" class="quorum-participant-passkey" aria-label="参与者 Passkey PRF 用户验证（v5）">
+      <span>Passkey PRF 用户验证（v5）</span>
+    </label>`;
   row.querySelector(".quorum-remove-participant").addEventListener("click", () => {
     row.remove();
     refreshQuorumRowNumbers();
@@ -2365,7 +2396,7 @@ function refreshQuorumRowNumbers() {
   }
   value = Math.max(1, Math.min(count, value));
   ui.quorumThreshold.value = String(value);
-  ui.quorumAddParticipantBtn.disabled = rows.length >= QUORUM_MAX_PARTICIPANTS;
+  ui.quorumAddParticipantBtn.disabled = state.quorumEncryptBusy || rows.length >= QUORUM_MAX_PARTICIPANTS;
 }
 
 function handleQuorumAddParticipant() {
@@ -2387,7 +2418,9 @@ function collectQuorumParticipants() {
     const colors = [...row.querySelectorAll(".quorum-color")].map((input) => input.value.trim());
     const passphrase = row.querySelector(".quorum-passphrase").value;
     const cardCode = row.querySelector(".quorum-card-code").value.trim();
-    const isEmpty = !label && colors.every((value) => !value) && !passphrase && !cardCode;
+    const passkeyCheckbox = row.querySelector(".quorum-participant-passkey");
+    const wantsPasskey = Boolean(passkeyCheckbox && passkeyCheckbox.checked);
+    const isEmpty = !label && colors.every((value) => !value) && !passphrase && !cardCode && !wantsPasskey;
     if (isEmpty) {
       continue;
     }
@@ -2403,7 +2436,8 @@ function collectQuorumParticipants() {
       label: label || undefined,
       colors,
       passphrase,
-      cardCode
+      cardCode,
+      wantsPasskey
     });
   }
   return participants;
@@ -2413,7 +2447,6 @@ async function handleQuorumEncrypt() {
   if (state.quorumEncryptBusy) {
     return;
   }
-  setStatus(ui.quorumStatus, "Encrypting v4 k-of-n quorum packet...", "");
   try {
     const participants = collectQuorumParticipants();
     if (participants.length < 2) {
@@ -2425,17 +2458,59 @@ async function handleQuorumEncrypt() {
     if (!Number.isInteger(threshold) || threshold < 1 || threshold > participants.length) {
       throw new Error(
         "Threshold must be an integer between 1 and " + participants.length +
-          " (complete participants: " + participants.length + ")."
+        " (complete participants: " + participants.length + ")."
       );
     }
+    const passkeyParticipants = participants.filter((participant) => participant.wantsPasskey);
+    const useV5 = passkeyParticipants.length > 0;
     state.quorumEncryptBusy = true;
     ui.quorumRunBtn.disabled = true;
-    const packet = await encryptQuorumPacket(
-      ui.quorumPlain.value,
-      ui.quorumTitle.value,
-      participants,
-      { threshold, kdf: getKdf() }
-    );
+    ui.quorumAddParticipantBtn.disabled = true;
+    let packet;
+    if (!useV5) {
+      setStatus(ui.quorumStatus, "Encrypting v4 k-of-n quorum packet...", "");
+      packet = await encryptQuorumPacket(
+        ui.quorumPlain.value,
+        ui.quorumTitle.value,
+        participants.map(({ wantsPasskey, ...participant }) => participant),
+        { threshold, kdf: getKdf() }
+      );
+    } else {
+      const totalPasskeys = passkeyParticipants.length;
+      let acquiredCount = 0;
+      for (const [index, participant] of participants.entries()) {
+        if (!participant.wantsPasskey) {
+          continue;
+        }
+        const who = "participant " + (index + 1) + (participant.label ? " (" + participant.label + ")" : "");
+        setStatus(
+          ui.quorumStatus,
+          "Waiting for WebAuthn passkey PRF user verification (create + get) for " + who + " — " +
+            (acquiredCount + 1) + " / " + totalPasskeys + " passkey(s). Approve each prompt in order...",
+          ""
+        );
+        try {
+          participant.passkey = await createPasskeyPrf();
+        } catch (error) {
+          throw new Error(
+            "Participant " + (index + 1) + (participant.label ? " (" + participant.label + ")" : "") +
+              " passkey setup failed: " + error.message
+          );
+        }
+        acquiredCount += 1;
+      }
+      setStatus(
+        ui.quorumStatus,
+        "Passkey PRF acquired for " + totalPasskeys + " participant(s); encrypting v5 k-of-n quorum packet...",
+        ""
+      );
+      packet = await encryptQuorumPacketV5(
+        ui.quorumPlain.value,
+        ui.quorumTitle.value,
+        participants.map(({ wantsPasskey, ...participant }) => participant),
+        { threshold, kdf: getKdf() }
+      );
+    }
     state.latestQuorumPacket = packet;
     const jsonText = JSON.stringify(packet, null, 2);
     ui.quorumOutput.value = jsonText;
@@ -2445,18 +2520,35 @@ async function handleQuorumEncrypt() {
     const gate = packet.gate;
     const labels = gate.shares.map((share) => share.label).join(", ");
     const sampleKdf = gate.shares[0] && gate.shares[0].kdf ? gate.shares[0].kdf.name : "";
-    setStatus(
-      ui.quorumStatus,
-      "v4 human-wall quorum packet generated: " + gate.threshold + " of " + gate.total +
-        " shares required · labels: " + labels + " · " + describeKdf(sampleKdf) +
-        ". Any " + gate.threshold + " complete human share rows can clear the gate.",
-      "success"
-    );
+    if (packet.version === "tri-color-cipher/v5") {
+      const passkeyShares = gate.shares.filter((share) => share && share.passkey);
+      const passkeyLabels = passkeyShares.map((share) => share.label).join(", ");
+      const rpIds = [...new Set(passkeyShares.map((share) => share.passkey.rpId))].join(", ");
+      setStatus(
+        ui.quorumStatus,
+        "v5 human-wall quorum packet generated: " + gate.threshold + " of " + gate.total +
+          " shares required · labels: " + labels + " · " + describeKdf(sampleKdf) +
+          " · passkey PRF required for " + passkeyShares.length + " of " + gate.total +
+          " share(s) (" + passkeyLabels + ") · rpId " + rpIds +
+          ". Any " + gate.threshold +
+          " complete human share rows can clear the gate; passkey PRF is requested only for filled passkey shares.",
+        "success"
+      );
+    } else {
+      setStatus(
+        ui.quorumStatus,
+        "v4 human-wall quorum packet generated: " + gate.threshold + " of " + gate.total +
+          " shares required · labels: " + labels + " · " + describeKdf(sampleKdf) +
+          ". Any " + gate.threshold + " complete human share rows can clear the gate.",
+        "success"
+      );
+    }
   } catch (error) {
     setStatus(ui.quorumStatus, "Quorum encryption failed: " + error.message, "danger");
   } finally {
     state.quorumEncryptBusy = false;
     ui.quorumRunBtn.disabled = false;
+    refreshQuorumRowNumbers();
   }
 }
 
@@ -2480,27 +2572,99 @@ function handleQuorumDownloadHtml() {
     return;
   }
   try {
-    const html = buildExportPage(state.latestQuorumPacket);
-    const filename = sanitizeFilename(state.latestQuorumPacket.title, "prismseal-quorum") + ".html";
+    const packet = state.latestQuorumPacket;
+    const html = buildExportPage(packet);
+    const filename = sanitizeFilename(packet.title, "prismseal-quorum") + ".html";
     triggerDownload(filename, html, "text/html;charset=utf-8");
-    setStatus(
-      ui.quorumStatus,
-      "Standalone v4 Human Wall HTML page exported (" + filename +
-        "). It renders one share row per human; share colors, passphrases and Prism Card codes are never embedded in the page.",
-      "success"
-    );
+    if (packet.version === "tri-color-cipher/v5") {
+      const passkeyShares = packet.gate.shares.filter((share) => share && share.passkey);
+      setStatus(
+        ui.quorumStatus,
+        "Standalone v5 Human Wall HTML page exported (" + filename +
+          "). It renders one share row per human; share colors, passphrases, Prism Card codes and PRF outputs are never embedded in the page." +
+          (passkeyShares.length > 0
+            ? " This v5 quorum packet has " + passkeyShares.length +
+              " passkey share(s): the exported page cannot call WebAuthn (passkeys are origin-bound), so obtain each PRF output on the matching origin and paste it into the share row manually."
+            : " This v5 quorum packet has no passkey shares."),
+        "success"
+      );
+    } else {
+      setStatus(
+        ui.quorumStatus,
+        "Standalone v4 Human Wall HTML page exported (" + filename +
+          "). It renders one share row per human; share colors, passphrases and Prism Card codes are never embedded in the page.",
+        "success"
+      );
+    }
   } catch (error) {
     setStatus(ui.quorumStatus, "HTML export failed: " + error.message, "danger");
   }
 }
 
-/* ---------- v4 Human Wall: k-of-n quorum decrypt ---------- */
+/* ---------- v4/v5 Human Wall: k-of-n quorum decrypt ---------- */
+
+function isSupportedQuorumPacket(packet) {
+  return Boolean(
+    packet && typeof packet === "object" &&
+    (packet.version === "tri-color-cipher/v4" || packet.version === "tri-color-cipher/v5") &&
+    packet.gate && packet.gate.total > 1
+  );
+}
+
+function getQuorumPasskeyShares(packet) {
+  if (
+    !packet ||
+    packet.version !== "tri-color-cipher/v5" ||
+    !packet.gate ||
+    !Array.isArray(packet.gate.shares)
+  ) {
+    return [];
+  }
+  return packet.gate.shares.filter((share) => share && share.passkey);
+}
+
+function syncQuorumDecryptButtons() {
+  const packet = state.quorumDecryptPacket;
+  const loaded = isSupportedQuorumPacket(packet);
+  const passkeyShares = getQuorumPasskeyShares(packet);
+  const hasPasskeyShares = passkeyShares.length > 0;
+  ui.quorumDecryptBtn.disabled = !loaded || state.quorumDecryptBusy;
+  if (ui.quorumPasskeyDecryptBtn) {
+    ui.quorumPasskeyDecryptBtn.classList.toggle("hidden", !hasPasskeyShares);
+    ui.quorumPasskeyDecryptBtn.disabled = !hasPasskeyShares || state.quorumDecryptBusy;
+  }
+  if (ui.quorumPasskeyDecryptNote) {
+    ui.quorumPasskeyDecryptNote.classList.toggle("hidden", !hasPasskeyShares);
+    if (hasPasskeyShares) {
+      const rpIds = [...new Set(
+        passkeyShares.map((share) => share.passkey && share.passkey.rpId).filter(Boolean)
+      )];
+      const mismatched = rpIds.filter((rpId) => rpId !== location.hostname);
+      const labels = passkeyShares.map((share) => share.label).join(", ");
+      ui.quorumPasskeyDecryptNote.classList.toggle("is-danger", mismatched.length > 0);
+      ui.quorumPasskeyDecryptNote.textContent =
+        "v5 含 Passkey 份额（" + labels + "，rpId " + (rpIds.join(", ") || "(unknown)") + "）。点击" +
+        "「使用 Passkey PRF 验证并解密」时只会为已填写的 Passkey 行逐个请求 WebAuthn 验证；已填写的非 Passkey 行无需 PRF，" +
+        "任意 k 份有效份额即可解密（只用非 Passkey 行满足阈值时不会触发 WebAuthn）。" +
+        (mismatched.length > 0
+          ? " 注意：当前页面来源为 " + location.hostname + "，与 rpId " + mismatched.join(", ") +
+            " 不一致；填写这些份额时需在匹配来源打开本页。"
+          : "");
+    } else {
+      ui.quorumPasskeyDecryptNote.classList.remove("is-danger");
+      ui.quorumPasskeyDecryptNote.textContent = "";
+    }
+  }
+}
 
 function clearQuorumDecryptRows(message, tone = "") {
   ui.quorumDecryptRows.innerHTML = "";
   state.quorumDecryptPacket = null;
   state.quorumDecryptPacketId = "";
-  ui.quorumDecryptBtn.disabled = true;
+  state.quorumDecryptVersion = "";
+  state.quorumDecryptFingerprint = "";
+  state.quorumDecryptPasskeyShareIndices = [];
+  syncQuorumDecryptButtons();
   if (message !== undefined) {
     setStatus(ui.quorumDecryptMeta, message, tone);
   }
@@ -2513,11 +2677,26 @@ function renderQuorumDecryptRows(packet) {
     const row = document.createElement("section");
     row.className = "share-row quorum-decrypt-row";
     row.dataset.shareIndex = String(share.index);
+    const sharePasskey =
+      share.passkey && typeof share.passkey === "object" ? share.passkey : null;
+    if (sharePasskey) {
+      row.classList.add("quorum-passkey-share");
+      row.dataset.passkeyRequired = "true";
+    } else if (packet.version === "tri-color-cipher/v5") {
+      row.dataset.passkeyRequired = "false";
+    }
+    const originMismatch = Boolean(sharePasskey && sharePasskey.rpId !== location.hostname);
+    const passkeyMeta = sharePasskey
+      ? " · 需要 Passkey PRF"
+      : (packet.version === "tri-color-cipher/v5" ? " · 无需 Passkey" : "");
+    const passkeyNote = sharePasskey
+      ? `<p class="field-note passkey-note quorum-share-passkey-note${originMismatch ? " is-danger" : ""}">需要 Passkey PRF 用户验证：credentialId <code>${escapeHtmlText(String(sharePasskey.credentialId || ""))}</code> · rpId <code>${escapeHtmlText(String(sharePasskey.rpId || ""))}</code>。${originMismatch ? "来源不匹配：当前页面来源为 " + escapeHtmlText(location.hostname) + "，WebAuthn 凭据与来源绑定，请切换到 rpId 对应来源再验证。" : "仅在填写本行并参与解密时才需要该 Passkey。"}</p>`
+      : "";
     row.innerHTML = `
       <div class="share-head">
         <div>
           <strong>${escapeHtmlText(share.label)}</strong>
-          <span class="share-head-meta">份额 ${escapeHtmlText(String(share.index))} / ${escapeHtmlText(String(gate.total))} · ${share.hasPassphrase ? "需要口令" : "无需口令"}</span>
+          <span class="share-head-meta">份额 ${escapeHtmlText(String(share.index))} / ${escapeHtmlText(String(gate.total))} · ${share.hasPassphrase ? "需要口令" : "无需口令"}${passkeyMeta}</span>
         </div>
         <button type="button" class="ghost-button quorum-fill-current-card">填入当前卡</button>
       </div>
@@ -2533,7 +2712,8 @@ function renderQuorumDecryptRows(packet) {
       <div class="field">
         <label>Prism Card 代码</label>
         <input type="text" class="quorum-share-card" aria-label="份额 ${escapeHtmlText(String(share.index))} Prism Card 代码" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
-      </div>`;
+      </div>
+      ${passkeyNote}`;
     row.querySelector(".quorum-fill-current-card").addEventListener("click", () => {
       if (!state.activeCard) {
         setStatus(
@@ -2557,7 +2737,7 @@ function renderQuorumDecryptRows(packet) {
 function prepareQuorumDecryptSource(rawText, options = {}) {
   const raw = String(rawText ?? "").trim();
   if (!raw) {
-    clearQuorumDecryptRows("Waiting for a v4 multi-human quorum packet (JSON or exported HTML).", "");
+    clearQuorumDecryptRows("Waiting for a v4/v5 multi-human quorum packet (JSON or exported HTML).", "");
     return false;
   }
   let parsed;
@@ -2573,18 +2753,21 @@ function prepareQuorumDecryptSource(rawText, options = {}) {
       parsed.version.indexOf("tri-color-cipher-batch") === 0)
   ) {
     clearQuorumDecryptRows(
-      "This block only decrypts v4 k-of-n quorum packets. Batch/single v1-v3 packets belong in the Decrypt panel.",
+      "This block only decrypts v4/v5 k-of-n quorum packets. Batch/single v1-v3 packets belong in the Decrypt panel.",
       "danger"
     );
     return false;
   }
-  if (!parsed || typeof parsed !== "object" || parsed.version !== "tri-color-cipher/v4") {
+  if (
+    !parsed || typeof parsed !== "object" ||
+    (parsed.version !== "tri-color-cipher/v4" && parsed.version !== "tri-color-cipher/v5")
+  ) {
     const versionText = parsed && typeof parsed === "object" && parsed.version
       ? String(parsed.version)
       : "unknown format";
     clearQuorumDecryptRows(
-      "This block only decrypts v4 k-of-n quorum packets (got " + versionText +
-        "). Use the Decrypt panel for v1/v2/v3 packets.",
+      "This block only decrypts v4/v5 k-of-n quorum packets (got " + versionText +
+        "). Use the Decrypt panel for v1/v2/v3 packets and single-card v4/v5 packets.",
       "danger"
     );
     return false;
@@ -2597,35 +2780,82 @@ function prepareQuorumDecryptSource(rawText, options = {}) {
     return false;
   }
   const gate = safePacket.gate;
+  const isV5 = safePacket.version === "tri-color-cipher/v5";
   if (gate.total <= 1) {
-    clearQuorumDecryptRows(
-      "This is a v4 single-card (1-of-1) packet. Decrypt it in the Decrypt panel with its Prism Card loaded above.",
-      ""
-    );
+    if (isV5) {
+      const singleShare = gate.shares[0] || {};
+      clearQuorumDecryptRows(
+        "This is a v5 single-card (1-of-1) packet. Decrypt it in the Decrypt panel with its Prism Card loaded above" +
+          (singleShare.passkey && typeof singleShare.passkey === "object"
+            ? "; v5 passkey packets use「使用 Passkey 验证并解密」there."
+            : "."),
+        ""
+      );
+    } else {
+      clearQuorumDecryptRows(
+        "This is a v4 single-card (1-of-1) packet. Decrypt it in the Decrypt panel with its Prism Card loaded above.",
+        ""
+      );
+    }
     return false;
   }
-  const samePacket = state.quorumDecryptPacketId === safePacket.packetId &&
+  // Include the full validated gate in the fingerprint so a replacement packet
+  // that reuses the public packetId/version/total cannot leave stale passkey
+  // labels or credential metadata in the rendered rows.
+  const fingerprint = JSON.stringify([safePacket.version, safePacket.packetId, gate]);
+  const samePacket = state.quorumDecryptFingerprint === fingerprint &&
     ui.quorumDecryptRows.children.length === gate.total;
   state.quorumDecryptPacket = safePacket;
   state.quorumDecryptPacketId = safePacket.packetId;
+  state.quorumDecryptVersion = safePacket.version;
+  state.quorumDecryptFingerprint = fingerprint;
+  const passkeyShares = getQuorumPasskeyShares(safePacket);
+  state.quorumDecryptPasskeyShareIndices = passkeyShares.map((share) => share.index);
   if (!samePacket) {
     renderQuorumDecryptRows(safePacket);
   }
-  ui.quorumDecryptBtn.disabled = false;
+  syncQuorumDecryptButtons();
   const labels = gate.shares.map((share) => share.label).join(", ");
-  setStatus(
-    ui.quorumDecryptMeta,
-    "Parsed v4 human-wall packet: " + gate.threshold + " of " + gate.total +
-      " shares required · title: " + safePacket.title + " · labels: " + labels +
-      ". Fill at least " + gate.threshold + " complete share row(s) below.",
-    "success"
-  );
-  if (!options.silent) {
+  if (isV5) {
+    const passkeyLabels = passkeyShares.map((share) => share.label).join(", ");
     setStatus(
-      ui.quorumDecryptStatus,
-      "Packet parsed. Enter at least " + gate.threshold + " complete share rows and click the decrypt button.",
-      ""
+      ui.quorumDecryptMeta,
+      "Parsed v5 human-wall quorum packet: " + gate.threshold + " of " + gate.total +
+        " shares required · title: " + safePacket.title + " · labels: " + labels +
+        (passkeyShares.length > 0
+          ? " · passkey PRF required for " + passkeyShares.length + " share(s) (" + passkeyLabels + ")"
+          : " · no passkey shares") +
+        ". Fill at least " + gate.threshold + " complete share row(s) below" +
+        (passkeyShares.length > 0
+          ? "; any " + gate.threshold + " valid shares suffice, and passkey PRF is requested only for filled passkey rows."
+          : "; click「用人类份额解密」to clear the gate."),
+      "success"
     );
+  } else {
+    setStatus(
+      ui.quorumDecryptMeta,
+      "Parsed v4 human-wall packet: " + gate.threshold + " of " + gate.total +
+        " shares required · title: " + safePacket.title + " · labels: " + labels +
+        ". Fill at least " + gate.threshold + " complete share row(s) below.",
+      "success"
+    );
+  }
+  if (!options.silent) {
+    if (isV5 && passkeyShares.length > 0) {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "Packet parsed. Enter at least " + gate.threshold +
+          " complete share rows, then click「使用 Passkey PRF 验证并解密」(it only requests PRFs for filled passkey rows); any " +
+          gate.threshold + " valid shares — including non-passkey rows alone — can clear the gate.",
+        ""
+      );
+    } else {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "Packet parsed. Enter at least " + gate.threshold + " complete share rows and click the decrypt button.",
+        ""
+      );
+    }
   }
   return true;
 }
@@ -2665,53 +2895,165 @@ async function handleQuorumDecryptFile(event) {
   }
 }
 
-async function handleQuorumDecrypt() {
+function collectQuorumDecryptCredentials(packet) {
+  const rows = [...ui.quorumDecryptRows.querySelectorAll("[data-share-index]")];
+  const credentials = [];
+  const passkeyRows = [];
+  for (const row of rows) {
+    const shareIndex = Number(row.dataset.shareIndex);
+    const colors = [...row.querySelectorAll(".quorum-share-color")].map((input) => input.value.trim());
+    if (!colors.every(Boolean)) {
+      continue;
+    }
+    const credential = {
+      colors,
+      passphrase: row.querySelector(".quorum-share-passphrase").value,
+      cardCode: row.querySelector(".quorum-share-card").value.trim(),
+      shareIndex
+    };
+    credentials.push(credential);
+    const share = packet.gate.shares.find((item) => item.index === shareIndex);
+    if (packet.version === "tri-color-cipher/v5" && share && share.passkey) {
+      passkeyRows.push({ credential, share });
+    }
+  }
+  return { credentials, passkeyRows };
+}
+
+async function runQuorumDecrypt(usePasskey) {
   if (state.quorumDecryptBusy) {
     return;
   }
   ui.quorumDecryptOutput.value = "";
-  setStatus(ui.quorumDecryptStatus, "Verifying human shares and clearing the human gate...", "");
+  const packet = state.quorumDecryptPacket;
+  if (!isSupportedQuorumPacket(packet)) {
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet first.",
+      "danger"
+    );
+    return;
+  }
+  state.quorumDecryptBusy = true;
+  syncQuorumDecryptButtons();
   try {
-    const packet = state.quorumDecryptPacket;
-    if (!packet || packet.version !== "tri-color-cipher/v4" || !packet.gate || packet.gate.total <= 1) {
-      throw new Error("Paste or import a v4 multi-human quorum packet first.");
-    }
-    const rows = [...ui.quorumDecryptRows.querySelectorAll("[data-share-index]")];
-    const credentials = [];
-    for (const row of rows) {
-      const shareIndex = Number(row.dataset.shareIndex);
-      const colors = [...row.querySelectorAll(".quorum-share-color")].map((input) => input.value.trim());
-      if (!colors.every(Boolean)) {
-        continue;
-      }
-      credentials.push({
-        colors,
-        passphrase: row.querySelector(".quorum-share-passphrase").value,
-        cardCode: row.querySelector(".quorum-share-card").value.trim(),
-        shareIndex
-      });
-    }
+    setStatus(ui.quorumDecryptStatus, "Verifying human shares and clearing the human gate...", "");
+    const { credentials, passkeyRows } = collectQuorumDecryptCredentials(packet);
     if (credentials.length === 0) {
       throw new Error(
         "Enter all three colors for at least one human share row (passphrase and Prism Card code are also required when the share uses them)."
       );
     }
-    state.quorumDecryptBusy = true;
-    ui.quorumDecryptBtn.disabled = true;
-    const result = await decryptCollection(packet, null, { credentials });
-    ui.quorumDecryptOutput.value = result.formatted;
+    let verifiedPasskeys = 0;
+    if (usePasskey && passkeyRows.length > 0) {
+      for (const [index, entry] of passkeyRows.entries()) {
+        const label = entry.share.label ? " (" + entry.share.label + ")" : "";
+        setStatus(
+          ui.quorumDecryptStatus,
+          "Waiting for WebAuthn passkey PRF user verification for share " +
+            entry.credential.shareIndex + label + " — " + (index + 1) + " / " +
+            passkeyRows.length + " filled passkey row(s)...",
+          ""
+        );
+        try {
+          const acquired = await acquirePasskeyPrf(entry.share.passkey);
+          entry.credential.passkey = {
+            prf: acquired.prf,
+            credentialId: acquired.credentialId
+          };
+        } catch (error) {
+          throw new Error(
+            "Share " + entry.credential.shareIndex + label + " passkey verification failed: " + error.message
+          );
+        }
+        verifiedPasskeys += 1;
+      }
+    }
     setStatus(
       ui.quorumDecryptStatus,
-      "Human gate cleared. v4 quorum packet decrypted (" + packet.gate.threshold + " of " +
-        packet.gate.total + " required; " + credentials.length + " share row(s) submitted).",
-      "success"
+      verifiedPasskeys > 0
+        ? "Passkey PRF verified for " + verifiedPasskeys + " filled share row(s); decrypting v5 quorum packet..."
+        : "Verifying human shares and clearing the human gate...",
+      ""
     );
+    const result = await decryptCollection(packet, null, { credentials });
+    ui.quorumDecryptOutput.value = result.formatted;
+    const gate = packet.gate;
+    if (packet.version === "tri-color-cipher/v5") {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "Human gate cleared. v5 quorum packet decrypted (" + gate.threshold + " of " + gate.total +
+          " required; " + credentials.length + " share row(s) submitted; " + verifiedPasskeys +
+          " passkey PRF verified).",
+        "success"
+      );
+    } else {
+      setStatus(
+        ui.quorumDecryptStatus,
+        "Human gate cleared. v4 quorum packet decrypted (" + gate.threshold + " of " +
+          gate.total + " required; " + credentials.length + " share row(s) submitted).",
+        "success"
+      );
+    }
   } catch (error) {
     setStatus(ui.quorumDecryptStatus, "Decrypt failed: " + error.message, "danger");
   } finally {
     state.quorumDecryptBusy = false;
-    ui.quorumDecryptBtn.disabled = !state.quorumDecryptPacket;
+    syncQuorumDecryptButtons();
   }
+}
+
+async function handleQuorumDecrypt() {
+  if (state.quorumDecryptBusy) {
+    return;
+  }
+  const packet = state.quorumDecryptPacket;
+  if (!isSupportedQuorumPacket(packet)) {
+    ui.quorumDecryptOutput.value = "";
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet first.",
+      "danger"
+    );
+    return;
+  }
+  if (packet.version === "tri-color-cipher/v5" && getQuorumPasskeyShares(packet).length > 0) {
+    ui.quorumDecryptOutput.value = "";
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Passkey verification available: this v5 quorum packet has passkey-protected share(s). Click「使用 Passkey PRF 验证并解密」" +
+        "to run WebAuthn user verification for the filled passkey rows only; any " + packet.gate.threshold +
+        " valid shares suffice, and non-passkey rows alone can clear the gate when they meet the threshold. Nothing was decrypted by this click.",
+      ""
+    );
+    return;
+  }
+  await runQuorumDecrypt(false);
+}
+
+async function handleQuorumPasskeyDecrypt() {
+  if (state.quorumDecryptBusy) {
+    return;
+  }
+  const packet = state.quorumDecryptPacket;
+  if (!isSupportedQuorumPacket(packet)) {
+    ui.quorumDecryptOutput.value = "";
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Decrypt failed: paste or import a v4/v5 multi-human quorum packet first.",
+      "danger"
+    );
+    return;
+  }
+  if (packet.version !== "tri-color-cipher/v5" || getQuorumPasskeyShares(packet).length === 0) {
+    setStatus(
+      ui.quorumDecryptStatus,
+      "This loaded quorum packet has no passkey-protected shares. Use「用人类份额解密」.",
+      "danger"
+    );
+    return;
+  }
+  await runQuorumDecrypt(true);
 }
 
 function syncSingleHumanGateUi() {
@@ -2761,6 +3103,7 @@ function initHumanPanel() {
   syncSingleHumanGateUi();
   syncFileHumanGateUi();
   syncPasskeyDownloadButtons();
+  syncQuorumDecryptButtons();
   refreshDecryptPasskeyState();
 }
 
@@ -2982,6 +3325,9 @@ function bindEvents() {
   });
   ui.quorumDecryptFile.addEventListener("change", handleQuorumDecryptFile);
   ui.quorumDecryptBtn.addEventListener("click", handleQuorumDecrypt);
+  if (ui.quorumPasskeyDecryptBtn) {
+    ui.quorumPasskeyDecryptBtn.addEventListener("click", handleQuorumPasskeyDecrypt);
+  }
 
   window.addEventListener("pagehide", () => {
     stopCardStream();

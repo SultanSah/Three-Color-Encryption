@@ -774,6 +774,7 @@ code {
 }
 
 .quorum-decrypt-action {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   margin: 12px 0;
 }
 
@@ -787,6 +788,29 @@ code {
 
 .single-human-note {
   margin: -6px 0 14px;
+}
+
+.quorum-passkey-hint {
+  margin: 0 0 14px;
+}
+
+.quorum-passkey-check {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+}
+
+.share-row .quorum-share-passkey-note {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  border-left-width: 2px;
+  overflow-wrap: anywhere;
+}
+
+.quorum-passkey-decrypt {
+  width: 100%;
 }
 
 /* v5 Human Wall 2.0: WebAuthn passkey PRF */

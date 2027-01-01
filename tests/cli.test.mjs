@@ -1367,3 +1367,227 @@ test("CLI v5 passkey packets, quorum, and streaming v5 files work end to end", (
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("CLI v6 quorum streaming files encrypt and decrypt with k-of-n human shares", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-v6-"));
+  try {
+    const cardPaths = [];
+    const cardData = [];
+    for (const [index, name] of ["Alice", "Bob", "Carol"].entries()) {
+      const cardJson = path.join(temp, "card" + (index + 1) + ".json");
+      const generated = runCli([
+        "card", "generate", "--label", name,
+        "--out", path.join(temp, "card" + (index + 1) + ".html"),
+        "--json-out", cardJson
+      ]);
+      assert.equal(generated.status, 0, generated.stderr);
+      cardPaths.push(cardJson);
+      cardData.push(JSON.parse(fs.readFileSync(cardJson, "utf8")));
+    }
+    const passkey = {
+      credentialId: Buffer.from("cli-v6-credential-01").toString("base64url"),
+      salt: Buffer.alloc(32, 5).toString("base64"),
+      rpId: "localhost",
+      prf: Buffer.alloc(32, 9).toString("base64")
+    };
+    const passkeyPath = path.join(temp, "passkey.json");
+    fs.writeFileSync(passkeyPath, JSON.stringify(passkey), "utf8");
+    const participantSpecs = [
+      { label: "Alice", colors, passphrase: "alice pass", cardFile: cardPaths[0], passkeyFile: passkeyPath },
+      { label: "Bob", colors: ["#112233", "#445566", "#778899"], passphrase: "bob pass", cardFile: cardPaths[1] },
+      { label: "Carol", colors: ["#AA3355", "#33AA77", "#3366CC"], passphrase: "", cardFile: cardPaths[2] }
+    ];
+    const participantPaths = participantSpecs.map((participant, index) => {
+      const filePath = path.join(temp, "participant" + (index + 1) + ".json");
+      fs.writeFileSync(filePath, JSON.stringify(participant), "utf8");
+      return filePath;
+    });
+    const inputPath = path.join(temp, "input.bin");
+    const original = Buffer.alloc(180000, 7);
+    fs.writeFileSync(inputPath, original);
+    const filePath = path.join(temp, "quorum.pseal");
+
+    const missingParticipants = runCli([
+      "encrypt-file", "--format", "v6", "--threshold", "1",
+      "--input-file", inputPath, "--out", filePath
+    ]);
+    assert.notEqual(missingParticipants.status, 0);
+    assert.match(missingParticipants.stderr, /Provide at least two participant files/);
+    const duplicateParticipants = runCli([
+      "encrypt-file", "--format", "v6", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[0],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(duplicateParticipants.status, 0);
+    assert.match(duplicateParticipants.stderr, /same Prism Card secret/);
+    assert.equal(fs.existsSync(filePath), false);
+    const missingThreshold = runCli([
+      "encrypt-file", "--format", "v6",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(missingThreshold.status, 0);
+    assert.match(missingThreshold.stderr, /--threshold/);
+    const topLevelColor = runCli([
+      "encrypt-file", ...colorArgs, "--format", "v6", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(topLevelColor.status, 0);
+    assert.match(topLevelColor.stderr, /reads colors from each participant file/);
+    const topLevelCard = runCli([
+      "encrypt-file", "--format", "v6", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--card-file", cardPaths[0],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(topLevelCard.status, 0);
+    assert.match(topLevelCard.stderr, /reads card and passkey factors from participant files/);
+    const envPassphraseV6 = runCli([
+      "encrypt-file", "--format", "v6", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ], { env: { ...baseEnv, PRISMSEAL_PASSPHRASE: "must not be silently ignored" } });
+    assert.notEqual(envPassphraseV6.status, 0);
+    assert.match(envPassphraseV6.stderr, /reads each share's passphrase from its participant file/);
+
+    const encrypted = runCli([
+      "encrypt-file", "--format", "v6", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--participant-file", participantPaths[2],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--chunk-size", "65536"
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    const summary = JSON.parse(encrypted.stdout);
+    assert.equal(summary.version, "tri-color-file/v6");
+    assert.equal(summary.threshold, 2);
+    assert.equal(summary.total, 3);
+    assert.equal(summary.chunks, 3);
+    assert.equal(fs.readFileSync(filePath).subarray(0, 16).toString("utf8"), "PRISMSEALFILEv6\n");
+    assert.equal(fs.readFileSync(filePath).includes(Buffer.from("input.bin")), false);
+
+    const credentialSpecs = [
+      {
+        colors, passphrase: "alice pass", cardFile: cardPaths[0],
+        passkeyFile: passkeyPath, shareIndex: 1
+      },
+      {
+        colors: ["#112233", "#445566", "#778899"], passphrase: "bob pass",
+        cardFile: cardPaths[1], shareIndex: 2
+      },
+      {
+        colors: ["#AA3355", "#33AA77", "#3366CC"], passphrase: "",
+        cardFile: cardPaths[2], shareIndex: 3
+      }
+    ];
+    const credentialPaths = credentialSpecs.map((credential, index) => {
+      const credentialPath = path.join(temp, "credential" + (index + 1) + ".json");
+      fs.writeFileSync(credentialPath, JSON.stringify(credential), "utf8");
+      return credentialPath;
+    });
+    const credentialWithoutPasskey = path.join(temp, "credential1-no-passkey.json");
+    fs.writeFileSync(credentialWithoutPasskey, JSON.stringify({
+      colors, passphrase: "alice pass", cardFile: cardPaths[0], shareIndex: 1
+    }), "utf8");
+
+    const combos = [
+      [credentialPaths[0], credentialPaths[1]],
+      [credentialPaths[0], credentialPaths[2]],
+      [credentialPaths[1], credentialPaths[2]]
+    ];
+    for (const [index, combo] of combos.entries()) {
+      const outputPath = path.join(temp, "out-" + index + ".bin");
+      const decrypted = runCli([
+        "decrypt-file", "--input-file", filePath, "--out", outputPath,
+        "--credential-file", combo[0], "--credential-file", combo[1]
+      ]);
+      assert.equal(decrypted.status, 0, decrypted.stderr);
+      const decryptedSummary = JSON.parse(decrypted.stdout);
+      assert.equal(decryptedSummary.version, "tri-color-file/v6");
+      assert.equal(decryptedSummary.threshold, 2);
+      assert.equal(decryptedSummary.total, 3);
+      assert.deepEqual(fs.readFileSync(outputPath), original);
+    }
+
+    const insufficient = runCli([
+      "decrypt-file", "--input-file", filePath, "--out", path.join(temp, "insufficient.bin"),
+      "--credential-file", credentialPaths[1]
+    ]);
+    assert.notEqual(insufficient.status, 0);
+    assert.match(insufficient.stderr, /Not enough valid human shares to decrypt this v6 file \(2 of 3 required\)/);
+    assert.equal(fs.existsSync(path.join(temp, "insufficient.bin")), false);
+
+    const missingPasskey = runCli([
+      "decrypt-file", "--input-file", filePath, "--out", path.join(temp, "missing-passkey.bin"),
+      "--credential-file", credentialWithoutPasskey,
+      "--credential-file", credentialPaths[1]
+    ]);
+    assert.notEqual(missingPasskey.status, 0);
+    assert.match(missingPasskey.stderr, /Passkey verification is required for one or more human shares/);
+    assert.equal(fs.existsSync(path.join(temp, "missing-passkey.bin")), false);
+
+    const noCredentials = runCli([
+      "decrypt-file", "--input-file", filePath, "--out", path.join(temp, "no-credentials.bin"),
+      ...colorArgs, "--card-file", cardPaths[0], "--passphrase", "alice pass"
+    ]);
+    assert.notEqual(noCredentials.status, 0);
+    assert.match(noCredentials.stderr, /v6 quorum files require at least one --credential-file/);
+
+    const topLevelFlagsWithCredentials = runCli([
+      "decrypt-file", "--input-file", filePath, "--out", path.join(temp, "top-level.bin"),
+      ...colorArgs, "--card-file", cardPaths[0], "--passphrase", "alice pass",
+      "--credential-file", credentialPaths[0], "--credential-file", credentialPaths[1]
+    ]);
+    assert.notEqual(topLevelFlagsWithCredentials.status, 0);
+    assert.match(topLevelFlagsWithCredentials.stderr, /v6 files decrypt with --credential-file JSON only/);
+    assert.equal(fs.existsSync(path.join(temp, "top-level.bin")), false);
+
+    // v6 participant flags are rejected on v5 files; v6 credential files are rejected on v5 containers.
+    const v5Path = path.join(temp, "v5.pseal");
+    const v5Encrypted = runCli([
+      "encrypt-file", ...colorArgs, "--format", "v5",
+      "--input-file", inputPath, "--out", v5Path,
+      "--card-file", cardPaths[0], "--passkey-file", passkeyPath,
+      "--passphrase", "v5 pass", "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.equal(v5Encrypted.status, 0, v5Encrypted.stderr);
+    const credentialOnV5 = runCli([
+      "decrypt-file", "--input-file", v5Path, "--out", path.join(temp, "v5-cred.bin"),
+      "--credential-file", credentialPaths[0], "--credential-file", credentialPaths[1]
+    ]);
+    assert.notEqual(credentialOnV5.status, 0);
+    assert.match(credentialOnV5.stderr, /--credential-file applies to v6 human-gate containers only/);
+    const participantOnV5 = runCli([
+      "encrypt-file", ...colorArgs, "--format", "v5",
+      "--participant-file", participantPaths[0],
+      "--input-file", inputPath, "--out", path.join(temp, "v5-bad.pseal")
+    ]);
+    assert.notEqual(participantOnV5.status, 0);
+    assert.match(participantOnV5.stderr, /--participant-file and --threshold are only supported with --format v6/);
+
+    const rotateV6 = runCli([
+      "rotate-file", ...colorArgs,
+      "--new-colors", "#112233,#445566,#778899",
+      "--input-file", filePath,
+      "--out", path.join(temp, "rotated-v6.pseal"),
+      "--old-passphrase", "alice pass"
+    ]);
+    assert.notEqual(rotateV6.status, 0);
+    assert.match(rotateV6.stderr, /does not support v6 human-gate containers/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});

@@ -6,11 +6,11 @@
 | --- | --- | --- |
 | Single packet | `tri-color-cipher/v3` (default) or `tri-color-cipher/v5` (opt-in Human Wall 2.0; single/quorum); `tri-color-cipher/v4` Human Wall packets remain decryptable | `tri-color-cipher/v2`, `tri-color-cipher/v1` (decrypt/migrate) |
 | Batch envelope | `tri-color-cipher-batch/v3` | `tri-color-cipher-batch/v2`, `tri-color-cipher-batch/v1` (decrypt/migrate) |
-| File container | `tri-color-file/v3` (default) or `tri-color-file/v5` (opt-in Human Wall 2.0, single human share only) | `tri-color-file/v2` (decrypt/migrate) |
+| File container | `tri-color-file/v3` (default), `tri-color-file/v5` (opt-in Human Wall 2.0, single human share only), or `tri-color-file/v6` (**new in 6.0.0: k-of-n quorum streaming files**, 1–16 human shares) | `tri-color-file/v2` (decrypt/migrate) |
 | Export page | Self-contained HTML embedding one packet | v1/v2 packets still render and decrypt |
-| Prism Card | `prism-card/v1` (offline human possession factor for v4/v5) | None |
+| Prism Card | `prism-card/v1` (offline human possession factor for v4/v5/v6) | None |
 
-Readers must inspect `version` before interpreting fields. v3 encryption is the default for every ordinary packet, batch, and file. v5 "Human Wall 2.0" is the current opt-in human-gate format for single packets, k-of-n quorum packets, and single-share streaming `.pseal` files; it adds an optional per-share WebAuthn Passkey PRF factor to v4's factors. `decrypt`, `decryptCollection`, the UI/export pages, and the CLI support v5 single/quorum packets and v5 files; v4 single/quorum packets remain decryptable. v4/v5 packets are **rejected** by batch envelopes (`buildBatchEnvelope`/`validateBatchEnvelope`), `encryptBatchItems`, bare packet arrays, `migrateCollection`, and `rotateCollection`; CLI `batch`/`migrate`/`rotate` reject them, and `rotate-file` accepts only v2/v3 and rejects v5. `encrypt-file` accepts v2/v3/v5 (v5 human-gate files are single human share only). v1 and v2 artifacts remain accepted by `decrypt`, `migrate`, `rotate`, and the UI import flow. Unknown versions are rejected. Bare JSON arrays are accepted only for legacy v1 packets or for arrays of signed batch envelopes (≤200 packets total, duplicate packets rejected, aggregate PBKDF2 work ≤450,000,000 iterations and aggregate Argon2id work ≤200,000,000 KiB-iterations); bare v4/v5 arrays are rejected.
+Readers must inspect `version` before interpreting fields. v3 encryption is the default for every ordinary packet, batch, and file. v5 "Human Wall 2.0" is the current opt-in human-gate packet format for single packets and k-of-n quorum packets (and single-share streaming `.pseal` files, unchanged in v6); it adds an optional per-share WebAuthn Passkey PRF factor to v4's factors. **v6.0.0 "Quorum Stream" adds `tri-color-file/v6` k-of-n quorum streaming files** with its own v6 key-material/AAD/surface/fileId domains; all packet formats are unchanged from v5. `decrypt`, `decryptCollection`, the UI/export pages, and the CLI support v5 single/quorum packets; **the workbench UI supports v4 + v5 quorum packets** (v5 per-participant Passkey PRF); v4 single/quorum packets remain decryptable. v4/v5 packets are **rejected** by batch envelopes (`buildBatchEnvelope`/`validateBatchEnvelope`), `encryptBatchItems`, bare packet arrays, `migrateCollection`, and `rotateCollection`; CLI `batch`/`migrate`/`rotate` reject them, and `rotate-file` accepts only v2/v3 and rejects v5 and v6. `encrypt-file` accepts v2/v3/v5/v6 (v5 human-gate files are single human share only; v6 files are k-of-n quorum files with CLI/core only UI support). v1 and v2 artifacts remain accepted by `decrypt`, `migrate`, `rotate`, and the UI import flow. Unknown versions are rejected. Bare JSON arrays are accepted only for legacy v1 packets or for arrays of signed batch envelopes (≤200 packets total, duplicate packets rejected, aggregate PBKDF2 work ≤450,000,000 iterations and aggregate Argon2id work ≤200,000,000 KiB-iterations); bare v4/v5 arrays are rejected (there is no v6 packet version or batch schema).
 
 ## Prism Card (`prism-card/v1`)
 
@@ -338,9 +338,9 @@ Payload AAD:
 
 ### v5 Scope and Compatibility
 
-- Accepted by: `encryptPacket` with `version:"v5"` (1-of-1; requires `cardCode`/`cardSecret`; optional `passphrase` and `passkey` object `{credentialId, salt, rpId, prf}`); `encryptQuorumPacketV5` (participants 1–16 with per-participant `colors`, `cardCode|cardSecret`, optional `passphrase`, `label`, KDF overrides, and optional passkey); `decryptPacket`/`decryptCollection`; `buildExportPage`; CLI `encrypt --format v5`, `decrypt`, `quorum-encrypt` (auto-selects v5 when any participant has `passkey`/`passkeyFile`, else v4), `card generate`; and the web workbench v5 single passkey/file flows (its quorum UI remains v4-only; see [USAGE.md](./USAGE.md)).
-- Rejected by: `buildBatchEnvelope`, `validateBatchEnvelope`, `encryptBatchItems`/`encryptBatchText` (`version:"v5"`), bare packet arrays (including `[v5Packet]`), `migrateCollection`, and `rotateCollection`, with clear errors. CLI `batch --format v4/v5`, `migrate` on v4/v5, and `rotate` on v4/v5 fail; CLI `encrypt-file` accepts v2/v3/v5 and rejects v4; CLI `rotate-file` accepts v2/v3 only and rejects v5. There is no v5 batch schema.
-- v4/v5 packets cannot be rotated or migrated: decrypt with the required shares and create a new packet/file under the new factors. Old ciphertext copies remain decryptable under the old factors. v4 packets remain decryptable with their original factors; there is no automatic v4 → v5 upgrade.
+- Accepted by: `encryptPacket` with `version:"v5"` (1-of-1; requires `cardCode`/`cardSecret`; optional `passphrase` and `passkey` object `{credentialId, salt, rpId, prf}`); `encryptQuorumPacketV5` (participants 1–16 with per-participant `colors`, `cardCode|cardSecret`, optional `passphrase`, `label`, KDF overrides, and optional passkey); `decryptPacket`/`decryptCollection`; `buildExportPage`; CLI `encrypt --format v5`, `decrypt`, `quorum-encrypt` (auto-selects v5 when any participant has `passkey`/`passkeyFile`, else v4), `card generate`; and the web workbench (v5 single passkey/file flows plus **v4 + v5 k-of-n quorum packets** with per-participant WebAuthn PRF; see [USAGE.md](./USAGE.md)).
+- Rejected by: `buildBatchEnvelope`, `validateBatchEnvelope`, `encryptBatchItems`/`encryptBatchText` (`version:"v5"`), bare packet arrays (including `[v5Packet]`), `migrateCollection`, and `rotateCollection`, with clear errors. CLI `batch --format v4/v5`, `migrate` on v4/v5, and `rotate` on v4/v5 fail; CLI `encrypt-file` accepts v2/v3/v5/v6 and rejects v4; CLI `rotate-file` accepts v2/v3 only and rejects v5 and v6. There is no v5 batch schema.
+- v4/v5 packets cannot be rotated or migrated: decrypt with the required shares and create a new packet/file under the new factors. Old ciphertext copies remain decryptable under the old factors. v4 packets remain decryptable with their original factors; there is no automatic v4 → v5 upgrade. v5 is the current opt-in Human Wall packet format; v6 is a separate quorum streaming file format (`tri-color-file/v6`, see below) and does not add v6 packets.
 - CLI v5 single: `encrypt --format v5 --card-code|--card-file [--passphrase ...] [--passkey-file passkey.json]`; `decrypt --card-code|--card-file [--passphrase ...] [--passkey-file passkey.json]`. `passkey.json` = `{credentialId, salt, rpId, prf}` (prf 32-byte standard base64). `--passkey-file` is rejected for non-v5 `encrypt` formats (v1/v2/v3/v4) and for `decrypt` inputs without a passkey-protected v5 share; card flags are rejected for v1/v2/v3 `decrypt` input. A top-level `--passkey-file`, `--card-code`/`--card-file`, or global passphrase (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`) is rejected when `--credential-file` is used.
 - CLI v5 quorum: `quorum-encrypt` participant JSON accepts `{label, colors, passphrase, cardCode|cardFile, passkey?|passkeyFile?, kdf?, iterations?, memoryKiB?, parallelism?}`; v5 is selected when any participant has `passkey` or `passkeyFile` (otherwise v4). Decrypt with repeated `--credential-file` JSON accepting `{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`; top-level colors are optional when credential files are supplied. Do not combine `--credential-file` with top-level card flags or a global passphrase. `cardFile`/`passkeyFile` paths resolve from the current working directory. Participant/credential/passkey files contain secret factors (card codes, PRF outputs); keep them offline.
 
@@ -383,7 +383,7 @@ Standalone export pages embed the normalized packet in:
 <script id="tri-color-packet" type="application/json">...</script>
 ```
 
-The embedded JSON escapes `<`, `>`, `&`, and line/paragraph separators. The page validates the packet before generating CSS variables and HTML; invalid field shapes are rejected and text fields are HTML-escaped. The exported runtime is self-contained and decrypts the embedded v1, v2, v3, v4, or v5 packet without the main app (v4/v5 pages use dedicated share-input layouts).
+The embedded JSON escapes `<`, `>`, `&`, and line/paragraph separators. The page validates the packet before generating CSS variables and HTML; invalid field shapes are rejected and text fields are HTML-escaped. The exported runtime is self-contained and decrypts the embedded v1, v2, v3, v4, or v5 packet without the main app (v4/v5 pages use dedicated share-input layouts). There is no v6 export-page format: v6 is a k-of-n quorum `.pseal` container only (CLI/core).
 
 - v3 pages inline the vendored Argon2id runtime (about 130 KB) and render a passphrase input only when `hasPassphrase` is true.
 - v1 and v2 pages are self-contained without the Argon2id runtime. v1 pages show the legacy `triFingerprint` and a warning; v2 pages show a legacy v2 migration note.
@@ -507,7 +507,142 @@ Public header JSON:
   - Plaintext up to 16 GiB, also bounded by 16,384 chunks × `chunkSize`; `chunkSize` 65,536–4,194,304 bytes (default 1,048,576); at most 16,384 data chunks; header and metadata ≤ 16 KiB. The high-level decryptor enforces the 16 GiB plaintext bound.
   - `createFileEncryptorV5(colors, options)` / `createFileDecryptorV5(header, colors, options)` expose `encryptRecord(kind, index, isFinal, plaintext)` and `decryptRecord(kind, index, isFinal, framedRecord)` for streaming callers; the encryptor returns `{header, headerBytes, fileId, packetId, chunkSize, ...}` (where `packetId === fileId`). `encryptFileBytes(..., {version:"v5", ...})` / `decryptFileBytes` are in-memory helpers; decryption auto-detects v2/v3/v5 magic; `parseFileHeaderV5` parses/validates the header.
   - The decryptor requires a metadata record followed by ordered data records ending in a final data record. Missing metadata/data, truncated records, trailing bytes, wrong order or indices, and wrong key/passphrase/card/PRF/tampered header or records are rejected (structural failures may use distinct validation errors; AEAD failures use a generic `File decryption failed...` message). Explicit errors are raised for missing Prism Card, missing required passphrase, missing passkey, malformed PRF, and credentialId mismatch.
-- Scope: no quorum files (single share only), no v5 `rotate-file`, no v5 `migrate`/`rotate`, no resumable files. `rotate-file` rejects v5 with `rotate-file does not support v5 human-gate containers yet...`; decrypt with `decrypt-file` and re-encrypt with `encrypt-file --format v5`.
+- Scope: v5 files are single-share only (no v5 quorum-file variant; use the separate `tri-color-file/v6` format for k-of-n quorum files), no v5 `rotate-file`, no v5 `migrate`/`rotate`, no resumable files. `rotate-file` rejects v5 and v6 with `rotate-file does not support <version> human-gate containers yet...`; decrypt with `decrypt-file` and re-encrypt with `encrypt-file --format <version>`.
+
+## `.pseal` File Container v6 (Quorum Stream)
+
+v6 is a streaming, chunked, **k-of-n quorum** container with its own v6 domains. Binary layout (big-endian lengths):
+
+```text
+offset  size   field
+0       16     magic: "PRISMSEALFILEv6\n"
+16      4      headerLength (uint32 BE)
+...     var    header JSON (UTF-8, max 64 KiB)
+...     var    records; each record is:
+                 4-byte BE ciphertextLength
+                 ciphertextLength bytes of AES-GCM ciphertext (includes 16-byte tag)
+```
+
+Public header JSON:
+
+```json
+{
+  "version": "tri-color-file/v6",
+  "gate": {
+    "schema": "prism-seal-human-gate/v2",
+    "threshold": 2,
+    "total": 2,
+    "shares": [
+      {
+        "index": 1,
+        "label": "Alice",
+        "kdf": {
+          "name": "argon2id",
+          "salt": "<base64 of 32 bytes>",
+          "memoryKiB": 19456,
+          "iterations": 2,
+          "parallelism": 1
+        },
+        "hasPassphrase": true,
+        "wrapIv": "<base64 of 12 bytes>",
+        "wrappedShare": "<base64 of 48 bytes>",
+        "passkey": {
+          "credentialId": "<unpadded base64url 8-1366 chars / 8-1024 bytes>",
+          "salt": "<base64 of 32 bytes>",
+          "rpId": "localhost"
+        }
+      },
+      {
+        "index": 2,
+        "label": "Bob",
+        "kdf": {
+          "name": "pbkdf2-sha256",
+          "salt": "<base64 of 32 bytes>",
+          "iterations": 600000
+        },
+        "hasPassphrase": false,
+        "wrapIv": "<base64 of 12 bytes>",
+        "wrappedShare": "<base64 of 48 bytes>",
+        "passkey": null
+      }
+    ]
+  },
+  "packetSalt": "<base64 of 32 bytes>",
+  "iv": "<base64 of 12 bytes>",
+  "mixedColor": "#557799",
+  "lightTone": "#7F99B2",
+  "darkTone": "#2A3B4C",
+  "fileId": "0123456789abcdef",
+  "chunkSize": 1048576
+}
+```
+
+### Field Notes (v6)
+
+- `version`: exactly `tri-color-file/v6`. `gate.schema`: exactly `prism-seal-human-gate/v2`. `gate.total`: integer 1–16; `gate.threshold`: integer 1..total; `gate.shares`: exactly `total` share objects ordered by `index` 1..total.
+- Each share uses the v5 share shape/validation: `label` (1–64 chars, no control chars/DEL), per-share `kdf` (Argon2id `{name, salt, memoryKiB, iterations, parallelism}` with 32-byte salt, memory 19,456–262,144 KiB, iterations 2–10, parallelism 1–4, memory ≥ 8 × parallelism; or PBKDF2-SHA256 `{name, salt, iterations}` with 32-byte salt, iterations 600,000–2,000,000; mixed KDFs allowed), aggregate budgets Argon2id `Σ(memoryKiB × iterations) ≤ 16,000,000` KiB-iterations and PBKDF2 `Σ(iterations) ≤ 64,000,000`, `hasPassphrase` boolean, `wrapIv` 12 bytes, `wrappedShare` 48 bytes, `passkey` either `null` or `{credentialId, salt, rpId}` (credentialId unpadded base64url 8–1366 chars / 8–1024 decoded bytes; salt 32 bytes; rpId hostname 1–253 chars). The PRF output is never stored.
+- **Header limit**: header JSON is 2..65536 bytes (`MAX_V6_FILE_HEADER_BYTES = 65536`); larger headers or lengths extending past the container are rejected before JSON parsing (`Invalid tri-color file header length.`). This accommodates up to 16 large passkey descriptors (v5 header cap stays 16 KiB).
+- `packetSalt` 32 bytes, `iv` 12 bytes, `mixedColor`/`lightTone`/`darkTone` uppercase `#RRGGBB`, `fileId` = 16 lowercase hex characters = first 16 hex of `SHA-256("PrismSeal:v6:file-id|" + base64(packetSalt) + "|" + base64(iv))`; `packetId` equals `fileId`. `chunkSize` integer 65,536–4,194,304 (default 1,048,576). Plaintext is 0–16 GiB, also bounded by 16,384 data chunks × `chunkSize`. No filename/title/MIME/createdAt appears in the header; they are in the encrypted metadata record (plaintext ≤ 16 KiB).
+- The header carries `total` wrapped shares. Each share wraps a 32-byte Shamir share of the random 32-byte CEK (threshold k over GF(2^8), AES polynomial `0x11b`) under the v6 per-human KEK:
+
+  ```text
+  JSON.stringify(["PrismSeal:key-material","v6",C1,C2,C3,triSkeleton,
+                  normalizePassphrase(passphrase),base64(cardSecret),prfBase64OrNull])
+  ```
+
+  The share wrap AAD is `JSON.stringify(["PrismSealAAD","v6","share",fileId,gate.schema,gate.threshold,gate.total,share.index,share.label,...kdfAadFields,share.hasPassphrase,share.wrapIv,passkey.credentialId|null,passkey.salt|null,passkey.rpId|null])` with v3 KDF AAD fields (`[name,salt,memoryKiB,iterations,parallelism,null]` / `[name,salt,null,iterations,null,null]`). `wrappedShare` is absent from its own wrap AAD but committed by every chunk AAD.
+- Surface: `SHA-256("PrismSeal:v6:surface|" + rawCEK + "|" + rawPacketSalt + "|" + rawIV)` with raw bytes and ASCII `|`; channels `48 + (byte % 112)`; tones are presentation-only tints. It requires the CEK/k valid shares and is bound by chunk AAD rather than recomputed at decryption.
+
+### Records (v6)
+
+- Record 0: kind `"meta"`, index `0`, `isFinal: false`; plaintext is validated UTF-8 metadata JSON `{title, filename, mimeType, createdAt}` (≤ 16 KiB, filename sanitized).
+- Records 1..N: kind `"data"`, index `0..N-1`; plaintext is the next ≤ `chunkSize` bytes; `isFinal: true` only on the last record. An empty file has one empty final data record.
+- Framing: 4-byte BE `ciphertextLength` (≥16) followed by AES-GCM ciphertext + tag; `ciphertextLength` must equal the remaining record bytes.
+- Nonce: base 12-byte IV with its last 4 bytes XORed with the big-endian record counter (meta 0; data `1 + index`), unique within the container (1..16384).
+- Chunk AAD (`context = "chunk"`):
+
+  ```json
+  ["PrismSealAAD","v6","chunk","file",version,fileId,packetSalt,iv,mixedColor,lightTone,darkTone,chunkSize,...gate fields,kind,index,isFinal]
+  ```
+
+  where `version` is `"tri-color-file/v6"`, `gate fields` is `[schema, threshold, total, [[share.index, share.label, ...kdfAadFields, share.hasPassphrase, share.wrapIv, share.wrappedShare, passkey.credentialId|null, passkey.salt|null, passkey.rpId|null], ...]]`, and stored base64 strings are used as-is. Every record authenticates the complete gate including all wrapped shares/passkey descriptors, plus header fields, kind, index, and isFinal.
+- Decryption/validation enforces the metadata record, ordered data records ending in a final record, no trailing data, the 16 GiB/chunk-count bounds, and decryption with the first k valid shares by index (see [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md) for exact error messages: explicit missing card/passphrase/passkey and credentialId mismatch, generic `File decryption failed...` for wrong factors/tampering, `Not enough valid human shares to decrypt this v6 file (k of n required).` for insufficient shares).
+
+### v6 Core APIs and CLI
+
+- Core exports: `TRI_COLOR_FILE_VERSION_V6`, `FILE_MAGIC_V6_TEXT`, `MAX_V6_FILE_HEADER_BYTES`, `parseFileHeaderV6(containerBytes)` → `{header, headerLength}`, `createFileEncryptorV6(participants, options)`, `createFileDecryptorV6(header, colors, options)`, `encryptQuorumFileBytes(fileBytes, filename, mimeType, participants, options)`, and `encryptFileBytes(..., {version:"v6", participants?, threshold?, ...})` (without `participants`, the 4th `colors` arg + options form a 1-participant gate). `decryptFileBytes` auto-detects v2/v3/v5/v6 magic. In-memory helpers buffer the whole file; streaming APIs process records with `encryptRecord(kind,index,isFinal,plaintext)` / `decryptRecord(kind,index,isFinal,framedRecord)`.
+- **Duplicate-factor guard**: quorum creators for v4/v5/v6 reject duplicate Prism Card secrets and identical human factor material across participants when `threshold > 1` (e.g. passing the same participant file twice). Threshold-1 quorums and distinct cards sharing colors/passphrase are allowed. This prevents silent threshold collapse from a repeated card/file but is not proof of distinct humans.
+- **Encrypt CLI**: `node cli.js encrypt-file --format v6 --threshold <k> --participant-file <json> ... --input-file <file> --out <file.pseal>`. Requires at least two `--participant-file` JSON files and an explicit `--threshold` (1..participant count). Participant JSON shape (same as `quorum-encrypt`):
+
+  ```json
+  {
+    "label": "Alice",
+    "colors": ["#FF0033", "#00C853", "#2979FF"],
+    "passphrase": "optional",
+    "cardCode": "PSPC1-...",
+    "passkey": {"credentialId": "...", "salt": "...", "rpId": "localhost", "prf": "..."},
+    "kdf": "argon2id",
+    "memoryKiB": 19456,
+    "iterations": 2,
+    "parallelism": 1
+  }
+  ```
+
+  `cardCode` may be replaced by `cardFile`; `passkey` may be omitted or replaced by `passkeyFile`; `cardFile`/`passkeyFile` paths resolve from the current working directory; `passkey`/`passkeyFile` are optional per participant and mixable. `--kdf`/`--iterations`/`--memory-kib`/`--parallelism`/`--chunk-size`/`--title`/`--mime`/`--force` are accepted. Top-level `--color`/`--colors`, `--card-code`/`--card-file`, `--passkey-file`, and explicit/global passphrase options (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`) are rejected for v6. Output summary includes `version:"tri-color-file/v6"`, `filename`, `mimeType`, `bytes`, `encryptedBytes`, `chunks`, `threshold`, `total`, `packetId` (= `fileId`), and `out`.
+- **Decrypt CLI**: `node cli.js decrypt-file --credential-file <json> --credential-file <json> ... --input-file <file.pseal> --out <file>`. `decrypt-file` auto-detects v6; requires repeated `--credential-file` JSON; each credential shape:
+
+  ```json
+  {
+    "colors": ["#FF0033", "#00C853", "#2979FF"],
+    "passphrase": "optional",
+    "shareIndex": 1,
+    "cardCode": "PSPC1-...",
+    "passkey": {"credentialId": "...", "salt": "...", "rpId": "localhost", "prf": "..."}
+  }
+  ```
+
+  `cardCode`/`cardFile` and `passkey`/`passkeyFile` are accepted (paths from cwd); each credential targets its `shareIndex` (1..total). Top-level colors, card flags, `--passkey-file`, and global passphrase are rejected for v6. Output summary includes `version`, `packetId` (= `fileId`), `title`, `filename`, `mimeType`, `bytes`, `chunks`, `threshold`, `total`, and `out`.
+- **Scope/rejection matrix**: `--credential-file` on `decrypt-file` is rejected for v2/v3/v5 containers; `--participant-file`/`--threshold` on `encrypt-file` are rejected unless `--format v6`; `rotate-file` rejects v5 and v6 and accepts v2/v3 only; `encrypt-file` accepts v2/v3/v5/v6 and rejects v4; there is no v6 packet version, batch schema, export-page format, migrate/rotate path, resumable path, or workbench UI. v6 files are CLI/core only (not in the workbench UI) (workbench file mode remains v3/v2 + v5 single-share; workbench quorum panels handle v4/v5 packets).
 
 ## Legacy Formats
 
@@ -592,11 +727,11 @@ AES-GCM ciphertext of:
 
 ## Compatibility and Migration Rules
 
-- Decryption supports v1/v2/v3 single packets, v4 and v5 single/quorum packets, v1/v2/v3 batch envelopes (including arrays of signed batch envelopes), exported pages containing any supported packet (including v4/v5 single/quorum pages), and `.pseal` v2/v3/v5 containers.
+- Decryption supports v1/v2/v3 single packets, v4 and v5 single/quorum packets, v1/v2/v3 batch envelopes (including arrays of signed batch envelopes), exported pages containing any supported packet (including v4/v5 single/quorum pages), and `.pseal` v2/v3/v5/v6 containers.
 - Encryption defaults to v3 for packets, batches, and files. `--format v1`/`--format v2` (packets/batches) and `--format v2` (files) exist only for deliberate compatibility testing/output; v1 prints a warning. Legacy formats have no passphrase or Argon2id support, and creating v1/v2 packets or batches with passphrase or KDF options is rejected.
-- v4/v5 are opt-in for single/quorum packets (`version:"v4"`/`"v5"` / CLI `encrypt --format v4|v5` or `quorum-encrypt`, where v5 is auto-selected for passkey participants). v5 also supports single-share `.pseal` files (`encrypt-file --format v5`). v4/v5 packets are rejected by batch, migrate, and rotate paths; `rotate-file` rejects v5. Neither replaces v3 as the default.
+- v4/v5 are opt-in for single/quorum packets (`version:"v4"`/`"v5"` / CLI `encrypt --format v4|v5` or `quorum-encrypt`, where v5 is auto-selected for passkey participants). v5 also supports single-share `.pseal` files (`encrypt-file --format v5`), and v6 supports k-of-n quorum `.pseal` files (`encrypt-file --format v6 --threshold <k> --participant-file ...`, core APIs). v4/v5 packets are rejected by batch, migrate, and rotate paths; `rotate-file` rejects v5 and v6. None of them replaces v3 as the default; v6 is a file format only and is CLI/core only (not in the workbench UI).
 - `migrateCollection` targets v3. It verifies source MACs and decrypts every source packet (including already-v3 batches) before reusing anything. v1/v2 content is re-encrypted as v3 with fresh randomness. Already-v3 singles are verified and reused unless `force` or a title override applies; already-v3 batches (including arrays of v3 envelopes) are verified packet-by-packet and reused unless `force` or a prefix override applies (a prefix override rebuilds/splits envelopes, reusing packets unless forced). Legacy batches or envelope arrays larger than a v3 envelope allows (20 items or the KDF budget) are split into multiple v3 envelopes with `Part N` titles (sanitized directory names unique within 64 characters; CLI file outputs get `.part-N` suffixes).
-- `rotateCollection` always verifies and decrypts with the old colors (and old passphrase for v3), and re-encrypts as v3 with new colors and/or a new passphrase using fresh randomness and the same splitting rules. It works on v1/v2/v3 inputs and always outputs v3; the new color set may equal the old set for passphrase-only rotation. v4/v5 inputs are rejected by both `migrateCollection` and `rotateCollection`; create a new packet after decrypting with the required human shares. `rotate-file` supports v2/v3 only and rejects v5.
+- `rotateCollection` always verifies and decrypts with the old colors (and old passphrase for v3), and re-encrypts as v3 with new colors and/or a new passphrase using fresh randomness and the same splitting rules. It works on v1/v2/v3 inputs and always outputs v3; the new color set may equal the old set for passphrase-only rotation. v4/v5 inputs are rejected by both `migrateCollection` and `rotateCollection`; create a new packet after decrypting with the required human shares. `rotate-file` supports v2/v3 only and rejects v5 and v6.
 - Migration and rotation preserve titles and batch prefixes unless overridden (`--title`, `--prefix`).
 - Re-encryption generates fresh salts, IVs, IDs, and timestamps. Old artifacts are not deleted or invalidated by rotation; they remain decryptable under the old credentials.
-- Readers should reject unknown versions instead of guessing field layouts. Bare v2/v3/v4/v5 packet arrays are never accepted; only arrays of properly signed batch envelopes (or legacy v1 packets) are accepted. v4/v5 packets are single artifacts and may not be placed in batch envelopes. v5 containers are single-share only; v5 files have no quorum, rotation, migration, or resumable variants.
+- Readers should reject unknown versions instead of guessing field layouts. Bare v2/v3/v4/v5 packet arrays are never accepted; only arrays of properly signed batch envelopes (or legacy v1 packets) are accepted. v4/v5 packets are single artifacts and may not be placed in batch envelopes. v5 containers are single-share only; v6 containers are k-of-n quorum files (1–16 shares, threshold 1..total, header JSON ≤64 KiB, encrypted metadata). v5 files have no quorum, rotation, migration, or resumable variants; v6 files have no rotation, migration, re-wrap, batch, resumable, export-page, or UI variants. There is no v6 packet or batch version.
