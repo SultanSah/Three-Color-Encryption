@@ -72,7 +72,7 @@ test("release manifest, Ed25519 signature, verification, and packaging work end-
       }
     });
     assert.equal(manifestRun.status, 0, manifestRun.stderr);
-    assert.match(manifestRun.stdout, /version 7\.0\.0, signed true/);
+  assert.match(manifestRun.stdout, /version 8\.0\.0, signed true/);
 
     const manifest = JSON.parse(fs.readFileSync(path.join(distDir, "release-manifest.json"), "utf8"));
     assert.equal(manifest.schema, "prismseal-release-manifest/v1");

@@ -1,7 +1,7 @@
 {
   "name": "three-color-encryption",
-  "version": "7.0.0",
-  "description": "PrismSeal: a tri-color, order-free cipher workbench with Human Wall, WebAuthn passkey quorum, Prism Policy (threshold-clause access structures), k-of-n streaming files, Argon2id, and verifiable releases.",
+  "version": "8.0.0",
+  "description": "PrismSeal: a tri-color, order-free cipher workbench with Human Wall, WebAuthn passkey quorum, Prism Policy (OR-of-threshold access structures) for packets and streaming .pseal files, k-of-n quorum files, Argon2id, and verifiable releases.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -20,7 +20,7 @@
     "cli": "node cli.js",
     "dev": "node scripts/serve.mjs",
     "preview": "node scripts/serve.mjs",
-    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs tests/v3.test.mjs tests/v4.test.mjs tests/v5.test.mjs tests/v6.test.mjs tests/v7.test.mjs tests/release.test.mjs",
+    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs tests/v3.test.mjs tests/v4.test.mjs tests/v5.test.mjs tests/v6.test.mjs tests/v7.test.mjs tests/v8.test.mjs tests/release.test.mjs",
     "validate": "node scripts/validate.mjs",
     "smoke:browser": "node scripts/smoke-browser.mjs",
     "build": "node scripts/build-pages.mjs",
@@ -48,6 +48,7 @@
     "access-structure",
     "secret-sharing",
     "prism-policy",
+    "policy-stream",
     "file-encryption",
     "privacy",
     "web-crypto",

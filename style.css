@@ -870,6 +870,41 @@ code {
   margin-top: 10px;
 }
 
+/* v8 Prism Policy Stream (.pseal) */
+.policy-file-block {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.policy-file-block h4 {
+  margin: 10px 0 8px;
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  line-height: 1.28;
+}
+
+.policy-file-block > .field-note {
+  margin: 0 0 12px;
+}
+
+.policy-file-grid {
+  margin-top: 8px;
+  align-items: start;
+}
+
+.policy-file-grid .field {
+  margin-bottom: 12px;
+}
+
+.policy-file-grid .button-row {
+  margin-top: 0;
+}
+
+.policy-file-grid .status-box {
+  margin: 12px 0 0;
+}
+
 /* v5 Human Wall 2.0: WebAuthn passkey PRF */
 .passkey-gate-fields {
   margin: -6px 0 14px;

@@ -617,6 +617,14 @@ test("v5 streaming APIs support incremental records and enforce single-share fil
   );
   const firstRecord = await encryptor.encryptRecord("data", 0, false, new Uint8Array([1, 2, 3]));
   const finalRecord = await encryptor.encryptRecord("data", 1, true, new Uint8Array([4, 5, 6]));
+  await assert.rejects(
+    encryptor.encryptRecord("data", 0, true, new Uint8Array([1, 2, 3])),
+    /already been encrypted by this encryptor/
+  );
+  await assert.rejects(
+    encryptor.encryptRecord("meta", 0, false, new Uint8Array([1])),
+    /already been encrypted by this encryptor/
+  );
 
   const decryptor = await createFileDecryptorV5(encryptor.header, COLORS, {
     cardCode: card.code,

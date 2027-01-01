@@ -1847,3 +1847,352 @@ test("CLI v7 Prism Policy packets encrypt and decrypt when any policy clause is 
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("CLI v8 Prism Policy streaming files encrypt and decrypt when any policy clause is satisfied", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-v8-"));
+  try {
+    const cardPaths = [];
+    for (let index = 1; index <= 4; index += 1) {
+      const cardJson = path.join(temp, "card" + index + ".json");
+      const generated = runCli([
+        "card", "generate", "--label", "Policy Stream " + index,
+        "--out", path.join(temp, "card" + index + ".html"),
+        "--json-out", cardJson
+      ]);
+      assert.equal(generated.status, 0, generated.stderr);
+      cardPaths.push(cardJson);
+    }
+    const passkey = {
+      credentialId: Buffer.from("cli-v8-credential-01").toString("base64url"),
+      salt: Buffer.alloc(32, 5).toString("base64"),
+      rpId: "localhost",
+      prf: Buffer.alloc(32, 9).toString("base64")
+    };
+    const passkeyPath = path.join(temp, "passkey.json");
+    fs.writeFileSync(passkeyPath, JSON.stringify(passkey), "utf8");
+    const colorSets = [
+      colors,
+      ["#112233", "#445566", "#778899"],
+      ["#AA3355", "#33AA77", "#3366CC"],
+      ["#FF8800", "#0088FF", "#8800FF"]
+    ];
+    const participantSpecs = [
+      { label: "Alice", colors: colorSets[0], passphrase: "alice pass", cardFile: cardPaths[0], passkeyFile: passkeyPath },
+      { label: "Bob", colors: colorSets[1], passphrase: "bob pass", cardFile: cardPaths[1] },
+      { label: "Carol", colors: colorSets[2], passphrase: "", cardFile: cardPaths[2] },
+      { label: "Dave", colors: colorSets[3], passphrase: "dave pass", cardFile: cardPaths[3] }
+    ];
+    const participantPaths = participantSpecs.map((participant, index) => {
+      const filePath = path.join(temp, "participant" + (index + 1) + ".json");
+      fs.writeFileSync(filePath, JSON.stringify(participant), "utf8");
+      return filePath;
+    });
+    const policy = {
+      schema: "prism-policy/v1",
+      clauses: [
+        { id: "board", label: "Board", threshold: 2, members: [1, 2, 3] },
+        { id: "chair-legal", label: "Chair + Legal", threshold: 2, members: [1, 4] }
+      ]
+    };
+    const policyPath = path.join(temp, "policy.json");
+    fs.writeFileSync(policyPath, JSON.stringify(policy), "utf8");
+    const inputPath = path.join(temp, "input.bin");
+    const original = Buffer.alloc(180000, 7);
+    fs.writeFileSync(inputPath, original);
+    const filePath = path.join(temp, "policy.v8.pseal");
+    const restoredPath = path.join(temp, "restored.bin");
+
+    const missingParticipants = runCli([
+      "encrypt-file", "--format", "v8", "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(missingParticipants.status, 0);
+    assert.match(missingParticipants.stderr, /Provide at least one participant file/);
+    const missingPolicy = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(missingPolicy.status, 0);
+    assert.match(missingPolicy.stderr, /--policy-file/);
+    const duplicatePolicy = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath, "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(duplicatePolicy.status, 0);
+    assert.match(duplicatePolicy.stderr, /exactly one policy definition file/);
+    const thresholdV8 = runCli([
+      "encrypt-file", "--format", "v8", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(thresholdV8.status, 0);
+    assert.match(thresholdV8.stderr, /--threshold is not supported with --format v8/);
+    const topLevelColor = runCli([
+      "encrypt-file", ...colorArgs, "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(topLevelColor.status, 0);
+    assert.match(topLevelColor.stderr, /reads colors from each participant file/);
+    const topLevelCard = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--card-file", cardPaths[0],
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(topLevelCard.status, 0);
+    assert.match(topLevelCard.stderr, /reads card and passkey factors from participant files/);
+    const topLevelPassphrase = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--passphrase", "must not be silently ignored",
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(topLevelPassphrase.status, 0);
+    assert.match(topLevelPassphrase.stderr, /reads each share's passphrase from its participant file/);
+    const envPassphrase = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ], { env: { ...baseEnv, PRISMSEAL_PASSPHRASE: "must not be silently ignored" } });
+    assert.notEqual(envPassphrase.status, 0);
+    assert.match(envPassphrase.stderr, /reads each share's passphrase from its participant file/);
+
+    const invalidPolicyPath = path.join(temp, "invalid-policy.json");
+    fs.writeFileSync(invalidPolicyPath, JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [{ id: "board", threshold: 2, members: [1, 2, 3] }]
+    }), "utf8");
+    const invalidPolicy = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--participant-file", participantPaths[2],
+      "--participant-file", participantPaths[3],
+      "--policy-file", invalidPolicyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(invalidPolicy.status, 0);
+    assert.match(invalidPolicy.stderr, /must reference every human share/);
+    const duplicatePolicyPath = path.join(temp, "duplicate-policy.json");
+    fs.writeFileSync(duplicatePolicyPath, JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [{ id: "pair", threshold: 2, members: [1, 2] }]
+    }), "utf8");
+    const duplicateParticipant = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[0],
+      "--policy-file", duplicatePolicyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(duplicateParticipant.status, 0);
+    assert.match(duplicateParticipant.stderr, /same Prism Card secret/);
+    assert.equal(fs.existsSync(filePath), false);
+    const conflictCardPath = path.join(temp, "participant-conflict-card.json");
+    fs.writeFileSync(conflictCardPath, JSON.stringify({
+      label: "Alice",
+      colors: colorSets[0],
+      passphrase: "alice pass",
+      cardCode: "PSPC1-0000-0000-0000-0000-0000-0000-0000-0000-0000",
+      cardFile: cardPaths[0]
+    }), "utf8");
+    const conflictColorsPath = path.join(temp, "participant-conflict-colors.json");
+    fs.writeFileSync(conflictColorsPath, JSON.stringify({
+      label: "Alice",
+      color: colorSets[0].join(","),
+      colors: colorSets[0],
+      cardFile: cardPaths[0]
+    }), "utf8");
+    for (const [badPath, pattern] of [
+      [conflictCardPath, /must use either cardCode or cardFile, not both/],
+      [conflictColorsPath, /must use either color or colors, not both/]
+    ]) {
+      const rejected = runCli([
+        "encrypt-file", "--format", "v8",
+        "--participant-file", badPath,
+        "--policy-file", policyPath,
+        "--input-file", inputPath, "--out", filePath,
+        "--kdf", "pbkdf2", "--iterations", "600000"
+      ]);
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stderr, pattern);
+      assert.equal(fs.existsSync(filePath), false);
+    }
+    const policyOnV6 = runCli([
+      "encrypt-file", "--format", "v6", "--threshold", "2",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000"
+    ]);
+    assert.notEqual(policyOnV6.status, 0);
+    assert.match(policyOnV6.stderr, /--policy-file is only supported with --format v8/);
+
+    const encrypted = runCli([
+      "encrypt-file", "--format", "v8",
+      "--participant-file", participantPaths[0],
+      "--participant-file", participantPaths[1],
+      "--participant-file", participantPaths[2],
+      "--participant-file", participantPaths[3],
+      "--policy-file", policyPath,
+      "--input-file", inputPath, "--out", filePath,
+      "--kdf", "pbkdf2", "--iterations", "600000",
+      "--chunk-size", "65536", "--title", "CLI v8 Policy Stream"
+    ]);
+    assert.equal(encrypted.status, 0, encrypted.stderr);
+    const summary = JSON.parse(encrypted.stdout);
+    assert.equal(summary.version, "tri-color-file/v8");
+    assert.match(summary.policyId, /^[0-9a-f]{16}$/);
+    assert.equal(summary.clauses, 2);
+    assert.equal(summary.humans, 4);
+    assert.match(summary.packetId, /^[0-9a-f]{16}$/);
+    assert.equal(summary.chunks, 3);
+    assert.equal(summary.bytes, original.length);
+    assert.equal(fs.readFileSync(filePath).subarray(0, 16).toString("utf8"), "PRISMSEALFILEv8\n");
+    assert.equal(fs.readFileSync(filePath).includes(Buffer.from("input.bin")), false);
+    assert.equal(fs.readFileSync(filePath).includes(Buffer.from(passkey.prf, "base64")), false);
+
+    const credentialSpecs = participantSpecs.map((participant, index) => ({
+      colors: participant.colors,
+      passphrase: participant.passphrase,
+      cardFile: participant.cardFile,
+      ...(index === 0 ? { passkeyFile: passkeyPath } : {}),
+      shareIndex: index + 1
+    }));
+    const credentialPaths = credentialSpecs.map((credential, index) => {
+      const filePathForCredential = path.join(temp, "credential" + (index + 1) + ".json");
+      fs.writeFileSync(filePathForCredential, JSON.stringify(credential), "utf8");
+      return filePathForCredential;
+    });
+    const decryptWith = (indexes) => runCli([
+      "decrypt-file",
+      ...indexes.flatMap((index) => ["--credential-file", credentialPaths[index - 1]]),
+      "--input-file", filePath, "--out", restoredPath
+    ]);
+    for (const indexes of [[1, 2], [1, 4], [2, 3]]) {
+      if (fs.existsSync(restoredPath)) {
+        fs.rmSync(restoredPath);
+      }
+      const decrypted = decryptWith(indexes);
+      assert.equal(decrypted.status, 0, decrypted.stderr);
+      const output = JSON.parse(decrypted.stdout);
+      assert.equal(output.version, "tri-color-file/v8");
+      assert.equal(output.packetId, summary.packetId);
+      assert.equal(output.policyId, summary.policyId);
+      assert.equal(output.clauses, 2);
+      assert.equal(output.humans, 4);
+      assert.equal(output.title, "CLI v8 Policy Stream");
+      assert.equal(output.filename, "input.bin");
+      assert.equal(output.bytes, original.length);
+      assert.equal(output.chunks, 3);
+      assert.deepEqual(fs.readFileSync(restoredPath), original);
+    }
+    if (fs.existsSync(restoredPath)) {
+      fs.rmSync(restoredPath);
+    }
+    const insufficient = decryptWith([2, 4]);
+    assert.notEqual(insufficient.status, 0);
+    assert.match(insufficient.stderr, /Not enough valid human shares to satisfy any policy clause for this v8 file/);
+    assert.equal(fs.existsSync(restoredPath), false);
+    const credentialWithoutPasskeyPath = path.join(temp, "credential1-no-passkey.json");
+    fs.writeFileSync(credentialWithoutPasskeyPath, JSON.stringify({
+      colors: colorSets[0],
+      passphrase: "alice pass",
+      cardFile: cardPaths[0],
+      shareIndex: 1
+    }), "utf8");
+    const missingPasskey = runCli([
+      "decrypt-file",
+      "--credential-file", credentialWithoutPasskeyPath,
+      "--credential-file", credentialPaths[1],
+      "--input-file", filePath, "--out", restoredPath
+    ]);
+    assert.notEqual(missingPasskey.status, 0);
+    assert.match(missingPasskey.stderr, /Passkey verification is required for one or more human shares of this v8 policy file/);
+    const noCredentials = runCli([
+      "decrypt-file", ...colorArgs, "--card-file", cardPaths[0],
+      "--input-file", filePath, "--out", restoredPath
+    ]);
+    assert.notEqual(noCredentials.status, 0);
+    assert.match(noCredentials.stderr, /v8 policy files require at least one --credential-file JSON/);
+    for (const extraArgs of [
+      ["--colors", colorSets[0].join(",")],
+      ["--card-file", cardPaths[0]],
+      ["--passphrase", "bob pass"],
+      ["--passkey-file", passkeyPath]
+    ]) {
+      const rejected = runCli([
+        "decrypt-file",
+        "--credential-file", credentialPaths[1],
+        ...extraArgs,
+        "--input-file", filePath, "--out", restoredPath
+      ]);
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stderr, /v8 files decrypt with --credential-file JSON only/);
+    }
+    const credentialConflictCardPath = path.join(temp, "credential-conflict-card.json");
+    fs.writeFileSync(credentialConflictCardPath, JSON.stringify({
+      colors: colorSets[1],
+      passphrase: "bob pass",
+      cardCode: "PSPC1-0000-0000-0000-0000-0000-0000-0000-0000-0000",
+      cardFile: cardPaths[1],
+      shareIndex: 2
+    }), "utf8");
+    const credentialConflictColorsPath = path.join(temp, "credential-conflict-colors.json");
+    fs.writeFileSync(credentialConflictColorsPath, JSON.stringify({
+      color: colorSets[1].join(","),
+      colors: colorSets[1],
+      passphrase: "bob pass",
+      cardFile: cardPaths[1],
+      shareIndex: 2
+    }), "utf8");
+    for (const [badPath, pattern] of [
+      [credentialConflictCardPath, /must use either cardCode or cardFile, not both/],
+      [credentialConflictColorsPath, /must use either color or colors, not both/]
+    ]) {
+      const rejected = runCli([
+        "decrypt-file",
+        "--credential-file", badPath,
+        "--credential-file", credentialPaths[2],
+        "--input-file", filePath, "--out", restoredPath
+      ]);
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stderr, pattern);
+    }
+    const rotateV8 = runCli([
+      "rotate-file", ...colorArgs, "--new-colors", "#112233,#445566,#778899",
+      "--input-file", filePath, "--out", path.join(temp, "rotated.pseal")
+    ]);
+    assert.notEqual(rotateV8.status, 0);
+    assert.match(rotateV8.stderr, /does not support v8 policy containers/);
+
+    // v8 is a file format only: packet encrypt/decrypt formats do not accept v8.
+    const packetV8 = runCli([
+      "encrypt", ...colorArgs, "--format", "v8", "--text", "x"
+    ]);
+    assert.notEqual(packetV8.status, 0);
+    assert.match(packetV8.stderr, /format|v8|v1\|v2/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});

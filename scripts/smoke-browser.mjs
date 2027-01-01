@@ -366,7 +366,8 @@ try {
       "quorumDecryptRows", "quorumDecryptBtn", "quorumPasskeyDecryptBtn", "quorumPasskeyDecryptNote",
       "quorumDecryptStatus", "quorumDecryptOutput",
       "policyText", "policyTemplateBtn", "policyRunBtn", "policyStatus",
-      "policyOutput", "policyDownloadJsonBtn", "policyDownloadHtmlBtn"
+      "policyOutput", "policyDownloadJsonBtn", "policyDownloadHtmlBtn",
+      "policyFileInput", "policyFileRunBtn", "policyFileStatus", "quorumPolicyFileInput"
     ].every((id) => !!document.getElementById(id));
     const v5Ids = [
       "singlePasskeyFields", "singlePasskeyGate", "singlePasskeyActions", "v5PasskeyDownloadBtn",
@@ -415,6 +416,20 @@ try {
         cardCopy: card ? card.textContent : ""
       };
     })();
+    const v8Init = (() => {
+      const card = document.querySelector(".policy-card");
+      const input = document.getElementById("policyFileInput");
+      const runBtn = document.getElementById("policyFileRunBtn");
+      const status = document.getElementById("policyFileStatus");
+      const decryptInput = document.getElementById("quorumPolicyFileInput");
+      return {
+        inputType: input ? input.type : "",
+        runLabel: runBtn ? runBtn.textContent : "",
+        status: status ? status.textContent : "",
+        decryptAccept: decryptInput ? decryptInput.getAttribute("accept") : "",
+        cardCopy: card ? card.textContent : ""
+      };
+    })();
     return {
       tabs,
       fileInputs,
@@ -454,7 +469,8 @@ try {
       singleHumanGateType: document.getElementById("singleHumanGate").type,
       v5Ids,
       v5Init,
-      v7Init
+      v7Init,
+      v8Init
     };
   })()`);
   if (JSON.stringify(interactiveCheck.tabs) !== JSON.stringify(["single", "batch", "decrypt", "file", "rotate", "human"])) {
@@ -538,7 +554,24 @@ try {
   ) {
     throw new Error("v7 Prism Policy controls/copy did not initialize as expected: " + JSON.stringify(v7Init).slice(0, 700));
   }
-  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; v5 passkey controls (single/file/quorum) present and initially gated; v7 Prism Policy composer present (valid default policy, template/run/download controls, limits + no-audit copy); jsQR loaded");
+  const v8Init = interactiveCheck.v8Init;
+  if (
+    !v8Init || v8Init.inputType !== "file" ||
+    !/v8/.test(v8Init.runLabel) || !/策略流|文件/.test(v8Init.runLabel) ||
+    !/v8/.test(v8Init.status) || !/尚未生成/.test(v8Init.status) ||
+    !/\.pseal/.test(v8Init.decryptAccept) ||
+    !/tri-color-file\/v8/.test(v8Init.cardCopy) ||
+    !/64 KiB/.test(v8Init.cardCopy) || !/16 KiB/.test(v8Init.cardCopy) ||
+    !/1 MiB/.test(v8Init.cardCopy) || !/16 GiB/.test(v8Init.cardCopy) ||
+    !/16,384/.test(v8Init.cardCopy) || !/OR/.test(v8Init.cardCopy) ||
+    !/元数据/.test(v8Init.cardCopy) || !/文件名/.test(v8Init.cardCopy) ||
+    !/无 JSON\/HTML 导出|没有 JSON\/HTML 导出/.test(v8Init.cardCopy) ||
+    !/v6/.test(v8Init.cardCopy) || !/审计/.test(v8Init.cardCopy) ||
+    !/Passkey/.test(v8Init.cardCopy)
+  ) {
+    throw new Error("v8 Prism Policy Stream controls/copy did not initialize as expected: " + JSON.stringify(v8Init).slice(0, 700));
+  }
+  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; v5 passkey controls (single/file/quorum) present and initially gated; v7 Prism Policy composer present (valid default policy, template/run/download controls, limits + no-audit copy); v8 Prism Policy Stream controls present (policyFileInput/policyFileRunBtn/policyFileStatus/quorumPolicyFileInput, 64 KiB header + 16 KiB encrypted metadata + 1 MiB/16 GiB/16,384 chunk + no-export copy); jsQR loaded");
 
   // Intercept downloads (capture Blob objects and anchor names instead of writing files).
   await cdp.evaluate(`(() => {
@@ -567,6 +600,17 @@ try {
     HTMLAnchorElement.prototype.click = function () {
       window.__smoke.lastDownload = { name: this.download, href: this.href };
     };
+    // Count WebAuthn PRF assertion requests so 0-PRF clauses can be verified directly.
+    const originalCredentialGet = navigator.credentials.get;
+    const boundCredentialGet = originalCredentialGet.bind(navigator.credentials);
+    window.__smoke.passkeyGetCount = 0;
+    try {
+      navigator.credentials.get = function (...args) {
+        window.__smoke.passkeyGetCount += 1;
+        return boundCredentialGet(...args);
+      };
+    } catch (_) {}
+    window.__smoke.credentialGetWrapped = navigator.credentials.get !== originalCredentialGet;
   })()`);
 
   // --- Single v3 with Argon2id + shared passphrase (encrypt, decrypt, reject wrong passphrase).
@@ -3171,7 +3215,923 @@ try {
   transcript.push("v7 Prism Policy composer: default policy + template button OK; invalid policy (missing human 4) and duplicate Prism Card in a threshold>1 clause rejected before WebAuthn with downloads still disabled and no credential created; 4-human 2-clause policy (board 2-of-3 OR chair-legal 2-of-2, passkey only on Alice) encrypted with real WebAuthn PRF (+1 credential only), no active Prism Card required; JSON + HTML downloads valid");
   transcript.push("v7 Prism Policy decrypt: 4 human rows + clause metadata OK; normal button neutral prompt OK; passkey button with humans 1+2 OK; card-only humans 2+3 decrypt with 0 PRFs OK; insufficient clause rejected; UI no-passkey v7 policy decrypts with normal button OK; decrypt panel routes passkey and single-human v7 packets to Human Wall; replacement v7 packet re-renders stale labels/passkey metadata/clause labels OK");
 
-  // Chrome's virtual authenticator keeps at most 3 resident credentials. The earlier v5/v7
+  // --- v8 Prism Policy Stream: streaming .pseal file with OR threshold clauses + real WebAuthn PRF.
+  // Reuse the 4-human v7 policy setup (board 2-of-3 OR chair-legal 2-of-2, passkey only on Alice).
+  // Chrome's virtual authenticator keeps at most 3 resident credentials; clear the earlier v5/v7
+  // credentials before v8 encryption so exactly one fresh passkey (Alice) can be created.
+  await cdp.send("WebAuthn.clearCredentials", { authenticatorId: virtualAuthenticator.authenticatorId });
+  const v8CredCountBefore = ((await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: virtualAuthenticator.authenticatorId
+  })).credentials || []).length;
+  if (v8CredCountBefore !== 0) {
+    throw new Error("Expected the virtual authenticator credentials to be cleared before v8 tests, got " + v8CredCountBefore);
+  }
+  const v8GetWrapped = await cdp.evaluate("Boolean(window.__smoke.credentialGetWrapped)");
+  if (!v8GetWrapped) {
+    throw new Error("navigator.credentials.get wrapper for counting PRF requests was not installed");
+  }
+  const v8Setup = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    smoke.clickTab("human");
+    document.getElementById("cardClearBtn").click();
+    while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length < 4) {
+      document.getElementById("quorumAddParticipantBtn").click();
+    }
+    while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length > 4) {
+      const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+      rows[rows.length - 1].querySelector(".quorum-remove-participant").click();
+    }
+    smoke.setValue("keyKdf", "argon2id");
+    smoke.setValue("keyPassphrase", "");
+    smoke.setValue("quorumTitle", "Smoke v8 Policy Stream Title");
+    smoke.setValue("quorumPlain", "浏览器冒烟测试 · v8 textarea stays unused by file encryption");
+    const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+    const specs = [
+      { label: "Alice", colors: ["#FF0033", "#00C853", "#2979FF"], passphrase: "quorum-pass-1", card: ${JSON.stringify(cards[0].code)}, passkey: true },
+      { label: "Bob", colors: ["#112233", "#445566", "#778899"], passphrase: "", card: ${JSON.stringify(cards[1].code)}, passkey: false },
+      { label: "Carol", colors: ["#102030", "#405060", "#708090"], passphrase: "quorum-pass-3", card: ${JSON.stringify(cards[2].code)}, passkey: false },
+      { label: "Dave", colors: ["#AA3355", "#33AA77", "#3366CC"], passphrase: "quorum-pass-4", card: smoke.v7Card4.code, passkey: false }
+    ];
+    rows.forEach((row, index) => {
+      const spec = specs[index];
+      row.querySelector(".quorum-label").value = spec.label;
+      [...row.querySelectorAll(".quorum-color")].forEach((input, colorIndex) => { input.value = spec.colors[colorIndex]; });
+      row.querySelector(".quorum-passphrase").value = spec.passphrase;
+      row.querySelector(".quorum-card-code").value = spec.card;
+      const box = row.querySelector(".quorum-participant-passkey");
+      box.checked = spec.passkey;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    smoke.setValue("quorumThreshold", "2");
+    const total = 2 * 1024 * 1024 + 333;
+    const original = new Uint8Array(total);
+    for (let i = 0; i < total; i += 1) {
+      original[i] = (i * 31 + ((i >> 8) * 7) + 11) & 255;
+    }
+    const marker = new TextEncoder().encode("v8-stream-secret-marker-0123456789");
+    original.set(marker, 0);
+    original.set(marker, 1024 * 1024 + 17);
+    original.set(marker, total - marker.length);
+    smoke.v8Original = original;
+    const file = new File([original], "smoke-v8-file-密.bin", { type: "application/octet-stream" });
+    smoke.v8EncSliceSizes = [];
+    const rawSlice = file.slice.bind(file);
+    file.slice = function (start, end, type) {
+      const s = start || 0;
+      const e = end === undefined ? file.size : end;
+      smoke.v8EncSliceSizes.push(e - s);
+      return rawSlice(start, end, type);
+    };
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("policyFileInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    // Invalid policy (human 4 unreferenced) must fail before WebAuthn and emit no download.
+    smoke.setValue("policyText", JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [{ id: "board", label: "Board", threshold: 2, members: [1, 2, 3] }]
+    }, null, 2));
+    smoke.v8BlobCount = smoke.blobs.length;
+    smoke.passkeyGetBeforeInvalid = smoke.passkeyGetCount;
+    smoke.lastDownload = null;
+    document.getElementById("policyFileRunBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return {
+      rowCount: rows.length,
+      passkeyBoxes: rows.map((row) => row.querySelector(".quorum-participant-passkey").checked),
+      cardActive: document.getElementById("cardActiveInfo").textContent,
+      invalidTone: document.getElementById("policyFileStatus").dataset.tone,
+      invalidText: document.getElementById("policyFileStatus").textContent,
+      fileRunDisabled: document.getElementById("policyFileRunBtn").disabled,
+      blobCount: smoke.blobs.length,
+      baselineBlobCount: smoke.v8BlobCount,
+      lastDownload: smoke.lastDownload,
+      getBefore: smoke.passkeyGetBeforeInvalid,
+      getAfter: smoke.passkeyGetCount
+    };
+  })()`);
+  const v8CredCountAfterInvalid = ((await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: virtualAuthenticator.authenticatorId
+  })).credentials || []).length;
+  if (
+    v8Setup.rowCount !== 4 ||
+    JSON.stringify(v8Setup.passkeyBoxes) !== JSON.stringify([true, false, false, false]) ||
+    !/尚未载入|cleared|No active/i.test(v8Setup.cardActive) ||
+    v8Setup.invalidTone !== "danger" ||
+    !/v8 文件加密失败/.test(v8Setup.invalidText) || !/missing index 4/.test(v8Setup.invalidText) ||
+    v8Setup.fileRunDisabled ||
+    v8Setup.blobCount !== v8Setup.baselineBlobCount ||
+    v8Setup.lastDownload !== null ||
+    v8Setup.getAfter !== v8Setup.getBefore ||
+    v8CredCountAfterInvalid !== v8CredCountBefore
+  ) {
+    throw new Error("v8 invalid policy did not fail before WebAuthn/download: " + JSON.stringify(v8Setup).slice(0, 800));
+  }
+
+  // Duplicate Prism Card across a threshold>1 clause must also fail before any WebAuthn prompt.
+  const v8DupSetup = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+    rows[1].querySelector(".quorum-card-code").value = ${JSON.stringify(cards[0].code)};
+    smoke.setValue("policyText", JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [
+        { id: "pair", threshold: 2, members: [1, 2] },
+        { id: "rest", threshold: 2, members: [3, 4] }
+      ]
+    }, null, 2));
+    smoke.lastDownload = null;
+    document.getElementById("policyFileRunBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const result = {
+      tone: document.getElementById("policyFileStatus").dataset.tone,
+      text: document.getElementById("policyFileStatus").textContent,
+      blobCount: smoke.blobs.length,
+      baselineBlobCount: smoke.v8BlobCount,
+      lastDownload: smoke.lastDownload,
+      fileRunDisabled: document.getElementById("policyFileRunBtn").disabled,
+      getCount: smoke.passkeyGetCount
+    };
+    rows[1].querySelector(".quorum-card-code").value = ${JSON.stringify(cards[1].code)};
+    return result;
+  })()`);
+  const v8CredCountAfterDuplicate = ((await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: virtualAuthenticator.authenticatorId
+  })).credentials || []).length;
+  if (
+    v8DupSetup.tone !== "danger" ||
+    !/same Prism Card secret/.test(v8DupSetup.text) ||
+    v8DupSetup.blobCount !== v8DupSetup.baselineBlobCount ||
+    v8DupSetup.lastDownload !== null ||
+    v8DupSetup.fileRunDisabled ||
+    v8DupSetup.getCount !== v8Setup.getAfter ||
+    v8CredCountAfterDuplicate !== v8CredCountBefore
+  ) {
+    throw new Error("v8 duplicate-card policy did not fail before WebAuthn/download: " + JSON.stringify(v8DupSetup).slice(0, 700));
+  }
+
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.setValue("policyText", JSON.stringify({
+      schema: "prism-policy/v1",
+      clauses: [
+        { id: "board", label: "Board", threshold: 2, members: [1, 2, 3] },
+        { id: "chair-legal", label: "Chair + Legal", threshold: 2, members: [1, 4] }
+      ]
+    }, null, 2));
+    smoke.lastBlob = null;
+    smoke.lastDownload = null;
+    smoke.v8BlobCountBeforeEncrypt = smoke.blobs.length;
+    smoke.v8GetBeforeEncrypt = smoke.passkeyGetCount;
+    document.getElementById("policyFileRunBtn").click();
+  })()`);
+  await expectSuccess("policyFileStatus", "v8 policy file encryption with real WebAuthn PRF", 300000);
+  const v8CredCountAfterEncrypt = ((await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: virtualAuthenticator.authenticatorId
+  })).credentials || []).length;
+  if (v8CredCountAfterEncrypt !== v8CredCountBefore + 1) {
+    throw new Error("v8 policy file encryption should create exactly one passkey credential (Alice only): " +
+      v8CredCountBefore + " -> " + v8CredCountAfterEncrypt);
+  }
+  const v8Info = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const core = await import("./shared/tri-color-core.js");
+    const container = new Uint8Array(await smoke.lastBlob.arrayBuffer());
+    smoke.v8Container = container;
+    smoke.v8Digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", smoke.v8Original)));
+    const parsed = core.parseFileHeaderV8(container);
+    const header = parsed.header;
+    const headerLength = parsed.headerLength;
+    const headerText = new TextDecoder().decode(container.slice(16 + 4, headerLength));
+    let offset = headerLength;
+    const metaLength = new DataView(container.buffer, container.byteOffset + offset, 4).getUint32(0, false);
+    const metaCipher = container.slice(offset + 4, offset + 4 + Math.min(metaLength, 300));
+    offset += 4 + metaLength;
+    const dataRecordLengths = [];
+    let totalPlainBytes = 0;
+    while (offset < container.length) {
+      const recordLength = new DataView(container.buffer, container.byteOffset + offset, 4).getUint32(0, false);
+      dataRecordLengths.push(recordLength);
+      totalPlainBytes += recordLength - 16;
+      offset += 4 + recordLength;
+    }
+    const findBytes = (haystack, needle) => {
+      outer: for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+        for (let j = 0; j < needle.length; j += 1) {
+          if (haystack[i + j] !== needle[j]) continue outer;
+        }
+        return true;
+      }
+      return false;
+    };
+    const encoder = new TextEncoder();
+    const containerText = new TextDecoder("latin1").decode(container);
+    return {
+      status: document.getElementById("policyFileStatus").textContent,
+      downloadName: smoke.lastDownload ? smoke.lastDownload.name : "",
+      magic: new TextDecoder().decode(container.slice(0, 16)),
+      containerSize: container.length,
+      headerLength,
+      header,
+      headerText,
+      metaLength,
+      metaLooksPlain: new TextDecoder().decode(metaCipher).includes("filename"),
+      dataRecordLengths,
+      totalPlainBytes,
+      sliceSizes: smoke.v8EncSliceSizes.slice(),
+      digest: smoke.v8Digest,
+      containsMarker: findBytes(container, encoder.encode("v8-stream-secret-marker-0123456789")),
+      containsFilename: findBytes(container, encoder.encode("smoke-v8-file-")),
+      containsPassphrase: findBytes(container, encoder.encode("quorum-pass-1")),
+      containsCard0: findBytes(container, encoder.encode(${JSON.stringify(cards[0].code)})),
+      containsCard1: findBytes(container, encoder.encode(${JSON.stringify(cards[1].code)})),
+      containsPrfField: containerText.includes('"prf"'),
+      headerHasTitle: Object.prototype.hasOwnProperty.call(header, "title"),
+      headerHasFilename: Object.prototype.hasOwnProperty.call(header, "filename"),
+      headerHasMime: Object.prototype.hasOwnProperty.call(header, "mimeType"),
+      headerHasSecretText: headerText.includes("smoke-v8") || headerText.includes("v8-stream-secret-marker") ||
+        headerText.includes("quorum-pass-1") || headerText.includes("Smoke v8 Policy Stream Title"),
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeEncrypt,
+      getDelta: smoke.passkeyGetCount - smoke.v8GetBeforeEncrypt,
+      fileRunDisabled: document.getElementById("policyFileRunBtn").disabled,
+      policyRunDisabled: document.getElementById("policyRunBtn").disabled,
+      cardActive: document.getElementById("cardActiveInfo").textContent
+    };
+  })()`);
+  const v8Header = v8Info.header;
+  const v8Clauses = v8Header && v8Header.policy ? v8Header.policy.clauses : [];
+  const v8AlicePasskey = v8Header && v8Header.humans && v8Header.humans[0] ? v8Header.humans[0].passkey : null;
+  const v8ExpectedPlainBytes = 2 * 1024 * 1024 + 333;
+  if (
+    v8Info.magic !== "PRISMSEALFILEv8\n" ||
+    v8Info.downloadName !== "smoke-v8-file-密.bin.pseal" ||
+    v8Header.version !== "tri-color-file/v8" ||
+    !/^[0-9a-f]{16}$/.test(v8Header.policyId || "") ||
+    !/^[0-9a-f]{16}$/.test(v8Header.fileId || "") ||
+    v8Header.chunkSize !== 1048576 ||
+    v8Header.humans.length !== 4 ||
+    JSON.stringify(v8Header.humans.map((human) => human.label)) !== JSON.stringify(["Alice", "Bob", "Carol", "Dave"]) ||
+    !v8Header.humans.every((human) => human.kdf && human.kdf.name === "argon2id") ||
+    JSON.stringify(v8Header.humans.map((human) => human.hasPassphrase)) !== JSON.stringify([true, false, true, true]) ||
+    v8Header.humans[0].passkey === null || v8Header.humans[1].passkey !== null ||
+    v8Header.humans[2].passkey !== null || v8Header.humans[3].passkey !== null ||
+    !v8AlicePasskey ||
+    Object.keys(v8AlicePasskey).sort().join(",") !== "credentialId,rpId,salt" ||
+    !/^[A-Za-z0-9_-]{8,1366}$/.test(v8AlicePasskey.credentialId || "") ||
+    v8AlicePasskey.rpId !== "localhost" || v8AlicePasskey.salt.length !== 44 ||
+    v8Clauses.length !== 2 ||
+    JSON.stringify(v8Clauses.map((clause) => clause.id)) !== JSON.stringify(["board", "chair-legal"]) ||
+    JSON.stringify(v8Clauses.map((clause) => clause.label)) !== JSON.stringify(["Board", "Chair + Legal"]) ||
+    JSON.stringify(v8Clauses.map((clause) => clause.threshold)) !== JSON.stringify([2, 2]) ||
+    JSON.stringify(v8Clauses.map((clause) => clause.members.map((member) => member.index))) !== JSON.stringify([[1, 2, 3], [1, 4]]) ||
+    !v8Clauses.every((clause) => clause.members.every((member) => atob(member.wrapIv).length === 12 && atob(member.wrappedShare).length === 48)) ||
+    !(v8Info.headerLength > 20 && v8Info.headerLength <= 16 + 4 + 64 * 1024) ||
+    JSON.stringify(v8Info.sliceSizes) !== JSON.stringify([1048576, 1048576, 333]) ||
+    JSON.stringify(v8Info.dataRecordLengths) !== JSON.stringify([1048592, 1048592, 349]) ||
+    v8Info.totalPlainBytes !== v8ExpectedPlainBytes ||
+    v8Info.containerSize !== v8Info.headerLength + 4 + v8Info.metaLength + (4 + 1048592) * 2 + (4 + 349) ||
+    !(v8Info.metaLength >= 16 && v8Info.metaLength <= 16 * 1024 + 16) ||
+    v8Info.metaLooksPlain ||
+    v8Info.containsMarker || v8Info.containsFilename || v8Info.containsPassphrase ||
+    v8Info.containsCard0 || v8Info.containsCard1 || v8Info.containsPrfField ||
+    v8Info.headerHasTitle || v8Info.headerHasFilename || v8Info.headerHasMime ||
+    v8Info.headerHasSecretText ||
+    v8Info.blobDelta !== 1 || v8Info.getDelta !== 1 ||
+    !/v8 Prism Policy stream file generated/.test(v8Info.status) ||
+    !v8Info.status.includes(v8Header.policyId) ||
+    !/2 clauses/.test(v8Info.status) || !/Board 2-of-3/.test(v8Info.status) ||
+    !/Chair \+ Legal 2-of-2/.test(v8Info.status) ||
+    !/4 humans/.test(v8Info.status) || !/3 chunks/.test(v8Info.status) ||
+    !/Argon2id/.test(v8Info.status) ||
+    !/passkey PRF required for 1 share \(Alice\)/.test(v8Info.status) ||
+    !/rpId localhost/.test(v8Info.status) ||
+    !/metadata encrypted/.test(v8Info.status) ||
+    !/public header/.test(v8Info.status) || !/no filename or title/.test(v8Info.status) ||
+    !v8Info.status.includes("smoke-v8-file-密.bin.pseal") ||
+    !/no JSON\/HTML export/.test(v8Info.status) ||
+    v8Info.status.includes("quorum-pass-1") || v8Info.status.includes(cards[0].code) ||
+    v8Info.fileRunDisabled || v8Info.policyRunDisabled ||
+    !/尚未载入/.test(v8Info.cardActive)
+  ) {
+    throw new Error("Unexpected v8 policy file encryption state: " + JSON.stringify(v8Info).slice(0, 1600));
+  }
+  transcript.push("v8 Prism Policy Stream encrypt: invalid policy (human 4 unreferenced) and duplicate Prism Card in threshold>1 clause rejected before WebAuthn with 0 PRFs / 0 credentials / no download; 4-human 2-clause policy (board 2-of-3 OR chair-legal 2-of-2, passkey only on Alice) streamed a 2 MiB + 333 B file in 3 chunks via File.slice with real WebAuthn PRF (+1 credential only), no active Prism Card required; PRISMSEALFILEv8 magic, 64 KiB-bounded header without filename/title/MIME, encrypted metadata, no plaintext/filename/card/passphrase/prf in container OK");
+
+  // Import the v8 .pseal into the Human Wall decrypt section (reads only a bounded header prefix).
+  const v8Import = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    smoke.clickTab("human");
+    smoke.v8File = new File([smoke.v8Container], "smoke-v8-file-密.bin.pseal", {
+      type: "application/octet-stream",
+      lastModified: 1700000000000
+    });
+    smoke.v8DecSlices = [];
+    const rawSlice = smoke.v8File.slice.bind(smoke.v8File);
+    smoke.v8File.slice = function (start, end, type) {
+      const s = start || 0;
+      const e = end === undefined ? smoke.v8File.size : end;
+      smoke.v8DecSlices.push(e - s);
+      return rawSlice(start, end, type);
+    };
+    const dt = new DataTransfer();
+    dt.items.add(smoke.v8File);
+    const input = document.getElementById("quorumPolicyFileInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    return {
+      metaTone: document.getElementById("quorumDecryptMeta").dataset.tone,
+      meta: document.getElementById("quorumDecryptMeta").textContent,
+      statusTone: document.getElementById("quorumDecryptStatus").dataset.tone,
+      status: document.getElementById("quorumDecryptStatus").textContent,
+      output: document.getElementById("quorumDecryptOutput").value,
+      sourceValue: document.getElementById("quorumDecryptSource").value,
+      rows: rows.length,
+      labels: rows.map((row) => row.querySelector("strong").textContent),
+      shareIndexes: rows.map((row) => row.dataset.shareIndex),
+      shareMeta: rows.map((row) => row.querySelector(".share-head-meta").textContent),
+      shareNotes: rows.map((row) => {
+        const note = row.querySelector(".quorum-share-passkey-note");
+        return note ? note.textContent : "";
+      }),
+      passkeyRowFlags: rows.map((row) => row.dataset.passkeyRequired),
+      passkeyRowClasses: rows.map((row) => row.classList.contains("quorum-passkey-share")),
+      rowFieldsOk: rows.every((row) =>
+        row.querySelectorAll(".quorum-share-color").length === 3 &&
+        !!row.querySelector(".quorum-share-passphrase") &&
+        !!row.querySelector(".quorum-share-card") &&
+        !!row.querySelector(".quorum-fill-current-card")
+      ),
+      decryptDisabled: document.getElementById("quorumDecryptBtn").disabled,
+      passkeyBtnHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+      passkeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+      passkeyNoteHidden: document.getElementById("quorumPasskeyDecryptNote").classList.contains("hidden"),
+      passkeyNote: document.getElementById("quorumPasskeyDecryptNote").textContent,
+      decSlices: smoke.v8DecSlices.slice()
+    };
+  })()`);
+  if (
+    v8Import.metaTone !== "success" ||
+    !/Parsed v8 Prism Policy file/.test(v8Import.meta) ||
+    !/any one clause unlocks \(OR semantics\)/.test(v8Import.meta) ||
+    !/filename \(local\): smoke-v8-file-密\.bin\.pseal/.test(v8Import.meta) ||
+    !v8Import.meta.includes(v8Header.policyId) ||
+    !/2 clauses/.test(v8Import.meta) || !/Board 2-of-3/.test(v8Import.meta) ||
+    !/Chair \+ Legal 2-of-2/.test(v8Import.meta) ||
+    !/4 humans/.test(v8Import.meta) ||
+    !/Board \(board\): 2 of 3 humans \[Alice, Bob, Carol\]/.test(v8Import.meta) ||
+    !/Chair \+ Legal \(chair-legal\): 2 of 2 humans \[Alice, Dave\]/.test(v8Import.meta) ||
+    !/passkey PRF required for 1 share \(Alice\)/.test(v8Import.meta) ||
+    !/public header/.test(v8Import.meta) || !/metadata encrypted/.test(v8Import.meta) ||
+    /· title:/.test(v8Import.meta) || v8Import.meta.includes("Smoke v8 Policy Stream Title") ||
+    v8Import.statusTone !== "" ||
+    !/v8 Prism Policy file parsed/.test(v8Import.status) ||
+    !/使用 Passkey PRF 验证并解密/.test(v8Import.status) ||
+    !/0 PRFs/.test(v8Import.status) ||
+    v8Import.output !== "" || v8Import.sourceValue !== "" ||
+    v8Import.rows !== 4 ||
+    JSON.stringify(v8Import.labels) !== JSON.stringify(["Alice", "Bob", "Carol", "Dave"]) ||
+    JSON.stringify(v8Import.shareIndexes) !== JSON.stringify(["1", "2", "3", "4"]) ||
+    !/Human 1 \/ 4/.test(v8Import.shareMeta[0]) || !/需要口令/.test(v8Import.shareMeta[0]) || !/需要 Passkey PRF/.test(v8Import.shareMeta[0]) ||
+    !/Human 2 \/ 4/.test(v8Import.shareMeta[1]) || !/无需口令/.test(v8Import.shareMeta[1]) || !/无需 Passkey/.test(v8Import.shareMeta[1]) ||
+    !/Human 4 \/ 4/.test(v8Import.shareMeta[3]) || !/需要口令/.test(v8Import.shareMeta[3]) ||
+    !v8Import.rowFieldsOk ||
+    !v8Import.shareNotes[0].includes(v8AlicePasskey.credentialId) || !/localhost/.test(v8Import.shareNotes[0]) ||
+    v8Import.shareNotes[1] !== "" || v8Import.shareNotes[2] !== "" || v8Import.shareNotes[3] !== "" ||
+    JSON.stringify(v8Import.passkeyRowFlags) !== JSON.stringify(["true", "false", "false", "false"]) ||
+    JSON.stringify(v8Import.passkeyRowClasses) !== JSON.stringify([true, false, false, false]) ||
+    v8Import.decryptDisabled || v8Import.passkeyBtnHidden || v8Import.passkeyBtnDisabled ||
+    v8Import.passkeyNoteHidden ||
+    !/v8 Prism Policy 文件 含 Passkey 份额/.test(v8Import.passkeyNote) ||
+    !/Alice/.test(v8Import.passkeyNote) || !/localhost/.test(v8Import.passkeyNote) ||
+    !/任意一个条款满足即可解密/.test(v8Import.passkeyNote) ||
+    JSON.stringify(v8Import.decSlices) !== JSON.stringify([65556])
+  ) {
+    throw new Error("Unexpected v8 policy file import/UI state: " + JSON.stringify(v8Import).slice(0, 1500));
+  }
+
+  // Clicking parse with the v8 file loaded must keep it active and keep typed share rows.
+  const v8Keep = await cdp.evaluate(`(async () => {
+    const row1 = document.querySelector('#quorumDecryptRows [data-share-index="1"]');
+    row1.querySelectorAll(".quorum-share-color").forEach((input, index) => {
+      input.value = ["#FF0033", "#00C853", "#2979FF"][index];
+    });
+    row1.querySelector(".quorum-share-passphrase").value = "quorum-pass-1";
+    row1.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[0].code)};
+    document.getElementById("quorumParseBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    return {
+      rows: rows.length,
+      meta: document.getElementById("quorumDecryptMeta").textContent,
+      keptRow1Color: rows[0].querySelector(".quorum-share-color").value,
+      keptRow1Card: rows[0].querySelector(".quorum-share-card").value,
+      passkeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled
+    };
+  })()`);
+  if (
+    v8Keep.rows !== 4 ||
+    !/Parsed v8 Prism Policy file/.test(v8Keep.meta) ||
+    v8Keep.keptRow1Color !== "#FF0033" ||
+    v8Keep.keptRow1Card !== cards[0].code ||
+    v8Keep.passkeyBtnDisabled
+  ) {
+    throw new Error("v8 policy file parse button did not keep the loaded file/rows: " + JSON.stringify(v8Keep).slice(0, 600));
+  }
+
+  // Fill Bob too; the normal button must only show the neutral passkey prompt and not decrypt.
+  const v8Neutral = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const row2 = document.querySelector('#quorumDecryptRows [data-share-index="2"]');
+    row2.querySelectorAll(".quorum-share-color").forEach((input, index) => {
+      input.value = ["#112233", "#445566", "#778899"][index];
+    });
+    row2.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[1].code)};
+    smoke.v8BlobCountBeforeDecrypt = smoke.blobs.length;
+    smoke.lastDownload = null;
+    smoke.v8GetBeforeNeutral = smoke.passkeyGetCount;
+    document.getElementById("quorumDecryptBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const s = document.getElementById("quorumDecryptStatus");
+    return {
+      tone: s.dataset.tone,
+      text: s.textContent,
+      output: document.getElementById("quorumDecryptOutput").value,
+      blobCount: smoke.blobs.length,
+      baselineBlobCount: smoke.v8BlobCountBeforeDecrypt,
+      lastDownload: smoke.lastDownload,
+      getBefore: smoke.v8GetBeforeNeutral,
+      getAfter: smoke.passkeyGetCount
+    };
+  })()`);
+  if (
+    v8Neutral.tone !== "" ||
+    !/Passkey verification available/.test(v8Neutral.text) ||
+    !/v8 Prism Policy file/.test(v8Neutral.text) ||
+    !/使用 Passkey PRF 验证并解密/.test(v8Neutral.text) ||
+    !/Nothing was decrypted/.test(v8Neutral.text) ||
+    v8Neutral.output !== "" ||
+    v8Neutral.blobCount !== v8Neutral.baselineBlobCount ||
+    v8Neutral.lastDownload !== null ||
+    v8Neutral.getAfter !== v8Neutral.getBefore
+  ) {
+    throw new Error("v8 policy file normal decrypt did not show the neutral passkey prompt: " + JSON.stringify(v8Neutral).slice(0, 700));
+  }
+
+  // Alice (passkey) + Bob (card-only): board 2-of-3 satisfied; exactly one PRF assertion for Alice.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.v8DecSlices.length = 0;
+    smoke.v8BlobCountBeforeDecrypt = smoke.blobs.length;
+    smoke.lastBlob = null;
+    smoke.lastDownload = null;
+    smoke.v8GetBeforePasskey = smoke.passkeyGetCount;
+    document.getElementById("quorumPasskeyDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    '(() => { const s = document.getElementById("quorumDecryptStatus"); return s.dataset.tone === "success" && /v8 Prism Policy file decrypted/.test(s.textContent); })()',
+    "v8 policy file decryption with Alice passkey + Bob",
+    180000
+  );
+  const v8DecryptInfo = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const bytes = new Uint8Array(await smoke.lastBlob.arrayBuffer());
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    return {
+      status: document.getElementById("quorumDecryptStatus").textContent,
+      output: document.getElementById("quorumDecryptOutput").value,
+      downloadName: smoke.lastDownload ? smoke.lastDownload.name : "",
+      mimeType: smoke.lastBlob ? smoke.lastBlob.type : "",
+      plainSize: bytes.length,
+      digest,
+      sliceSizes: smoke.v8DecSlices.slice(),
+      getDelta: smoke.passkeyGetCount - smoke.v8GetBeforePasskey,
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeDecrypt,
+      quorumBtnDisabled: document.getElementById("quorumDecryptBtn").disabled,
+      passkeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled
+    };
+  })()`);
+  const v8CredCountAfterDecrypt = ((await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: virtualAuthenticator.authenticatorId
+  })).credentials || []).length;
+  if (
+    !/Policy clause satisfied\. v8 Prism Policy file decrypted/.test(v8DecryptInfo.status) ||
+    !v8DecryptInfo.status.includes(v8Header.policyId) ||
+    !/2 clauses/.test(v8DecryptInfo.status) || !/4 humans/.test(v8DecryptInfo.status) ||
+    !/3 chunk\(s\)/.test(v8DecryptInfo.status) ||
+    !v8DecryptInfo.status.includes(String(v8ExpectedPlainBytes) + " bytes") ||
+    !/2 share row\(s\) submitted/.test(v8DecryptInfo.status) ||
+    !/1 passkey PRF verified/.test(v8DecryptInfo.status) ||
+    !v8DecryptInfo.status.includes("downloaded smoke-v8-file-密.bin") ||
+    v8DecryptInfo.output !== "" ||
+    v8DecryptInfo.downloadName !== "smoke-v8-file-密.bin" ||
+    v8DecryptInfo.mimeType !== "application/octet-stream" ||
+    v8DecryptInfo.plainSize !== v8ExpectedPlainBytes ||
+    JSON.stringify(v8DecryptInfo.digest) !== JSON.stringify(v8Info.digest) ||
+    v8DecryptInfo.getDelta !== 1 ||
+    v8DecryptInfo.blobDelta !== 1 ||
+    v8CredCountAfterDecrypt !== v8CredCountBefore + 1 ||
+    v8DecryptInfo.quorumBtnDisabled || v8DecryptInfo.passkeyBtnDisabled ||
+    v8DecryptInfo.sliceSizes.length < 7 ||
+    Math.max(...v8DecryptInfo.sliceSizes) > 1048576 + 20
+  ) {
+    throw new Error("Unexpected v8 policy file decryption (Alice + Bob): " + JSON.stringify(v8DecryptInfo).slice(0, 1100));
+  }
+
+  // Card-only humans 2 + 3 (board 2-of-3): passkey button must acquire zero PRFs.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const row1 = byIndex.get("1");
+    row1.querySelectorAll(".quorum-share-color").forEach((input) => { input.value = ""; });
+    row1.querySelector(".quorum-share-passphrase").value = "";
+    row1.querySelector(".quorum-share-card").value = "";
+    const row3 = byIndex.get("3");
+    ["#102030", "#405060", "#708090"].forEach((color, index) => {
+      row3.querySelectorAll(".quorum-share-color")[index].value = color;
+    });
+    row3.querySelector(".quorum-share-passphrase").value = "quorum-pass-3";
+    row3.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[2].code)};
+    smoke.v8DecSlices.length = 0;
+    smoke.v8BlobCountBeforeDecrypt = smoke.blobs.length;
+    smoke.lastBlob = null;
+    smoke.lastDownload = null;
+    smoke.v8GetBeforeCardOnly = smoke.passkeyGetCount;
+    document.getElementById("quorumPasskeyDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    '(() => { const s = document.getElementById("quorumDecryptStatus"); return s.dataset.tone === "success" && /v8 Prism Policy file decrypted/.test(s.textContent) && /0 passkey PRF verified/.test(s.textContent); })()',
+    "v8 policy file decryption with card-only humans 2+3 (0 PRFs)",
+    120000
+  );
+  const v8NoPrf = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const bytes = new Uint8Array(await smoke.lastBlob.arrayBuffer());
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    return {
+      status: document.getElementById("quorumDecryptStatus").textContent,
+      output: document.getElementById("quorumDecryptOutput").value,
+      downloadName: smoke.lastDownload ? smoke.lastDownload.name : "",
+      plainSize: bytes.length,
+      digest,
+      getDelta: smoke.passkeyGetCount - smoke.v8GetBeforeCardOnly,
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeDecrypt
+    };
+  })()`);
+  const v8CredCountAfterNoPrf = ((await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: virtualAuthenticator.authenticatorId
+  })).credentials || []).length;
+  if (
+    !/2 share row\(s\) submitted/.test(v8NoPrf.status) ||
+    !/0 passkey PRF verified/.test(v8NoPrf.status) ||
+    v8NoPrf.output !== "" ||
+    v8NoPrf.downloadName !== "smoke-v8-file-密.bin" ||
+    v8NoPrf.plainSize !== v8ExpectedPlainBytes ||
+    JSON.stringify(v8NoPrf.digest) !== JSON.stringify(v8Info.digest) ||
+    v8NoPrf.getDelta !== 0 ||
+    v8NoPrf.blobDelta !== 1 ||
+    v8CredCountAfterNoPrf !== v8CredCountBefore + 1
+  ) {
+    throw new Error("Unexpected v8 0-PRF card-only decryption: " + JSON.stringify(v8NoPrf).slice(0, 1000));
+  }
+
+  // Bob (board only) + Dave (chair-legal only) satisfy no clause: rejected with the core message, no download.
+  const v8Insufficient = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const row3 = byIndex.get("3");
+    row3.querySelectorAll(".quorum-share-color").forEach((input) => { input.value = ""; });
+    row3.querySelector(".quorum-share-passphrase").value = "";
+    row3.querySelector(".quorum-share-card").value = "";
+    const row4 = byIndex.get("4");
+    ["#AA3355", "#33AA77", "#3366CC"].forEach((color, index) => {
+      row4.querySelectorAll(".quorum-share-color")[index].value = color;
+    });
+    row4.querySelector(".quorum-share-passphrase").value = "quorum-pass-4";
+    row4.querySelector(".quorum-share-card").value = smoke.v7Card4.code;
+    smoke.v8BlobCountBeforeDecrypt = smoke.blobs.length;
+    smoke.lastDownload = null;
+    smoke.v8GetBeforeInsufficient = smoke.passkeyGetCount;
+    document.getElementById("quorumPasskeyDecryptBtn").click();
+    const started = Date.now();
+    while (Date.now() - started < 60000) {
+      const s = document.getElementById("quorumDecryptStatus");
+      if (s.dataset.tone === "danger") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const s = document.getElementById("quorumDecryptStatus");
+    return {
+      tone: s.dataset.tone,
+      text: s.textContent,
+      output: document.getElementById("quorumDecryptOutput").value,
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeDecrypt,
+      lastDownload: smoke.lastDownload,
+      getDelta: smoke.passkeyGetCount - smoke.v8GetBeforeInsufficient
+    };
+  })()`);
+  if (
+    v8Insufficient.tone !== "danger" ||
+    !/Decrypt failed: Not enough valid human shares to satisfy any policy clause for this v8 file\./.test(v8Insufficient.text) ||
+    v8Insufficient.output !== "" ||
+    v8Insufficient.blobDelta !== 0 ||
+    v8Insufficient.lastDownload !== null ||
+    v8Insufficient.getDelta !== 0
+  ) {
+    throw new Error("Unexpected v8 insufficient-clause rejection: " + JSON.stringify(v8Insufficient).slice(0, 800));
+  }
+
+  // Replacement v8 file (same header/policyId, new name/mtime) re-renders fresh rows and metadata.
+  const v8Replacement = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const row2 = document.querySelector('#quorumDecryptRows [data-share-index="2"]');
+    row2.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[1].code)};
+    const replacement = new File([smoke.v8Container], "smoke-v8-replaced.pseal", {
+      type: "application/octet-stream",
+      lastModified: 1700000001234
+    });
+    const dt = new DataTransfer();
+    dt.items.add(replacement);
+    const input = document.getElementById("quorumPolicyFileInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    return {
+      rows: rows.length,
+      meta: document.getElementById("quorumDecryptMeta").textContent,
+      staleRow2Card: rows[1] ? rows[1].querySelector(".quorum-share-card").value : "missing",
+      rowLabels: rows.map((row) => row.querySelector("strong").textContent),
+      status: document.getElementById("quorumDecryptStatus").textContent,
+      output: document.getElementById("quorumDecryptOutput").value
+    };
+  })()`);
+  if (
+    v8Replacement.rows !== 4 ||
+    !/filename \(local\): smoke-v8-replaced\.pseal/.test(v8Replacement.meta) ||
+    v8Replacement.staleRow2Card !== "" ||
+    JSON.stringify(v8Replacement.rowLabels) !== JSON.stringify(["Alice", "Bob", "Carol", "Dave"]) ||
+    !/v8 Prism Policy file parsed/.test(v8Replacement.status) ||
+    v8Replacement.output !== ""
+  ) {
+    throw new Error("v8 replacement file did not re-render fresh rows: " + JSON.stringify(v8Replacement).slice(0, 800));
+  }
+
+  // Non-v8 file and malformed v8 header must clear rows/buttons and surface clear errors.
+  const v8BadInputs = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const input = document.getElementById("quorumPolicyFileInput");
+    const importFile = async (file) => {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return {
+        metaTone: document.getElementById("quorumDecryptMeta").dataset.tone,
+        meta: document.getElementById("quorumDecryptMeta").textContent,
+        rows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+        decryptDisabled: document.getElementById("quorumDecryptBtn").disabled,
+        passkeyHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+        passkeyDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+        output: document.getElementById("quorumDecryptOutput").value
+      };
+    };
+    const plain = await importFile(new File([new TextEncoder().encode("not a v8 policy stream")], "plain.txt", { type: "text/plain" }));
+    const malformedBytes = new Uint8Array(16 + 4 + 2);
+    malformedBytes.set(new TextEncoder().encode("PRISMSEALFILEv8\\n"), 0);
+    new DataView(malformedBytes.buffer).setUint32(16, 2, false);
+    malformedBytes.set([123, 125], 20);
+    const malformed = await importFile(new File([malformedBytes], "broken-v8.pseal", { type: "application/octet-stream" }));
+    return { plain, malformed };
+  })()`);
+  const badPlain = v8BadInputs.plain;
+  const badHeader = v8BadInputs.malformed;
+  if (
+    badPlain.metaTone !== "danger" ||
+    !/Not a v8 Prism Policy \.pseal file/.test(badPlain.meta) ||
+    !/PRISMSEALFILEv8/.test(badPlain.meta) ||
+    badPlain.rows !== 0 || !badPlain.decryptDisabled ||
+    !badPlain.passkeyHidden || !badPlain.passkeyDisabled || badPlain.output !== "" ||
+    badHeader.metaTone !== "danger" ||
+    !/v8 Prism Policy header parse failed/.test(badHeader.meta) ||
+    !/Unsupported or invalid tri-color file container/.test(badHeader.meta) ||
+    badHeader.rows !== 0 || !badHeader.decryptDisabled ||
+    !badHeader.passkeyHidden || !badHeader.passkeyDisabled || badHeader.output !== ""
+  ) {
+    throw new Error("v8 bad input handling failed: " + JSON.stringify(v8BadInputs).slice(0, 900));
+  }
+
+  // Loading a valid v8 file clears the textarea; pasting v7 packet JSON then clears the v8 state and renders v7 rows.
+  const v8Reimport = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const file = new File([smoke.v8Container], "smoke-v8-file-密.bin.pseal", { type: "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("quorumPolicyFileInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const result = {
+      metaTone: document.getElementById("quorumDecryptMeta").dataset.tone,
+      meta: document.getElementById("quorumDecryptMeta").textContent,
+      rows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+      sourceValue: document.getElementById("quorumDecryptSource").value,
+      decryptDisabled: document.getElementById("quorumDecryptBtn").disabled
+    };
+    smoke.setValue("quorumDecryptSource", smoke.v7PolicyJson);
+    return result;
+  })()`);
+  if (
+    v8Reimport.metaTone !== "success" ||
+    !/Parsed v8 Prism Policy file/.test(v8Reimport.meta) ||
+    v8Reimport.rows !== 4 || v8Reimport.sourceValue !== "" || v8Reimport.decryptDisabled
+  ) {
+    throw new Error("v8 re-import did not clear the textarea/render rows: " + JSON.stringify(v8Reimport).slice(0, 700));
+  }
+  await cdp.waitFor(
+    '(() => { const m = document.getElementById("quorumDecryptMeta"); return m.dataset.tone === "success" && /Parsed v7 Prism Policy packet/.test(m.textContent) && document.querySelectorAll("#quorumDecryptRows [data-share-index]").length === 4; })()',
+    "v7 packet JSON replaces the loaded v8 file state",
+    15000
+  );
+  const v8ToV7 = await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    return {
+      meta: document.getElementById("quorumDecryptMeta").textContent,
+      rows: rows.length,
+      labels: rows.map((row) => row.querySelector("strong").textContent),
+      status: document.getElementById("quorumDecryptStatus").textContent,
+      passkeyBtnHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+      passkeyNote: document.getElementById("quorumPasskeyDecryptNote").textContent
+    };
+  })()`);
+  if (
+    !/Parsed v7 Prism Policy packet/.test(v8ToV7.meta) ||
+    !/title: Smoke v7 Policy/.test(v8ToV7.meta) ||
+    /Parsed v8 Prism Policy file/.test(v8ToV7.meta) ||
+    v8ToV7.rows !== 4 ||
+    JSON.stringify(v8ToV7.labels) !== JSON.stringify(["Alice", "Bob", "Carol", "Dave"]) ||
+    !/Packet parsed/.test(v8ToV7.status) ||
+    v8ToV7.passkeyBtnHidden ||
+    !/v7 Prism Policy 含 Passkey 份额/.test(v8ToV7.passkeyNote)
+  ) {
+    throw new Error("v7 packet JSON did not replace the v8 file state cleanly: " + JSON.stringify(v8ToV7).slice(0, 900));
+  }
+
+  // A v8 file with no passkey humans decrypts with the normal button (no neutral prompt, no WebAuthn).
+  const v8NoPasskey = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    const core = await import("./shared/tri-color-core.js");
+    const container = await core.encryptPolicyFileBytes(
+      new TextEncoder().encode("v8 no-passkey policy file secret"),
+      "v8-nopasskey.txt",
+      "text/plain",
+      [
+        { label: "Alice", colors: ["#FF0033", "#00C853", "#2979FF"], passphrase: "quorum-pass-1", cardCode: ${JSON.stringify(cards[0].code)} },
+        { label: "Bob", colors: ["#112233", "#445566", "#778899"], passphrase: "", cardCode: ${JSON.stringify(cards[1].code)} }
+      ],
+      { schema: "prism-policy/v1", clauses: [{ id: "pair", label: "Pair", threshold: 2, members: [1, 2] }] },
+      { kdf: "pbkdf2", iterations: 600000 }
+    );
+    smoke.v8NoPasskeyContainer = container;
+    const file = new File([container], "v8-nopasskey.pseal", { type: "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("quorumPolicyFileInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const importedRows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const imported = {
+      meta: document.getElementById("quorumDecryptMeta").textContent,
+      rows: importedRows.length,
+      passkeyHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+      passkeyNoteHidden: document.getElementById("quorumPasskeyDecryptNote").classList.contains("hidden"),
+      decryptDisabled: document.getElementById("quorumDecryptBtn").disabled,
+      status: document.getElementById("quorumDecryptStatus").textContent
+    };
+    const fill = (row, colors, passphrase, card) => {
+      row.querySelectorAll(".quorum-share-color").forEach((inputEl, index) => { inputEl.value = colors[index]; });
+      row.querySelector(".quorum-share-passphrase").value = passphrase;
+      row.querySelector(".quorum-share-card").value = card;
+    };
+    fill(importedRows[0], ["#FF0033", "#00C853", "#2979FF"], "quorum-pass-1", ${JSON.stringify(cards[0].code)});
+    fill(importedRows[1], ["#112233", "#445566", "#778899"], "", ${JSON.stringify(cards[1].code)});
+    smoke.v8BlobCountBeforeNoPasskey = smoke.blobs.length;
+    smoke.lastBlob = null;
+    smoke.lastDownload = null;
+    smoke.v8GetBeforeNoPasskey = smoke.passkeyGetCount;
+    document.getElementById("quorumDecryptBtn").click();
+    const started = Date.now();
+    while (Date.now() - started < 60000) {
+      const s = document.getElementById("quorumDecryptStatus");
+      if (s.dataset.tone === "success" || s.dataset.tone === "danger") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const statusNode = document.getElementById("quorumDecryptStatus");
+    const downloaded = smoke.lastBlob ? await smoke.lastBlob.text() : "";
+    return {
+      imported,
+      statusTone: statusNode.dataset.tone,
+      status: statusNode.textContent,
+      output: document.getElementById("quorumDecryptOutput").value,
+      downloadName: smoke.lastDownload ? smoke.lastDownload.name : "",
+      downloaded,
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeNoPasskey,
+      getDelta: smoke.passkeyGetCount - smoke.v8GetBeforeNoPasskey
+    };
+  })()`);
+  if (
+    v8NoPasskey.imported.rows !== 2 ||
+    !/Parsed v8 Prism Policy file/.test(v8NoPasskey.imported.meta) ||
+    !/no passkey shares/.test(v8NoPasskey.imported.meta) ||
+    !v8NoPasskey.imported.passkeyHidden || !v8NoPasskey.imported.passkeyNoteHidden ||
+    v8NoPasskey.imported.decryptDisabled ||
+    !/用人类份额解密/.test(v8NoPasskey.imported.status) ||
+    v8NoPasskey.statusTone !== "success" ||
+    !/Policy clause satisfied\. v8 Prism Policy file decrypted/.test(v8NoPasskey.status) ||
+    !/2 humans/.test(v8NoPasskey.status) || !/1 clause/.test(v8NoPasskey.status) ||
+    !/0 passkey PRF verified/.test(v8NoPasskey.status) ||
+    v8NoPasskey.output !== "" ||
+    v8NoPasskey.downloadName !== "v8-nopasskey.txt" ||
+    v8NoPasskey.downloaded !== "v8 no-passkey policy file secret" ||
+    v8NoPasskey.blobDelta !== 1 || v8NoPasskey.getDelta !== 0
+  ) {
+    throw new Error("v8 no-passkey policy file normal decrypt failed: " + JSON.stringify(v8NoPasskey).slice(0, 1000));
+  }
+
+  // File panel must keep its explicit v6 CLI/core-only rejection.
+  const v6FilePanel = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    smoke.clickTab("file");
+    const file = new File([new TextEncoder().encode("PRISMSEALFILEv6\\n")], "fake-v6.pseal", { type: "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("fileCipherInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    smoke.v8BlobCountBeforeV6Panel = smoke.blobs.length;
+    smoke.lastDownload = null;
+    document.getElementById("fileDecryptBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const s = document.getElementById("fileStatus");
+    return {
+      tone: s.dataset.tone,
+      text: s.textContent,
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeV6Panel,
+      lastDownload: smoke.lastDownload
+    };
+  })()`);
+  if (
+    v6FilePanel.tone !== "danger" ||
+    !/v6 quorum streaming files are currently supported via the CLI\/core/.test(v6FilePanel.text) ||
+    !/browser v6 quorum-file support is not available in this release/.test(v6FilePanel.text) ||
+    v6FilePanel.blobDelta !== 0 ||
+    v6FilePanel.lastDownload !== null
+  ) {
+    throw new Error("File panel v6 rejection changed: " + JSON.stringify(v6FilePanel).slice(0, 700));
+  }
+
+  // File panel must explicitly redirect v8 .pseal files to the Human Wall decrypt section (no decrypt/download).
+  const v8FilePanel = await cdp.evaluate(`(async () => {
+    const smoke = window.__smoke;
+    smoke.clickTab("file");
+    smoke.setChecked("fileHumanGate", false);
+    const file = new File([smoke.v8Container], "smoke-v8-file-密.bin.pseal", { type: "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById("fileCipherInput");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    smoke.v8BlobCountBeforeFilePanel = smoke.blobs.length;
+    smoke.lastDownload = null;
+    document.getElementById("fileDecryptBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const s = document.getElementById("fileStatus");
+    return {
+      tone: s.dataset.tone,
+      text: s.textContent,
+      blobDelta: smoke.blobs.length - smoke.v8BlobCountBeforeFilePanel,
+      lastDownload: smoke.lastDownload
+    };
+  })()`);
+  if (
+    v8FilePanel.tone !== "danger" ||
+    !/v8 Prism Policy streaming files are decrypted in the Human Wall/.test(v8FilePanel.text) ||
+    !/导入 v8 策略流 \.pseal 文件/.test(v8FilePanel.text) ||
+    !/File panel handles v3\/v5 single-share files/.test(v8FilePanel.text) ||
+    v8FilePanel.blobDelta !== 0 ||
+    v8FilePanel.lastDownload !== null
+  ) {
+    throw new Error("File panel v8 redirect message was unexpected: " + JSON.stringify(v8FilePanel).slice(0, 700));
+  }
+  await cdp.evaluate('window.__smoke.clickTab("human")');
+  transcript.push("v8 Prism Policy Stream decrypt: .pseal import read only a 65,556-byte header prefix and rendered 4 human rows + clause/passkey metadata (no title shown); parse button kept the loaded file/rows; normal button neutral prompt OK; passkey button with Alice + Bob matched original bytes (3 chunks, 2,097,485 bytes, 1 PRF assertion) OK; card-only Bob + Carol decrypted with 0 new PRF requests OK; Bob + Dave (no satisfied clause) rejected with the core v8 message and no download; replacement file re-rendered fresh rows/metadata; non-v8 and malformed v8 headers cleared rows/buttons with clear errors; v7 packet JSON clears the v8 state and routes back to packet logic; v8 no-passkey policy file decrypts with the normal button (0 WebAuthn); File panel keeps the explicit v6 CLI/core-only rejection and redirects v8 .pseal to Human Wall OK");
+
+  // Chrome's virtual authenticator keeps at most 3 resident credentials. The earlier v5/v7/v8
   // tests filled those slots, so clear them before the v5 file test registers a fresh passkey.
   await cdp.send("WebAuthn.clearCredentials", { authenticatorId: virtualAuthenticator.authenticatorId });
 
@@ -3508,7 +4468,7 @@ try {
 
   // Optional documentation screenshot: SMOKE_SCREENSHOT=1 writes docs/assets/prismseal-workbench.png
   // (or SMOKE_SCREENSHOT_PATH overrides the target) from a clean, settled Human Wall view
-  // focused on the v7 Prism Policy composer and the decrypt card below it.
+  // focused on the Prism Policy composer (v7 packets + v8 streaming .pseal) and the decrypt card below it.
   if (process.env.SMOKE_SCREENSHOT === "1" || process.env.SMOKE_SCREENSHOT_PATH) {
     const targetPath = process.env.SMOKE_SCREENSHOT_PATH
       ? path.resolve(rootDir, process.env.SMOKE_SCREENSHOT_PATH)
@@ -3553,12 +4513,23 @@ try {
       document.getElementById("policyOutput").value = "";
       document.getElementById("policyDownloadJsonBtn").disabled = true;
       document.getElementById("policyDownloadHtmlBtn").disabled = true;
+      const policyFileInput = document.getElementById("policyFileInput");
+      if (policyFileInput) {
+        policyFileInput.value = "";
+      }
+      const policyFileStatus = document.getElementById("policyFileStatus");
+      policyFileStatus.textContent = "尚未生成 v8 策略流文件。请先在上方 k-of-n 区填写至少 1 位完整参与者（建议 2 位以上，最多 16 位），编辑策略 JSON，选择文件后点击「加密所选文件为 v8 策略流」。校验失败会先于任何 WebAuthn 提示返回；成功后下载 .pseal 文件（文件名、标题、MIME 与内容均加密；公开头部不含文件名或标题）。v8 仅输出 .pseal 流式文件，没有 JSON/HTML 导出。";
+      policyFileStatus.dataset.tone = "";
+      document.getElementById("policyFileRunBtn").disabled = false;
       smoke.setValue("quorumDecryptSource", "");
       document.getElementById("quorumParseBtn").click();
       document.getElementById("quorumDecryptOutput").value = "";
       const quorumDecryptStatus = document.getElementById("quorumDecryptStatus");
-      quorumDecryptStatus.textContent = "尚未解密。缺少份额、卡片代码不匹配、口令错误、Passkey PRF 不匹配或没有任何条款满足时，会由核心直接拒绝并显示原因。v4 与不含 Passkey 份额的 v5/v7 包可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包与 v7 策略包请使用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证）。";
+      quorumDecryptStatus.textContent = "尚未解密。缺少份额、卡片代码不匹配、口令错误、Passkey PRF 不匹配或没有任何条款满足时，会由核心直接拒绝并显示原因。v4 与不含 Passkey 份额的 v5/v7 包可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包与 v7 策略包请使用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证）。导入 v8 策略流 .pseal 文件后填写任意一个条款所需的人类份额，解密成功后会自动下载还原后的原始文件（明文不会写入下方文本框）。";
       quorumDecryptStatus.dataset.tone = "";
+      const quorumDecryptMeta = document.getElementById("quorumDecryptMeta");
+      quorumDecryptMeta.textContent = "尚未解析。解析成功后会在下方显示每个份额/人类的输入行；v4/v5 阈值包最少需要 k 份有效份额；v7 策略包或导入的 v8 策略流文件需要满足任意一个条款（任一满足门槛的条款即可解锁），并显示条款标签、门槛与成员。v8 文件只读取公开头部（≤64 KiB），文件名/标题/MIME 在加密元数据中，不会在此显示。";
+      quorumDecryptMeta.dataset.tone = "";
       const cardScanStatus = document.getElementById("cardScanStatus");
       cardScanStatus.textContent = "摄像头未开启。扫码只在本机识别卡片二维码。";
       cardScanStatus.dataset.tone = "";
@@ -3573,13 +4544,15 @@ try {
     const policyClip = await cdp.evaluate(`(() => {
       const policyCard = document.querySelector(".policy-card");
       const consolePanel = document.querySelector(".console-panel");
-      const policyTop = Math.round(policyCard.getBoundingClientRect().top + window.scrollY);
+      const policyRect = policyCard.getBoundingClientRect();
+      const policyTop = Math.round(policyRect.top + window.scrollY);
       const consoleLeft = Math.round(consolePanel.getBoundingClientRect().left + window.scrollX);
       window.scrollTo(0, Math.max(0, policyTop - 120));
       return {
         x: Math.max(0, consoleLeft - 20),
         y: Math.max(0, policyTop - 24),
         width: Math.round(consolePanel.getBoundingClientRect().width + 40),
+        policyHeight: Math.ceil(policyRect.height),
         docHeight: document.documentElement.scrollHeight
       };
     })()`);
@@ -3591,7 +4564,7 @@ try {
         x: policyClip.x,
         y: policyClip.y,
         width: policyClip.width,
-        height: Math.max(1, Math.min(1400, policyClip.docHeight - policyClip.y)),
+        height: Math.max(1, Math.min(policyClip.policyHeight + 48, policyClip.docHeight - policyClip.y)),
         scale: 1
       }
     }, 60000);
@@ -3646,7 +4619,11 @@ try {
         policyDownloadHtmlDisabled: document.getElementById("policyDownloadHtmlBtn").disabled,
         policyTextStart: document.getElementById("policyText").value.slice(0, 120),
         policyRunDisabled: document.getElementById("policyRunBtn").disabled,
-        policyTemplateDisabled: document.getElementById("policyTemplateBtn").disabled
+        policyTemplateDisabled: document.getElementById("policyTemplateBtn").disabled,
+        policyFileStatus: document.getElementById("policyFileStatus").textContent.slice(0, 260),
+        policyFileStatusTone: document.getElementById("policyFileStatus").dataset.tone,
+        policyFileRunDisabled: document.getElementById("policyFileRunBtn").disabled,
+        quorumDecryptSource: document.getElementById("quorumDecryptSource").value.slice(0, 120)
       })`);
       console.error("Diagnostic:", JSON.stringify(diagnostic));
     } catch (diagnosticError) {
