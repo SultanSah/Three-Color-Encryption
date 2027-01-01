@@ -84,7 +84,7 @@ Colors are normalized and sorted into a canonical set before key derivation. Dif
 
 ## Validation Evidence
 
-- `npm test` — core, export page, ZIP, file container, and CLI tests (35 tests at the time of the audit; see CI for the latest count).
+- `npm test` — core, export page, ZIP, file container, and CLI tests (36 tests at the time of the audit; see CI for the latest count).
 - `npm run validate` — legacy integration validation.
 - `npm run smoke:browser` — headless browser flow for single, batch, decrypt, and file modes.
 - Manual/exploratory probes recorded in [ANALYSIS-2027-01.md](./ANALYSIS-2027-01.md): v1 preimage enumeration, path traversal, export-page injection, KDF downgrade acceptance, ZIP UTF-8 flags, missing UI import.

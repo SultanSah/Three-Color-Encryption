@@ -254,6 +254,27 @@ test("legacy v1 batches keep 200-item compatibility and split when migrating", a
   assert.equal(second.results[0].content, "repeat legacy");
 });
 
+test("split legacy migration keeps sanitized part directory names unique for long prefixes", async () => {
+  const v1 = await encryptPacket("long prefix payload", "Long Prefix", COLORS, { version: "v1" });
+  const legacy = await buildBatchEnvelope(
+    Array.from({ length: 16 }, () => ({ ...v1 })),
+    "L".repeat(70),
+    COLORS
+  );
+  const migrated = await migrateCollection(legacy, COLORS, { iterations: 2000000 });
+  assert.equal(migrated.parts, 2);
+  assert.equal(migrated.envelopes[0].itemCount, 15);
+  assert.equal(migrated.envelopes[1].itemCount, 1);
+
+  const directories = migrated.envelopes.map((envelope) => sanitizeFilename(envelope.batchTitle));
+  assert.equal(new Set(directories).size, 2);
+  for (const directory of directories) {
+    assert.ok(directory.length <= 64);
+  }
+  assert.match(directories[0], /-Part-1$/);
+  assert.match(directories[1], /-Part-2$/);
+});
+
 test("migrate converts single v1 packets and reuses v2 without force", async () => {
   const v1 = await encryptPacket("legacy single", "Legacy Single", COLORS, { version: "v1" });
   const migrated = await migrateCollection(v1, COLORS);

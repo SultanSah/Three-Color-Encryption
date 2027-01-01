@@ -14,7 +14,7 @@ The format is based on Keep a Changelog and the project follows Semantic Version
 - `encrypt-file` / `decrypt-file` CLI commands and `.pseal` binary container (`tri-color-file/v2`) with encrypted filename/MIME/title/metadata and 64 MiB limit.
 - Browser UI “文件加解密” file mode plus file-size guards and v2 copy/status updates.
 - Strict packet/batch/file validation: versions, KDF bounds, lengths, base64, colors, IDs, dates; unified decryption error.
-- New `tests/` suite with 35 `node:test` cases (core, export page, ZIP, file containers, CLI, migration guards, batch MAC/budget, option validation, UTF-8 stdin, split legacy migration).
+- New `tests/` suite with 36 `node:test` cases (core, export page, ZIP, file containers, CLI, migration guards, batch MAC/budget, option validation, UTF-8 stdin, split legacy migration, long-prefix part directories).
 - Zero-dependency Chrome DevTools Protocol browser smoke test (`npm run smoke:browser`).
 - Threat model, deep audit report, screenshot, and expanded documentation.
 
@@ -38,10 +38,11 @@ The format is based on Keep a Changelog and the project follows Semantic Version
 - File and migration outputs refuse overwrite without `--force`; decrypted file metadata rejects path separators/control characters.
 - Independent review follow-ups: `migrate --pages-dir` honors `--force` with exclusive-create writes; `--force` is propagated to the core and v2 input is re-encrypted with fresh salt/IV when forced; batch KDF work is bounded; v2 batch metadata/membership/order is MAC-authenticated; CLI rejects unknown options and missing values; file reads are size-checked before loading; decrypted filename metadata is sanitized; ZIP cumulative size is guarded against 4 GiB overflow.
 - Second review follow-ups: bare v2 packet arrays are rejected to prevent `batchMac` bypass; legacy v1 batches keep separate 200-item / 50,000,000-iteration compatibility limits and split into `.part-N` v2 envelopes when migrating over 50 items; stdin is decoded from concatenated Buffers so UTF-8 characters spanning pipe chunks are preserved; `encrypt` and `batch` also require `--force` to overwrite existing outputs; legacy v1 encryption enforces the same plaintext size floor as v2.
+- Final review follow-up: split migration part titles keep their `Part N` suffix inside the 64-character sanitized directory name, so long legacy prefixes produce unique directories; CLI batch page export rejects duplicate target paths before writing.
 
 ### Tests
 
-- `npm test` — 35 tests passing locally.
+- `npm test` — 36 tests passing locally.
 - `npm run validate` — legacy integration validation still passes.
 - `npm run build` — Pages artifact builds.
 - `npm run smoke:browser` — headless Chrome/Edge passes single, batch, decrypt, and file flows with no page errors.

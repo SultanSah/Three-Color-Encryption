@@ -159,7 +159,7 @@ raw file bytes
 ## Compatibility and Migration Rules
 
 - Decryption supports v1 single packets, v1 batch envelopes, v2 single packets, v2 batch envelopes, exported pages containing any supported packet, and `.pseal` containers.
-- Legacy batches larger than 50 items remain decryptable but cannot fit in one v2 envelope; migration splits them into multiple v2 envelopes with `· Part N` titles (CLI file output paths get `.part-N` suffixes).
+- Legacy batches larger than 50 items remain decryptable but cannot fit in one v2 envelope; migration splits them into multiple v2 envelopes with `Part N` titles whose sanitized directory names stay unique within the 64-character limit (CLI file output paths get `.part-N` suffixes).
 - Encryption defaults to v2. `--format v1` is explicitly legacy and prints a warning.
 - `migrate` decrypts v1 artifacts with the original colors and re-encrypts them as v2. Already-v2 packets are verified and reused unless `--force` is supplied.
 - Migration preserves titles and batch prefix (unless `--prefix` is provided) and generates fresh salts, IVs, IDs, and timestamps.

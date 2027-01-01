@@ -107,7 +107,7 @@ A v2 batch envelope contains:
 
 Batch limits: at most 50 items and a combined PBKDF2 budget of 32,000,000 iterations (packet iterations plus the 600,000-iteration batch MAC derivation). Inputs that exceed the budget are rejected before bulk derivation. Legacy v1 batches retain separate compatibility limits of 200 items / 50,000,000 iterations; they have no HMAC. Bare JSON arrays are accepted only for legacy v1 packets. Bare v2 arrays are rejected because they would bypass `batchMac`; v2 packets must travel inside a signed v2 batch envelope.
 
-Migrating a legacy batch with more than 50 items splits it into multiple v2 envelopes of at most 50 items each (titles gain `· Part N`; CLI file outputs use `.part-N` suffixes). Each part is independently signed and budget-checked.
+Migrating a legacy batch with more than 50 items splits it into multiple v2 envelopes of at most 50 items each (titles gain `Part N`, with sanitized directory names kept unique within the 64-character limit; CLI file outputs use `.part-N` suffixes). Each part is independently signed and budget-checked.
 
 ## File Containers (`.pseal`)
 

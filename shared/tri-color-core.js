@@ -1129,10 +1129,17 @@ export async function migrateCollection(source, colors, options = {}) {
         partIndex * maxItemsPerPart,
         (partIndex + 1) * maxItemsPerPart
       );
-      const suffix = parts > 1 ? " · Part " + (partIndex + 1) : "";
-      const partTitle = suffix
-        ? rawPrefix.slice(0, MAX_PACKET_TITLE_LENGTH - suffix.length) + suffix
-        : rawPrefix;
+      const suffix = parts > 1 ? " Part " + (partIndex + 1) : "";
+      const partTitle = (() => {
+        if (!suffix) {
+          return rawPrefix;
+        }
+        // Keep the part suffix inside the 64-character sanitized directory limit.
+        const base = sanitizeFilename(rawPrefix, DEFAULT_BATCH_DIRECTORY)
+          .slice(0, 64 - suffix.length)
+          .replace(/-+$/g, "");
+        return (base || DEFAULT_BATCH_DIRECTORY) + suffix;
+      })();
       envelopes.push(await buildBatchEnvelope(chunk, partTitle, colors));
     }
   }

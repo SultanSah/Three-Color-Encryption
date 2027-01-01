@@ -343,6 +343,14 @@ function writeBatchPages(pagesDir, envelopeOrEnvelopes, { force = true } = {}) {
     targets.push({ targetPath, content: entry.content });
   }
 
+  const seenTargets = new Set();
+  for (const target of targets) {
+    if (seenTargets.has(target.targetPath)) {
+      throw new Error("Duplicate batch export target: " + target.targetPath);
+    }
+    seenTargets.add(target.targetPath);
+  }
+
   if (!force) {
     const existing = targets.find((target) => pathExists(target.targetPath));
     if (existing) {
