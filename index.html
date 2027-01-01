@@ -6,7 +6,7 @@
   <title>PrismSeal 三原色密码工作台</title>
   <meta
     name="description"
-    content="利用三组原始颜色代码构造顺序无关的颜色密钥，生成混色页面、密文包和批量加密结果。"
+    content="利用三组原始颜色代码构造顺序无关的颜色密钥，生成 v2 密文包、独立页面、批量 ZIP 与加密文件。"
   >
   <meta name="theme-color" content="#08121f">
   <meta property="og:title" content="PrismSeal">
@@ -37,9 +37,9 @@
         </div>
       </div>
       <div class="topbar-note">
-        <span>Release Build</span>
+        <span>v2 Cipher Suite</span>
         <span>Order-Free Key</span>
-        <span>Batch Ready</span>
+        <span>Batch &amp; File</span>
       </div>
     </header>
 
@@ -48,8 +48,9 @@
         <p class="eyebrow">Brand System / 三原色密码架构</p>
         <h1>把三组原始颜色代码，升级成可发布的视觉密钥系统</h1>
         <p class="hero-text">
-          PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架并派生为 AES-GCM 密钥。
-          你公开展示的是综合色页面，真正用于解密的仍然是最初那三组颜色代码。
+          PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架，
+          经 PBKDF2-SHA256（600,000 次迭代）派生为 AES-GCM 256 位密钥。
+          你公开展示的是密文与视觉表面，真正用于解密的仍然是最初那三组颜色代码。
         </p>
         <div class="flow-grid">
           <div class="flow-card">
@@ -62,11 +63,11 @@
           </div>
           <div class="flow-card">
             <strong>标准加密</strong>
-            <span>PBKDF2 派生 AES-GCM 256 位密钥。</span>
+            <span>PBKDF2 600,000 次迭代派生 AES-GCM 256 位密钥。</span>
           </div>
           <div class="flow-card">
-            <strong>批量处理</strong>
-            <span>同一套三色可批量封装多条内容和多页页面。</span>
+            <strong>批量与文件</strong>
+            <span>批量页面、ZIP 与二进制 .pseal 文件封装。</span>
           </div>
         </div>
       </article>
@@ -91,7 +92,7 @@
             <strong id="canonicalLabel">#0000FF · #00FF00 · #FF0000</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">三进制指纹</span>
+            <span class="stat-label">三进制骨架</span>
             <strong id="triShortLabel">000000000000...</strong>
           </div>
         </div>
@@ -107,7 +108,8 @@
           </div>
         </div>
         <p class="panel-copy">
-          当前颜色组作用于单条加密、批量加密和解密。解密时只要颜色集合一致，顺序不同也能恢复内容。
+          当前颜色组作用于单条加密、批量加密、文件加解密和解密。v2 默认使用 PBKDF2 600,000 次迭代；
+          v1 旧包仍可解密，建议用 CLI migrate 迁移。解密时颜色集合一致即可，顺序不同也能恢复内容。
         </p>
 
         <div class="field">
@@ -168,13 +170,14 @@
             <p class="eyebrow">Console</p>
             <h2>发布版控制台</h2>
             <p class="panel-copy">
-              单条、批量、解密三种工作流共用同一套颜色密钥。当前输出支持 JSON、独立 HTML 页面和批量页面下载。
+              单条、批量、解密、文件四种工作流共用同一套颜色密钥。输出支持 JSON、独立 HTML 页面、批量 ZIP 与 .pseal 文件。
             </p>
           </div>
           <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
             <button type="button" class="mode-tab is-active" data-mode="single">单条加密</button>
             <button type="button" class="mode-tab" data-mode="batch">批量处理</button>
             <button type="button" class="mode-tab" data-mode="decrypt">解密验证</button>
+            <button type="button" class="mode-tab" data-mode="file">文件加解密</button>
           </div>
         </div>
 
@@ -245,10 +248,10 @@
                 </article>
                 <article class="summary-card">
                   <span>输出容器</span>
-                  <strong id="batchVersionLabel">tri-color-cipher-batch/v1</strong>
+                  <strong id="batchVersionLabel">tri-color-cipher-batch/v2</strong>
                 </article>
                 <article class="summary-card">
-                  <span>当前指纹</span>
+                  <span>批次指纹</span>
                   <strong id="batchFingerprintLabel">-</strong>
                 </article>
               </div>
@@ -292,6 +295,35 @@
                 尚未解密。若颜色集合不匹配，AES-GCM 会直接拒绝结果。
               </div>
               <div class="output-box hidden" id="decryptOutput"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="mode-panel" data-panel="file">
+          <div class="content-grid">
+            <div>
+              <div class="field">
+                <label for="filePlainInput">选择要加密的文件（最大 64 MB）</label>
+                <input id="filePlainInput" type="file">
+              </div>
+              <div class="button-row single">
+                <button type="button" class="primary-button" id="fileEncryptBtn">加密文件并下载 .pseal</button>
+              </div>
+              <div class="field">
+                <label for="fileCipherInput">选择 .pseal 文件解密</label>
+                <input id="fileCipherInput" type="file" accept=".pseal,application/octet-stream">
+              </div>
+              <div class="button-row single">
+                <button type="button" class="primary-button" id="fileDecryptBtn">解密并下载原文件</button>
+              </div>
+            </div>
+            <div>
+              <div class="status-box" id="fileStatus" aria-live="polite">
+                尚未选择文件。v2 文件容器会加密文件名、MIME 类型、标题与内容；只有三色密钥和密文容器会暴露给外部。
+              </div>
+              <div class="mono-box">
+                File format: PRISMSEALFILEv2 · AES-GCM 256 · PBKDF2-SHA256 600,000 · metadata encrypted inside payload
+              </div>
             </div>
           </div>
         </section>

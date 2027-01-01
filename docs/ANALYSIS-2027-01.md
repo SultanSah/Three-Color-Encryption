@@ -1,0 +1,129 @@
+# PrismSeal / Three-Color-Encryption — 深度审计与 v2 改造报告
+
+审计日期：2027-01-01（Asia/Shanghai）
+
+审计基线：`main` @ `812b918`（Initial public release, 2026-04-12）
+
+改造分支：`feat/v2-deep-refactor`
+
+范围：`shared/tri-color-core.js`、`cli.js`、`app.js`、`index.html`、`scripts/`、`docs/`、工作流、测试与仓库维护。
+
+## 1. 结论
+
+**原 1.0.0 版本不应继续用于新秘密。** 这不是风格问题，而是可复现的密钥空间坍塌：v1 密文包公开的 `triFingerprint` 与 `mixedColor` 组合，把原本约 `2^69.42` 个三色密钥集合压缩到数千个候选。对样本 `#FF0033 / #00C853 / #2979FF`，仅凭公开元数据即可枚举出 **12,825** 个等价候选；四个测试颜色集的候选数为 **2,187–27,128**（约 `2^11.1–2^14.7`）。离线攻击者不再需要搜索整个颜色空间。
+
+除此之外还确认了 4 个实际缺陷：批量导出的路径逃逸（`..` → `../batch-envelope.json`）、导出页元数据注入（可注入 `<script>`/HTML）、KDF 迭代次数缺少校验（自制的 `iterations=1` 密文包可被接受）、ZIP 文件名缺少 UTF-8 标志；以及一个被旧验证脚本遗漏的网页端故障：`app.js` 未导入 `parseDecryptSource`，导致浏览器内所有解密操作报错。
+
+本次改造交付 **v2 协议**（默认加密格式）、v1 只读兼容与迁移命令、`.pseal` 文件加密、路径/注入/长度校验、完整测试与浏览器冒烟测试；同时把以上证据和边界写入 [THREAT_MODEL.md](./THREAT_MODEL.md)。
+
+## 2. 方法与证据等级
+
+所有结论均来自本轮对 `812b918` 的复现，不是对旧轮次的引用：
+
+| 级别 | 本轮证据 |
+| --- | --- |
+| A | `npm run validate` / `npm run build` 基线通过；`node --test` 36 项通过；`node scripts/smoke-browser.mjs` 通过；独立 Node 探针输出 |
+| B | 仓库 README / PROJECT_WHITEPAPER / docs 原始声明（用于对照，不作为安全保证） |
+
+## 3. 发现清单
+
+| ID | 严重度 | 发现 | 复现证据 | 处理 |
+| --- | --- | --- | --- | --- |
+| F-01 | **Critical** | v1 公开元数据泄露密钥空间 | 对 v1 样本枚举得 12,825 个候选；四个颜色集 2,187–27,128 个；原始空间 `C(2^24,3)=787,060,939,740,791,439,360 ≈ 2^69.42` | v2 删除 `triFingerprint`；公开 `mixedColor` 改为需 PBKDF2 输出才能计算；新增 `packetId`（公开随机材料派生）；KDF 升至 600,000 次、32 字节盐；v1 降级为兼容解密并提示迁移 |
+| F-02 | **High** | 导出页元数据注入 | `buildExportPage({...packet, mixedColor: "#000000;}</style><script>...", createdAt: "<img ...>"})` 成功生成注入后的 HTML | 新增严格 `validatePacket` 与转义；所有颜色字段必须 `#RRGGBB`；文本字段转义；导出 JSON 转义 `< > &` 与行分隔符 |
+| F-03 | **High** | 批量导出路径逃逸 | `sanitizeFilename("..") === ".."`；`buildBatchExportEntries(prefix="..")` 生成 `../batch-envelope.json` 与 `../01-title.html` | 重写 `sanitizeFilename`（拒绝点路径段、控制字符、Windows 设备名、重复点）；ZIP 条目路径守卫；CLI `--pages-dir` 断言目标在目录内；测试覆盖 |
+| F-04 | **Medium** | KDF 迭代与字段校验缺失 | 用 `deriveKey(..., iterations=1)` 自制的 v1 包可被 `decryptPacket` 成功解密；缺失 `salt` 只得到模糊的 WebCrypto 错误 | 严格校验：v1 100,000–2,000,000，v2 600,000–2,000,000；盐/IV/密文长度、base64、标题、日期、颜色、ID 全部校验；统一解密失败消息 |
+| F-05 | **Medium** | ZIP 未设置 UTF-8 文件名标志 | 含中文文件名 `批次/...` 时本地头与中央目录 flags 均为 `0x0000`（bit 11 未置位） | 写入 `0x0800` 标志（本地头与中央目录）；限制条目数量/名称长度/大小；拒绝对路径与 `..` |
+| F-06 | **High（功能）** | 网页端解密全部失败 | 浏览器冒烟测试首次运行报 `Decrypt failed: parseDecryptSource is not defined`；`app.js` 调用了核心函数但未导入 | 补齐导入 `parseDecryptSource`；新增 CDP 浏览器冒烟测试覆盖单条、批量、解密、文件四流程 |
+| F-07 | **Medium** | 无完整自动化测试 | 原 `validate.mjs` 只覆盖少量正向路径；无浏览器测试 | 新增 `tests/`（36 项 `node:test`）；新增 `scripts/smoke-browser.mjs`（零依赖 CDP，真实 Chrome/Edge） |
+| F-08 | **Roadmap 缺口** | 无 schema 迁移、无文件加密、无截图 | README Roadmap 明列四项未完成 | 新增 `migrate`、`encrypt-file`/`decrypt-file`、`.pseal` 容器、UI 文件模式、`docs/assets` 截图与测试 |
+| F-09 | **Low/Medium** | 批量信封元数据未认证 | v1 `itemCount` 等不被校验；初版 v2 的 `batchTitle/createdAt/batchId` 与成员顺序/增删可被篡改 | v2 批量校验 `itemCount`、版本一致性、`batchId` 格式、包数量上限 50，并新增颜色派生 HMAC-SHA256（`batchSalt` + `batchMac`）认证标题、时间、数量、有序 packetId 与 batchId；v1 仅兼容路径 |
+| F-10 | **Maintenance** | 5 个 Dependabot PR 堆积、Actions 版本落后 | PR #1–#5 打开；工作流使用 checkout@v4、setup-node@v4、configure-pages@v5、upload-pages-artifact@v3、deploy-pages@v4 | 本次直接更新为 checkout@v6、setup-node@v6、configure-pages@v6、upload-pages-artifact@v4、deploy-pages@v5，CI 增加 test/smoke；合并后关闭被取代的 Dependabot PR |
+| F-11 | **Documentation** | 安全声明与实现不符 | README/白皮书宣称“混合色是公开视觉表面”，未说明 v1 元数据可逆性弱点；`CRYPTOGRAPHY.md` 只有笼统限制 | 重写 Cryptography/Schema/Architecture；新增 Threat Model 与本报告；更新 README、Usage、FAQ、Manual、Skill、Changelog |
+| F-12 | **High** | `migrate --pages-dir` 忽略 `--force` 保护 | 独立只读复核：写入 `OLD-MARKER` 后不带 `--force` 运行 migrate，退出码 0 且页面被覆盖 | `writeBatchPages` 增加 force 预检与 `wx` 独占写；`writeTextFile`/`writeBinaryFile` 改用 `wx`；新增 CLI 回归用例验证无 force 不改动旧页面 |
+| F-13 | **Medium** | `--force` 未传入核心，v2 强制迁移仍复用旧密文 | 独立复核：`migrate --force` 输出 salt/iv/cipherText 与原包相同且 stderr 称 reused | CLI 透传 `force`；返回值区分 `migrated` 与 `reencrypted`，强制路径重新生成随机盐/IV/密文并给出正确提示；`iterations` 在迁移入口先校验；补 CLI 实测 |
+| F-14 | **Medium** | 批量 KDF 总工作量无上限（DoS） | 独立复核构造 200×2,000,000 迭代批次，Node 解密耗时 96,415 ms | 批量上限降为 50 条；新增 32,000,000 次迭代总预算（含 600,000 次批量 HMAC 派生），在解析/验证阶段先行拒绝；补结构反例 |
+| F-15 | **Medium** | v2 批量封套标题/成员顺序/增删可被篡改 | 独立复核修改 `batchTitle`/`createdAt`/`batchId`、删项与重排后可解密 | v2 批次新增随机 `batchSalt` 与 `batchMac`（域分离 PBKDF2 派生 HMAC-SHA256，覆盖 title/createdAt/itemCount/batchId/有序 packetId）；解密与迁移先验 MAC；新增篡改/重排/删项测试 |
+| F-16 | **Low** | CLI 缺值/未知选项静默、超限文件先整读、文件元数据危险名、ZIP 4GiB 溢出 | 独立复核：`--out` 无值退出 0；70MiB 文件读完后才报超限；文件名 `..`/`CON` 可通过核心；ZIP 累计偏移可溢出 | CLI 选项白名单/缺值报错；读文件前 `stat` 大小检查、stdin 增量限流；解密元数据文件名经 `sanitizeFilename`；ZIP 累计偏移与大小时限检查；相关测试 |
+| F-17 | **High** | 裸 v2 数组绕过批次 MAC | 第二轮复核：把合法封套的 packets 重排/删项后作为 JSON 数组交给 decrypt，退出码 0，`batchMac` 未参与校验 | `resolvePacketCollection` 拒绝任何包含 v2 包的裸数组，只允许 legacy v1 数组；v2 必须使用带 `batchMac` 的封套；新增 CLI/核心反例 |
+| F-18 | **Medium** | v1 旧批量兼容性回归 | 第二轮复核：初始 1.0.0 无批量条目上限，v1 51 项批次被新 50 项/32M 限制拒绝 | 为 legacy v1 保留独立的 200 项 / 50,000,000 次迭代上限；v1 51+ 项可验证/解密；迁移时按 v2 上限与迭代预算分片为多个带 MAC 的 v2 封套（`.part-N` 输出） |
+| F-19 | **Medium** | CLI stdin 多字节 UTF-8 跨块损坏 | 第二轮复核：65,535 ASCII + `你END` 经 `--stdin` 后明文多出替换字符 | `readStdin` 收集 Buffer，使用 `Buffer.concat(...).toString("utf8")` 统一解码；新增跨块多字节回归测试 |
+| F-20 | **Low** | `encrypt`/`batch` 忽略 `--force` 语义；v1 明文边界不一致 | 第二轮复核：batch 重复输出无提示覆盖；v1 明文 > MAX_PACKET_BYTES-16 可生成但无法通过自身校验 | `encrypt`/`batch` 输出统一遵循 `--force`（独占写）；v1 加密增加与 v2 相同的明文大小检查；测试覆盖 |
+| F-21 | **Medium** | 长前缀+多分片迁移的目录名冲突 | 第三轮复核：70 字符前缀被 `sanitizeFilename` 截为 64 字符，`Part N` 后缀被截掉，多片写入同一 `batch-envelope.json` 导致覆盖 | 分片标题先对前缀做截断留出 `Part N` 后缀空间，再在 64 字符限制内构造唯一目录名；`writeBatchPages` 写入前拒绝重复 targetPath；新增长前缀+16 项 2M 迭代分片回归测试 |
+
+## 4. v2 设计决策
+
+### 4.1 目标
+
+1. 修复 v1 公开元数据坍塌，同时保持旧包可解密。
+2. 用严格 schema 和 AAD 把可篡改字段纳入认证。
+3. 把文件加解密做成独立、可测试、默认安全的 CLI + UI 能力。
+4. 保持零运行时依赖、GitHub Pages 可托管、CLI/Agent 可用。
+5. 用自动化测试与浏览器测试防止回归。
+
+### 4.2 v2 单包格式
+
+字段：`version,title,createdAt,iterations,salt,iv,mixedColor,lightTone,darkTone,packetId,cipherText`。
+
+- 密码材料：`PrismSeal:v2|<C1>|<C2>|<C3>|<三元骨架>`。
+- KDF：PBKDF2-HMAC-SHA256，默认 600,000 次，32 字节随机盐，输出 256 位，再导入为不可导出的 AES-GCM 密钥。
+- 认证：`AAD = JSON(["PrismSealAAD","v2","packet",title,createdAt,mixedColor,packetId,iterations])`。
+- 公开表面：
+  - `packetId` 仅由公开随机盐/IV 哈希派生；
+  - `mixedColor` 由 PBKDF2 原始输出 + 盐 + IV 的 SHA-256 派生，因此测试一个颜色候选也必须支付完整 PBKDF2 成本；24 位颜色不再成为廉价预筛器。
+- 删除 `triFingerprint`，避免三元骨架端部泄露。
+- v1 保留只读解密；`--format v1` 仅作兼容测试并打印警告。
+
+### 4.3 批量
+
+- 每个条目仍是独立 v2 包（独立盐、IV、密钥派生与密文）；v2 批量上限 50 条，且全部包迭代数 + 600,000 次批量 HMAC 派生不得超过 32,000,000 次；legacy v1 保留 200 条 / 50,000,000 次上限，裸数组仅允许 v1。
+- v2 信封字段：`version,batchTitle,createdAt,itemCount,batchId,batchSalt,batchMac,packets`；`batchId` 由 packetId 列表哈希派生并被纳入 HMAC。
+- `batchMac` 使用域分离的 PBKDF2 密钥（`PrismSeal:v2:batch-mac|...`，600,000 次，随机 32 字节 `batchSalt`）对 `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[有序 packetId]]` 做 HMAC-SHA256；篡改标题/时间/数量、删项、加项、重排或换色都会在解密前被拒绝。
+- 裸 v2 数组一律拒绝（避免绕过 `batchMac`）；仅 legacy v1 数组兼容。
+- 导出目录和页面名经强化 `sanitizeFilename`，ZIP 再作路径/大小/数量校验。
+
+### 4.4 `.pseal` 文件容器
+
+- 二进制格式：`PRISMSEALFILEv2\n` + 4 字节大端头长 + JSON 头 + AES-GCM 密文。
+- 公开头只含版本、KDF 参数、盐/IV、派生表面色、`packetId`；**不含文件名、标题、MIME、内容**。
+- 加密载荷 = 4 字节元数据长 + 元数据 JSON（title/filename/mimeType/createdAt）+ 原始文件字节。
+- 文件上限 64 MiB；元数据/头上限 16 KiB；输出文件覆盖需要 `--force`；解密元数据中的路径分隔符被拒绝，文件名经 `sanitizeFilename` 规范化（含 `..`/`CON`/`:` 等）后再返回与写回。
+- 浏览器 UI 与 CLI 均支持加密/解密。
+
+### 4.5 兼容与迁移
+
+- `decrypt` / UI 自动识别 v1/v2 单包与批量；v1 导出页仍可运行并显示 legacy 警告。
+- `migrate` / `migrateCollection` 将 v1 单包/批量/HTML 解密后以 v2 重新加密；已为 v2 的单包/原始批量在验证（含批量 MAC）后复用；`--force` 强制用新盐/IV重新加密全部包并重建批量 MAC。批量迁移输出页/迁移 ZIP/JSON 覆盖已有文件需要 `--force`（独占写）。
+- legacy v1 批量超过 50 条时，迁移按每片 ≤50 条且满足 32M 预算分片为多个 v2 封套（标题加 `Part N`，目录名在 64 字符限制内保持唯一；CLI 文件输出加 `.part-N`）。
+- 新导出的独立 HTML 页面使用共享运行时（同时支持 v1/v2 解密），不改写已存在的旧导出页。
+
+### 4.6 不做清单
+
+- 不添加服务端、账号、云同步或密钥托管。
+- 不引入运行时第三方依赖、不改用外部 JS 加密库。
+- 不承诺形式化安全证明或外部审计结论。
+- 不在本次实现 Argon2id/可选第四口令/流式大文件加密（列入后续 Roadmap）；当前三色熵上限 ~69.42 位明确写入文档。
+
+## 5. 验证结果
+
+本轮交付在提交前应重新运行并保持通过：
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm test` | 36/36 通过（见 `tests/`） |
+| `npm run validate` | 通过（旧集成校验保留） |
+| `npm run build` | 通过（`dist/` 生成） |
+| `npm run smoke:browser` | 通过：单条 v2 加解密、批量 v2 加解密、文件 v2 加解密、无页面错误 |
+| 安全回归探针 | v1 兼容解密；错误颜色/篡改元数据/错误版本/低迭代/坏 base64/坏长度均被拒绝；路径逃逸与导出页注入被阻止 |
+
+> 注：提交后 CI 与 GitHub Pages 的结果另见仓库 Actions 运行记录；本报告只记录本地可复现证据。
+
+> 独立复核（只读子代理）确认了 v2 核心/AAD/导出页无 Critical 密码学缺陷，并指出 F-12–F-16；第二轮复核指出 F-17–F-20，第三轮复核指出 F-21。上述修复均已落盘并由本地测试、validate、build 与浏览器冒烟重新验证。
+
+## 6. 后续待办（非阻塞）
+
+1. 可选第四秘密（passphrase）与 Argon2id：需要新版本标识和兼容迁移，建议作为 v3。
+2. 流式/分块文件加密：突破 64 MiB 内存限制。
+3. Web UI 的密钥轮换/批量迁移面板。
+4. 发布签名与独立第三方审计。
+5. 若继续保留 v1 兼容，长期评估是否提供“导出旧页面升级器”以及在界面更强提示旧页面风险。

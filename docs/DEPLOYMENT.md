@@ -16,25 +16,32 @@ Default project Pages URL:
 https://sultansah.github.io/Three-Color-Encryption/
 ```
 
-### Local build
+### Local verification and build
+
+Node.js 22+ is recommended (core/CLI work on Node 20+; the browser smoke test needs Node 22+).
 
 ```bash
+npm test
+npm run validate
 npm run build
+npm run smoke:browser
 ```
 
-This creates:
+The build creates:
 
 - `dist/index.html`
 - `dist/style.css`
 - `dist/app.js`
+- `dist/shared/tri-color-core.js`
 - copied static assets and metadata files
+- `dist/version.json`
 
-### GitHub workflow
+### GitHub workflows
 
 The repository includes:
 
-- `.github/workflows/ci.yml`
-- `.github/workflows/pages.yml`
+- `.github/workflows/ci.yml` — tests, legacy validation, build, and headless browser smoke test
+- `.github/workflows/pages.yml` — validation, build, Pages artifact upload, and deployment
 
 The Pages workflow:
 
@@ -42,6 +49,8 @@ The Pages workflow:
 2. builds the static site
 3. uploads `dist/`
 4. deploys the site to GitHub Pages
+
+CI uses Node 22 and current major versions of the official GitHub Actions (`checkout@v6`, `setup-node@v6`, `configure-pages@v6`, `upload-pages-artifact@v4`, `deploy-pages@v5`).
 
 ## Domain Strategy
 
@@ -51,13 +60,11 @@ The current release uses the default GitHub Pages project URL:
 https://sultansah.github.io/Three-Color-Encryption/
 ```
 
-No custom domain is configured for the first public release.
-
-`CNAME.example` remains in the repository only as an optional future template. If you later decide to move off the default GitHub Pages address, copy it to `CNAME`, replace the placeholder with the real domain, and run `npm run build`.
+No custom domain is configured. `CNAME.example` remains as an optional future template. If moving to a custom domain, copy it to `CNAME`, replace the placeholder, and run `npm run build`.
 
 ## Other Static Hosts
 
-You can also deploy `dist/` to:
+You can deploy `dist/` to:
 
 - Netlify
 - Cloudflare Pages
@@ -69,11 +76,16 @@ You can also deploy `dist/` to:
 - no server is required
 - no environment variables are required
 - all encryption and decryption run in the browser
+- `dist/` must include `shared/tri-color-core.js` alongside `app.js` (the build script copies it)
+- `index.html` references only relative assets; keep them together when deploying
 
 ## Recommended Release Flow
 
-1. Run `npm run validate`
-2. Run `npm run build`
-3. Review `dist/`
-4. Push to the default branch
-5. Let the Pages workflow publish automatically
+1. Run `npm test`
+2. Run `npm run validate`
+3. Run `npm run build`
+4. Run `npm run smoke:browser` when a browser is available
+5. Review `dist/`
+6. Push to the default branch
+7. Let the Pages workflow publish automatically
+8. Verify the live Pages URL and the CI/Pages workflow runs

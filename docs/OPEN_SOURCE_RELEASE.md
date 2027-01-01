@@ -6,8 +6,8 @@ Use this checklist when publishing PrismSeal to GitHub.
 
 - Repository name: `Three-Color-Encryption`
 - Repository URL: `https://github.com/SultanSah/Three-Color-Encryption`
-- Set the repository description
-- Add project topics such as `encryption`, `web-crypto`, `github-pages`, `static-site`
+- Set the repository description (PrismSeal v2: tri-color, order-free encryption workbench with AES-GCM, file containers, and migration)
+- Add project topics such as `encryption`, `web-crypto`, `aes-gcm`, `pbkdf2`, `file-encryption`, `github-pages`, `static-site`
 - Enable Issues
 - Enable Discussions if you want community Q&A
 - Enable Security Advisories if available
@@ -41,13 +41,14 @@ Confirm these files are present and reviewed:
 - Review branding and text for public visibility
 - Remove internal-only notes or placeholders
 - Validate that no sensitive data is embedded in examples
+- Run `npm test`
 - Run `npm run validate`
 - Run `npm run build`
+- Run `npm run smoke:browser` (requires Chrome/Chromium/Edge and Node 22+)
 
 ## Optional Enhancements
 
-- Add screenshots or demo GIFs
 - Add a custom domain for GitHub Pages later if the project moves off the default GitHub address
 - Add release notes for each tagged version
-- Add browser smoke tests
 - Add signed checksums for downloadable release assets
+- Publish a v2 release after CI/Pages pass and keep v1 migration instructions visible
