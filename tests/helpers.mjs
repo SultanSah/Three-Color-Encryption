@@ -1,0 +1,78 @@
+import vm from "node:vm";
+import { webcrypto } from "node:crypto";
+
+export const COLORS = ["#FF0033", "#00C853", "#2979FF"];
+
+export function shuffledColors() {
+  return [COLORS[2], COLORS[0], COLORS[1]];
+}
+
+export function flipHexColor(value) {
+  const last = value.slice(-1);
+  return value.slice(0, -1) + (last === "0" ? "1" : "0");
+}
+
+export function extractScripts(html) {
+  return [...html.matchAll(/<script(?:\s+id="tri-color-packet"\s+type="application\/json")?>([\s\S]*?)<\/script>/g)];
+}
+
+export async function executeExportPage(html, colors) {
+  const blocks = extractScripts(html);
+  if (blocks.length !== 2) {
+    throw new Error("Unexpected exported script tag count: " + blocks.length);
+  }
+  const handlers = new Map();
+  const nodes = new Map();
+  function makeNode(id) {
+    return {
+      id,
+      value: "",
+      textContent: "",
+      className: "",
+      style: { display: "" },
+      classList: {
+        add(name) {
+          this[name] = true;
+        },
+        remove(name) {
+          delete this[name];
+        }
+      },
+      addEventListener(event, handler) {
+        handlers.set(id + ":" + event, handler);
+      }
+    };
+  }
+  const documentStub = {
+    getElementById(id) {
+      if (!nodes.has(id)) {
+        nodes.set(id, makeNode(id));
+      }
+      return nodes.get(id);
+    }
+  };
+  documentStub.getElementById("tri-color-packet").textContent = blocks[0][1];
+  documentStub.getElementById("colorOne").value = colors[0];
+  documentStub.getElementById("colorTwo").value = colors[1];
+  documentStub.getElementById("colorThree").value = colors[2];
+
+  const context = {
+    document: documentStub,
+    crypto: webcrypto,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    ArrayBuffer,
+    DataView,
+    Buffer,
+    console,
+    atob: (value) => Buffer.from(value, "base64").toString("binary")
+  };
+  vm.createContext(context);
+  vm.runInContext(blocks[1][1], context);
+  await handlers.get("decryptButton:click")();
+  return {
+    status: documentStub.getElementById("statusBox").textContent,
+    output: documentStub.getElementById("outputBox").textContent
+  };
+}

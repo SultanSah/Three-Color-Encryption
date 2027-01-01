@@ -1,9 +1,23 @@
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
-export const TRI_COLOR_PACKET_VERSION = "tri-color-cipher/v1";
-export const TRI_COLOR_BATCH_VERSION = "tri-color-cipher-batch/v1";
-export const PBKDF2_ITERATIONS = 210000;
+export const TRI_COLOR_PACKET_VERSION_V1 = "tri-color-cipher/v1";
+export const TRI_COLOR_PACKET_VERSION = "tri-color-cipher/v2";
+export const TRI_COLOR_BATCH_VERSION_V1 = "tri-color-cipher-batch/v1";
+export const TRI_COLOR_BATCH_VERSION = "tri-color-cipher-batch/v2";
+export const TRI_COLOR_FILE_VERSION = "tri-color-file/v2";
+export const PBKDF2_ITERATIONS_V1 = 210000;
+export const PBKDF2_ITERATIONS_V2 = 600000;
+export const PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_V2;
+export const MIN_PBKDF2_ITERATIONS_V1 = 100000;
+export const MAX_PBKDF2_ITERATIONS = 2000000;
+export const MAX_PACKET_TITLE_LENGTH = 512;
+export const MAX_LEGACY_TITLE_LENGTH = 4096;
+export const MAX_PACKET_BYTES = 64 * 1024 * 1024;
+export const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
+export const MAX_BATCH_ITEMS = 200;
+export const MAX_FILE_BYTES = 64 * 1024 * 1024;
+export const MAX_FILE_METADATA_BYTES = 16 * 1024;
 export const DEFAULT_SINGLE_TITLE = "PrismSeal Secret";
 export const DEFAULT_BATCH_TITLE = "PrismSeal Batch";
 export const DEFAULT_FILENAME_FALLBACK = "prismseal-secret";
@@ -37,22 +51,141 @@ function toUint8Array(value) {
   throw new TypeError("Expected a Uint8Array, ArrayBuffer, or typed array view.");
 }
 
-function buildPassword(canonicalColors, triSkeleton) {
-  return "TriColorCipher:v1|" + canonicalColors.join("|") + "|" + triSkeleton;
+function buildPassword(canonicalColors, triSkeleton, version = TRI_COLOR_PACKET_VERSION) {
+  if (version === TRI_COLOR_PACKET_VERSION_V1) {
+    return "TriColorCipher:v1|" + canonicalColors.join("|") + "|" + triSkeleton;
+  }
+
+  if (version === TRI_COLOR_PACKET_VERSION) {
+    return "PrismSeal:v2|" + canonicalColors.join("|") + "|" + triSkeleton;
+  }
+
+  throw new Error("Unsupported tri-color packet version.");
 }
 
 function buildAdditionalAuthenticatedData(mixedColor, title) {
   return TEXT_ENCODER.encode("TriColorCipherAAD|" + mixedColor + "|" + title);
 }
 
+function buildV2AuthenticatedData(fields) {
+  return TEXT_ENCODER.encode(JSON.stringify(["PrismSealAAD", "v2", ...fields]));
+}
+
 function createTriFingerprint(triSkeleton) {
   return triSkeleton.slice(0, 12) + "..." + triSkeleton.slice(-12);
 }
 
-function assertPacketShape(packet) {
-  if (!packet || packet.version !== TRI_COLOR_PACKET_VERSION) {
-    throw new Error("Unsupported or invalid tri-color packet.");
+function bytesToHex(bytes) {
+  return Array.from(toUint8Array(bytes))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function requirePlainObject(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(label + " must be a JSON object.");
   }
+}
+
+function requireString(value, label, maxLength) {
+  if (typeof value !== "string" || value.length === 0 || value.length > maxLength) {
+    throw new Error(label + " must be a non-empty string of at most " + maxLength + " characters.");
+  }
+  return value;
+}
+
+function requireIsoDate(value, label) {
+  if (typeof value !== "string" || value.length > 64 || Number.isNaN(Date.parse(value))) {
+    throw new Error(label + " must be an ISO-8601 date string.");
+  }
+  return value;
+}
+
+function requireHexColor(value, label) {
+  if (typeof value !== "string" || !/^#[0-9A-F]{6}$/.test(value)) {
+    throw new Error(label + " must be an uppercase #RRGGBB color.");
+  }
+  return value;
+}
+
+function requireIntegerInRange(value, label, minimum, maximum) {
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new Error(label + " must be an integer between " + minimum + " and " + maximum + ".");
+  }
+  return value;
+}
+
+function requireBase64Field(value, label, minBytes, maxBytes) {
+  let decoded;
+  try {
+    decoded = base64ToBytes(value);
+  } catch (_) {
+    throw new Error(label + " must be valid base64.");
+  }
+
+  if (decoded.length < minBytes || decoded.length > maxBytes) {
+    throw new Error(label + " has an invalid byte length.");
+  }
+
+  return String(value);
+}
+
+export function validatePacket(packet) {
+  requirePlainObject(packet, "Packet");
+
+  if (packet.version === TRI_COLOR_PACKET_VERSION_V1) {
+    return {
+      version: packet.version,
+      title: requireString(packet.title, "Packet title", MAX_LEGACY_TITLE_LENGTH),
+      createdAt: requireIsoDate(packet.createdAt, "Packet createdAt"),
+      iterations: requireIntegerInRange(
+        packet.iterations,
+        "Packet iterations",
+        MIN_PBKDF2_ITERATIONS_V1,
+        MAX_PBKDF2_ITERATIONS
+      ),
+      salt: requireBase64Field(packet.salt, "Packet salt", 16, 16),
+      iv: requireBase64Field(packet.iv, "Packet iv", 12, 12),
+      mixedColor: requireHexColor(packet.mixedColor, "Packet mixedColor"),
+      lightTone: requireHexColor(packet.lightTone, "Packet lightTone"),
+      darkTone: requireHexColor(packet.darkTone, "Packet darkTone"),
+      triFingerprint: (() => {
+        if (typeof packet.triFingerprint !== "string" || !/^[0-2]{12}\.\.\.[0-2]{12}$/.test(packet.triFingerprint)) {
+          throw new Error("Packet triFingerprint has an invalid format.");
+        }
+        return packet.triFingerprint;
+      })(),
+      cipherText: requireBase64Field(packet.cipherText, "Packet cipherText", 16, MAX_PACKET_BYTES)
+    };
+  }
+
+  if (packet.version === TRI_COLOR_PACKET_VERSION) {
+    return {
+      version: packet.version,
+      title: requireString(packet.title, "Packet title", MAX_PACKET_TITLE_LENGTH),
+      createdAt: requireIsoDate(packet.createdAt, "Packet createdAt"),
+      iterations: requireIntegerInRange(
+        packet.iterations,
+        "Packet iterations",
+        PBKDF2_ITERATIONS_V2,
+        MAX_PBKDF2_ITERATIONS
+      ),
+      salt: requireBase64Field(packet.salt, "Packet salt", 32, 32),
+      iv: requireBase64Field(packet.iv, "Packet iv", 12, 12),
+      mixedColor: requireHexColor(packet.mixedColor, "Packet mixedColor"),
+      lightTone: requireHexColor(packet.lightTone, "Packet lightTone"),
+      darkTone: requireHexColor(packet.darkTone, "Packet darkTone"),
+      packetId: (() => {
+        if (typeof packet.packetId !== "string" || !/^[0-9a-f]{16}$/.test(packet.packetId)) {
+          throw new Error("Packet packetId has an invalid format.");
+        }
+        return packet.packetId;
+      })(),
+      cipherText: requireBase64Field(packet.cipherText, "Packet cipherText", 16, MAX_PACKET_BYTES)
+    };
+  }
+
+  throw new Error("Unsupported or invalid tri-color packet.");
 }
 
 export function ensureCryptoSupport() {
@@ -191,25 +324,36 @@ export function bytesToBase64(value) {
 }
 
 export function base64ToBytes(base64) {
+  const text = String(base64 ?? "");
+  if (!text || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) {
+    throw new Error("Invalid base64 data.");
+  }
+
+  if (typeof atob === "function") {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+
+    return bytes;
+  }
+
   if (typeof Buffer !== "undefined") {
-    return new Uint8Array(Buffer.from(String(base64 || ""), "base64"));
+    return new Uint8Array(Buffer.from(text, "base64"));
   }
 
-  const binary = atob(String(base64 || ""));
-  const bytes = new Uint8Array(binary.length);
-
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-
-  return bytes;
+  throw new Error("Current environment cannot decode base64.");
 }
 
 export function safeJson(value) {
   return JSON.stringify(value, null, 2)
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026");
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 export function escapeHtml(value) {
@@ -217,16 +361,24 @@ export function escapeHtml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function sanitizeFilename(value, fallback = DEFAULT_FILENAME_FALLBACK) {
-  const cleaned = String(value || "")
+  let cleaned = String(value ?? "")
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, "-")
+    .replace(/\.{2,}/g, "-")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/^\.+/, "")
+    .replace(/\.+$/, "")
+    .replace(/^-+|-+$/g, "");
+
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned)) {
+    cleaned = "_" + cleaned;
+  }
 
   return cleaned.slice(0, 64) || fallback;
 }
@@ -256,14 +408,14 @@ export function parseBatchLines(rawText) {
         content,
         index
       };
-    });
+  });
 }
 
-export async function deriveKey(colors, saltBytes, iterations, usages = ["encrypt", "decrypt"]) {
+async function deriveLegacyKey(colors, saltBytes, iterations, usages) {
   const cryptoApi = getCryptoOrThrow();
   const canonical = canonicalizeColors(colors);
   const triSkeleton = buildTriSkeleton(canonical);
-  const password = buildPassword(canonical, triSkeleton);
+  const password = buildPassword(canonical, triSkeleton, TRI_COLOR_PACKET_VERSION_V1);
   const baseKey = await cryptoApi.subtle.importKey(
     "raw",
     TEXT_ENCODER.encode(password),
@@ -286,7 +438,98 @@ export async function deriveKey(colors, saltBytes, iterations, usages = ["encryp
   );
 }
 
-export async function encryptPacket(plainText, title, colors) {
+async function deriveRawKeyV2(colors, saltBytes, iterations) {
+  const cryptoApi = getCryptoOrThrow();
+  const canonical = canonicalizeColors(colors);
+  const triSkeleton = buildTriSkeleton(canonical);
+  const password = buildPassword(canonical, triSkeleton, TRI_COLOR_PACKET_VERSION);
+  const baseKey = await cryptoApi.subtle.importKey(
+    "raw",
+    TEXT_ENCODER.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await cryptoApi.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: toUint8Array(saltBytes),
+      iterations,
+      hash: "SHA-256"
+    },
+    baseKey,
+    256
+  );
+
+  return new Uint8Array(bits);
+}
+
+async function importRawAesKeyV2(rawKeyBytes, usages) {
+  return getCryptoOrThrow().subtle.importKey(
+    "raw",
+    toUint8Array(rawKeyBytes),
+    { name: "AES-GCM" },
+    false,
+    usages
+  );
+}
+
+export async function deriveKey(
+  colors,
+  saltBytes,
+  iterations,
+  usages = ["encrypt", "decrypt"],
+  version = TRI_COLOR_PACKET_VERSION
+) {
+  if (version === TRI_COLOR_PACKET_VERSION_V1) {
+    return deriveLegacyKey(colors, saltBytes, iterations, usages);
+  }
+
+  if (version === TRI_COLOR_PACKET_VERSION) {
+    const rawKey = await deriveRawKeyV2(colors, saltBytes, iterations);
+    return importRawAesKeyV2(rawKey, usages);
+  }
+
+  throw new Error("Unsupported tri-color packet version.");
+}
+
+async function deriveV2Surface(rawKeyBytes, saltBytes, ivBytes) {
+  const cryptoApi = getCryptoOrThrow();
+  const material = new Uint8Array([
+    ...TEXT_ENCODER.encode("PrismSeal:v2:surface|"),
+    ...toUint8Array(rawKeyBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(saltBytes),
+    ...TEXT_ENCODER.encode("|"),
+    ...toUint8Array(ivBytes)
+  ]);
+  const digest = new Uint8Array(await cryptoApi.subtle.digest("SHA-256", material));
+  const mixedColor = rgbToHex(
+    48 + (digest[0] % 112),
+    48 + (digest[1] % 112),
+    48 + (digest[2] % 112)
+  );
+
+  return {
+    mixedColor,
+    lightTone: mixWithWhite(mixedColor, 0.28),
+    darkTone: mixWithBlack(mixedColor, 0.5)
+  };
+}
+
+async function deriveV2PacketId(saltBytes, ivBytes) {
+  const digest = new Uint8Array(
+    await getCryptoOrThrow().subtle.digest(
+      "SHA-256",
+      TEXT_ENCODER.encode(
+        "PrismSeal:v2:packet-id|" + bytesToBase64(saltBytes) + "|" + bytesToBase64(ivBytes)
+      )
+    )
+  );
+  return bytesToHex(digest).slice(0, 16);
+}
+
+async function encryptPacketV1(plainText, title, colors) {
   const resolvedPlainText = String(plainText || "");
   if (!resolvedPlainText.trim()) {
     throw new Error("The plaintext content cannot be empty.");
@@ -295,9 +538,10 @@ export async function encryptPacket(plainText, title, colors) {
   const cryptoApi = getCryptoOrThrow();
   const theme = resolveTheme(colors);
   const resolvedTitle = String(title || "").trim() || DEFAULT_SINGLE_TITLE;
+  requireString(resolvedTitle, "Packet title", MAX_LEGACY_TITLE_LENGTH);
   const salt = cryptoApi.getRandomValues(new Uint8Array(16));
   const iv = cryptoApi.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(theme.canonical, salt, PBKDF2_ITERATIONS);
+  const key = await deriveKey(theme.canonical, salt, PBKDF2_ITERATIONS_V1, ["encrypt", "decrypt"], TRI_COLOR_PACKET_VERSION_V1);
   const aad = buildAdditionalAuthenticatedData(theme.mixedColor, resolvedTitle);
   const cipherBuffer = await cryptoApi.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: aad },
@@ -306,10 +550,10 @@ export async function encryptPacket(plainText, title, colors) {
   );
 
   return {
-    version: TRI_COLOR_PACKET_VERSION,
+    version: TRI_COLOR_PACKET_VERSION_V1,
     title: resolvedTitle,
     createdAt: new Date().toISOString(),
-    iterations: PBKDF2_ITERATIONS,
+    iterations: PBKDF2_ITERATIONS_V1,
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
     mixedColor: theme.mixedColor,
@@ -320,63 +564,259 @@ export async function encryptPacket(plainText, title, colors) {
   };
 }
 
-export async function decryptPacket(packet, colors) {
-  assertPacketShape(packet);
+async function encryptPacketV2(plainText, title, colors, iterations = PBKDF2_ITERATIONS_V2) {
+  const resolvedPlainText = String(plainText ?? "");
+  if (!resolvedPlainText.trim()) {
+    throw new Error("The plaintext content cannot be empty.");
+  }
+  if (TEXT_ENCODER.encode(resolvedPlainText).length > MAX_PACKET_BYTES - 16) {
+    throw new Error("The plaintext exceeds the packet size limit.");
+  }
+
+  const resolvedTitle = String(title ?? "").trim() || DEFAULT_SINGLE_TITLE;
+  requireString(resolvedTitle, "Packet title", MAX_PACKET_TITLE_LENGTH);
+  requireIntegerInRange(iterations, "PBKDF2 iterations", PBKDF2_ITERATIONS_V2, MAX_PBKDF2_ITERATIONS);
 
   const cryptoApi = getCryptoOrThrow();
-  const key = await deriveKey(colors, base64ToBytes(packet.salt), packet.iterations, ["decrypt"]);
-  const aad = buildAdditionalAuthenticatedData(packet.mixedColor, packet.title);
-  const plainBuffer = await cryptoApi.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: base64ToBytes(packet.iv),
-      additionalData: aad
-    },
+  const canonical = canonicalizeColors(colors);
+  const salt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const iv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const rawKey = await deriveRawKeyV2(canonical, salt, iterations);
+  const surface = await deriveV2Surface(rawKey, salt, iv);
+  const packetId = await deriveV2PacketId(salt, iv);
+  const createdAt = new Date().toISOString();
+  const aad = buildV2AuthenticatedData([
+    "packet",
+    resolvedTitle,
+    createdAt,
+    surface.mixedColor,
+    packetId,
+    iterations
+  ]);
+  const key = await importRawAesKeyV2(rawKey, ["encrypt"]);
+  const cipherBuffer = await cryptoApi.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad },
     key,
-    base64ToBytes(packet.cipherText)
+    TEXT_ENCODER.encode(resolvedPlainText)
   );
 
-  return TEXT_DECODER.decode(plainBuffer);
-}
-
-export function buildBatchEnvelope(packets, prefix, triSkeleton, mixedColor) {
   return {
-    version: TRI_COLOR_BATCH_VERSION,
-    batchTitle: String(prefix || "").trim() || DEFAULT_BATCH_TITLE,
-    createdAt: new Date().toISOString(),
-    itemCount: packets.length,
-    triFingerprint: createTriFingerprint(triSkeleton),
-    mixedColor,
-    packets
+    version: TRI_COLOR_PACKET_VERSION,
+    title: resolvedTitle,
+    createdAt,
+    iterations,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    mixedColor: surface.mixedColor,
+    lightTone: surface.lightTone,
+    darkTone: surface.darkTone,
+    packetId,
+    cipherText: bytesToBase64(new Uint8Array(cipherBuffer))
   };
 }
 
-export async function encryptBatchItems(items, prefix, colors) {
+export async function encryptPacket(plainText, title, colors, options = {}) {
+  const version = options.version === "v1" ? TRI_COLOR_PACKET_VERSION_V1 : TRI_COLOR_PACKET_VERSION;
+  if (options.version && options.version !== "v1" && options.version !== "v2") {
+    throw new Error("Unsupported encrypt format: " + options.version);
+  }
+  if (version === TRI_COLOR_PACKET_VERSION_V1) {
+    return encryptPacketV1(plainText, title, colors);
+  }
+  return encryptPacketV2(
+    plainText,
+    title,
+    colors,
+    options.iterations === undefined ? PBKDF2_ITERATIONS_V2 : options.iterations
+  );
+}
+
+export async function decryptPacket(packet, colors) {
+  const safePacket = validatePacket(packet);
+
+  const cryptoApi = getCryptoOrThrow();
+  const saltBytes = base64ToBytes(safePacket.salt);
+  const iv = base64ToBytes(safePacket.iv);
+  const cipherBytes = base64ToBytes(safePacket.cipherText);
+  const key = await deriveKey(
+    colors,
+    saltBytes,
+    safePacket.iterations,
+    ["decrypt"],
+    safePacket.version
+  );
+  const aad = safePacket.version === TRI_COLOR_PACKET_VERSION_V1
+    ? buildAdditionalAuthenticatedData(safePacket.mixedColor, safePacket.title)
+    : buildV2AuthenticatedData([
+      "packet",
+      safePacket.title,
+      safePacket.createdAt,
+      safePacket.mixedColor,
+      safePacket.packetId,
+      safePacket.iterations
+    ]);
+
+  try {
+    const plainBuffer = await cryptoApi.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: aad
+      },
+      key,
+      cipherBytes
+    );
+    return TEXT_DECODER.decode(plainBuffer);
+  } catch (_) {
+    throw new Error("Decryption failed. Check that the three colors match and the packet has not been modified.");
+  }
+}
+
+export function validateBatchEnvelope(envelope) {
+  requirePlainObject(envelope, "Batch envelope");
+
+  if (envelope.version === TRI_COLOR_BATCH_VERSION_V1) {
+    if (!Array.isArray(envelope.packets) || envelope.packets.length === 0 || envelope.packets.length > MAX_BATCH_ITEMS) {
+      throw new Error("Batch envelope packets must be a non-empty array within the item limit.");
+    }
+    const packets = envelope.packets.map(validatePacket);
+    if (!packets.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1)) {
+      throw new Error("Legacy batch envelopes may only contain legacy v1 packets.");
+    }
+    const itemCount = requireIntegerInRange(envelope.itemCount, "Batch itemCount", 1, MAX_BATCH_ITEMS);
+    if (itemCount !== packets.length) {
+      throw new Error("Batch itemCount does not match the packet count.");
+    }
+    return {
+      version: envelope.version,
+      batchTitle: requireString(envelope.batchTitle, "Batch batchTitle", MAX_LEGACY_TITLE_LENGTH),
+      createdAt: requireIsoDate(envelope.createdAt, "Batch createdAt"),
+      itemCount,
+      triFingerprint: (() => {
+        if (typeof envelope.triFingerprint !== "string" || !/^[0-2]{12}\.\.\.[0-2]{12}$/.test(envelope.triFingerprint)) {
+          throw new Error("Batch triFingerprint has an invalid format.");
+        }
+        return envelope.triFingerprint;
+      })(),
+      mixedColor: requireHexColor(envelope.mixedColor, "Batch mixedColor"),
+      packets
+    };
+  }
+
+  if (envelope.version === TRI_COLOR_BATCH_VERSION) {
+    if (!Array.isArray(envelope.packets) || envelope.packets.length === 0 || envelope.packets.length > MAX_BATCH_ITEMS) {
+      throw new Error("Batch envelope packets must be a non-empty array within the item limit.");
+    }
+    const packets = envelope.packets.map(validatePacket);
+    if (!packets.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION)) {
+      throw new Error("v2 batch envelopes may only contain v2 packets.");
+    }
+    const itemCount = requireIntegerInRange(envelope.itemCount, "Batch itemCount", 1, MAX_BATCH_ITEMS);
+    if (itemCount !== packets.length) {
+      throw new Error("Batch itemCount does not match the packet count.");
+    }
+    return {
+      version: envelope.version,
+      batchTitle: requireString(envelope.batchTitle, "Batch batchTitle", MAX_PACKET_TITLE_LENGTH),
+      createdAt: requireIsoDate(envelope.createdAt, "Batch createdAt"),
+      itemCount,
+      batchId: (() => {
+        if (typeof envelope.batchId !== "string" || !/^[0-9a-f]{16}$/.test(envelope.batchId)) {
+          throw new Error("Batch batchId has an invalid format.");
+        }
+        return envelope.batchId;
+      })(),
+      packets
+    };
+  }
+
+  throw new Error("Unsupported or invalid tri-color batch envelope.");
+}
+
+export async function buildBatchEnvelope(packets, prefix) {
+  const list = Array.isArray(packets) ? packets : [];
+  if (!list.length) {
+    throw new Error("Batch input cannot be empty.");
+  }
+  if (list.length > MAX_BATCH_ITEMS) {
+    throw new Error("Batch input exceeds the item limit of " + MAX_BATCH_ITEMS + ".");
+  }
+
+  const normalized = list.map(validatePacket);
+  const batchTitle = String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE;
+  requireString(batchTitle, "Batch title", MAX_PACKET_TITLE_LENGTH);
+  const createdAt = new Date().toISOString();
+
+  if (normalized.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1)) {
+    return {
+      version: TRI_COLOR_BATCH_VERSION_V1,
+      batchTitle,
+      createdAt,
+      itemCount: normalized.length,
+      triFingerprint: normalized[0].triFingerprint,
+      mixedColor: normalized[0].mixedColor,
+      packets: normalized
+    };
+  }
+
+  if (normalized.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION)) {
+    const digest = new Uint8Array(
+      await getCryptoOrThrow().subtle.digest(
+        "SHA-256",
+        TEXT_ENCODER.encode(
+          "PrismSeal:v2:batch-id|" + normalized.map((packet) => packet.packetId).join("|")
+        )
+      )
+    );
+    return {
+      version: TRI_COLOR_BATCH_VERSION,
+      batchTitle,
+      createdAt,
+      itemCount: normalized.length,
+      batchId: bytesToHex(digest).slice(0, 16),
+      packets: normalized
+    };
+  }
+
+  throw new Error("Batch packets must all use the same packet version.");
+}
+
+export async function encryptBatchItems(items, prefix, colors, options = {}) {
   const normalizedItems = Array.isArray(items) ? items : [];
   if (!normalizedItems.length) {
     throw new Error("Batch input cannot be empty.");
   }
+  if (normalizedItems.length > MAX_BATCH_ITEMS) {
+    throw new Error("Batch input exceeds the item limit of " + MAX_BATCH_ITEMS + ".");
+  }
+  if (options.version && options.version !== "v1" && options.version !== "v2") {
+    throw new Error("Unsupported encrypt format: " + options.version);
+  }
 
-  const theme = resolveTheme(colors);
   const resolvedPrefix = String(prefix || "").trim() || DEFAULT_BATCH_TITLE;
+  requireString(resolvedPrefix, "Batch title", MAX_PACKET_TITLE_LENGTH);
   const packets = [];
 
-  for (const item of normalizedItems) {
+  for (const [itemIndex, item] of normalizedItems.entries()) {
     const resolvedContent = String(item.content || "");
     if (!resolvedContent.trim()) {
       throw new Error("Batch items cannot contain empty content.");
     }
 
-    const fallbackTitle = resolvedPrefix + " " + String(item.index + 1).padStart(2, "0");
+    const logicalIndex = Number.isInteger(item.index) ? item.index : itemIndex;
+    const fallbackTitle = resolvedPrefix + " " + String(logicalIndex + 1).padStart(2, "0");
     const resolvedTitle = String(item.title || "").trim() || fallbackTitle;
-    packets.push(await encryptPacket(resolvedContent, resolvedTitle, theme.canonical));
+    packets.push(await encryptPacket(resolvedContent, resolvedTitle, colors, {
+      version: options.version,
+      iterations: options.iterations
+    }));
   }
 
-  return buildBatchEnvelope(packets, resolvedPrefix, theme.triSkeleton, theme.mixedColor);
+  return buildBatchEnvelope(packets, resolvedPrefix);
 }
 
-export async function encryptBatchText(rawText, prefix, colors) {
-  return encryptBatchItems(parseBatchLines(rawText), prefix, colors);
+export async function encryptBatchText(rawText, prefix, colors, options = {}) {
+  return encryptBatchItems(parseBatchLines(rawText), prefix, colors, options);
 }
 
 export function extractPacketJsonFromHtml(htmlText) {
@@ -391,35 +831,45 @@ export function parseDecryptSource(rawInput) {
   if (!trimmed) {
     throw new Error("Provide packet JSON, batch JSON, or an exported HTML page.");
   }
+  if (trimmed.length > MAX_SOURCE_BYTES) {
+    throw new Error("Decrypt input exceeds the source size limit.");
+  }
 
   const embeddedJson = extractPacketJsonFromHtml(trimmed);
-  return JSON.parse(embeddedJson || trimmed);
+  try {
+    return JSON.parse(embeddedJson || trimmed);
+  } catch (_) {
+    throw new Error("Invalid packet JSON. Provide a packet, batch envelope, or exported HTML page.");
+  }
 }
 
 export function resolvePacketCollection(source) {
   if (Array.isArray(source)) {
+    if (source.length === 0 || source.length > MAX_BATCH_ITEMS) {
+      throw new Error("Batch arrays must contain between 1 and " + MAX_BATCH_ITEMS + " packets.");
+    }
     return {
       kind: "batch",
-      packets: source
+      packets: source.map(validatePacket)
     };
   }
 
-  if (source && source.version === TRI_COLOR_PACKET_VERSION) {
+  if (source && (source.version === TRI_COLOR_PACKET_VERSION_V1 || source.version === TRI_COLOR_PACKET_VERSION)) {
     return {
       kind: "single",
-      packets: [source]
+      packets: [validatePacket(source)]
     };
   }
 
   if (
     source &&
-    source.version === TRI_COLOR_BATCH_VERSION &&
-    Array.isArray(source.packets)
+    (source.version === TRI_COLOR_BATCH_VERSION_V1 || source.version === TRI_COLOR_BATCH_VERSION)
   ) {
+    const envelope = validateBatchEnvelope(source);
     return {
       kind: "batch",
-      packets: source.packets,
-      envelope: source
+      packets: envelope.packets,
+      envelope
     };
   }
 
@@ -429,19 +879,82 @@ export function resolvePacketCollection(source) {
 export async function decryptCollection(source, colors) {
   const collection = resolvePacketCollection(source);
   const results = [];
+  const versions = new Set();
 
   for (const packet of collection.packets) {
     results.push({
       title: packet.title,
-      content: await decryptPacket(packet, colors)
+      content: await decryptPacket(packet, colors),
+      version: packet.version
     });
+    versions.add(packet.version);
   }
 
   return {
     kind: collection.kind,
+    version: collection.envelope ? collection.envelope.version : collection.packets[0].version,
+    legacy: versions.has(TRI_COLOR_PACKET_VERSION_V1),
     envelope: collection.envelope || null,
     results,
     formatted: formatDecryptedResults(results, collection.kind)
+  };
+}
+
+export async function migrateCollection(source, colors, options = {}) {
+  const collection = resolvePacketCollection(source);
+  const iterations = options.iterations === undefined ? PBKDF2_ITERATIONS_V2 : options.iterations;
+
+  if (collection.kind === "single") {
+    const original = collection.packets[0];
+    const plainText = await decryptPacket(original, colors);
+    if (original.version === TRI_COLOR_PACKET_VERSION && !options.force) {
+      return {
+        kind: "single",
+        migrated: false,
+        fromVersion: original.version,
+        packet: original
+      };
+    }
+    const migratedPacket = await encryptPacket(
+      plainText,
+      options.title === undefined ? original.title : options.title,
+      colors,
+      { version: "v2", iterations }
+    );
+    return {
+      kind: "single",
+      migrated: original.version !== TRI_COLOR_PACKET_VERSION,
+      fromVersion: original.version,
+      packet: migratedPacket
+    };
+  }
+
+  const prefix = options.prefix !== undefined
+    ? options.prefix
+    : (collection.envelope ? collection.envelope.batchTitle : DEFAULT_BATCH_TITLE);
+  requireString(String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE, "Batch title", MAX_PACKET_TITLE_LENGTH);
+  const migratedPackets = [];
+  let migrated = false;
+
+  for (const original of collection.packets) {
+    const plainText = await decryptPacket(original, colors);
+    if (original.version === TRI_COLOR_PACKET_VERSION && !options.force) {
+      migratedPackets.push(original);
+      continue;
+    }
+    migratedPackets.push(await encryptPacket(plainText, original.title, colors, {
+      version: "v2",
+      iterations
+    }));
+    migrated = true;
+  }
+
+  const envelope = await buildBatchEnvelope(migratedPackets, prefix);
+  return {
+    kind: "batch",
+    migrated: migrated || (collection.envelope && collection.envelope.version === TRI_COLOR_BATCH_VERSION_V1),
+    fromVersion: collection.envelope ? collection.envelope.version : collection.packets[0].version,
+    envelope
   };
 }
 
@@ -481,7 +994,7 @@ function crc32(bytes) {
 }
 
 function dosDateTime(date = new Date()) {
-  const year = Math.max(1980, date.getFullYear());
+  const year = Math.max(1980, Math.min(2107, date.getFullYear()));
   const month = date.getMonth() + 1;
   const day = date.getDate();
   const hours = date.getHours();
@@ -507,16 +1020,26 @@ function concatUint8Arrays(chunks) {
 }
 
 function encodeFileName(name) {
-  return TEXT_ENCODER.encode(String(name || "").replace(/\\/g, "/"));
+  const normalized = String(name || "").replace(/\\/g, "/");
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    normalized.split("/").some((segment) => segment === ".." || segment === "." || segment === "")
+  ) {
+    throw new Error("Unsafe ZIP entry path: " + normalized);
+  }
+  return TEXT_ENCODER.encode(normalized);
 }
 
-function makeLocalHeader(fileNameBytes, crcValue, size, dosTime, dosDate) {
+const ZIP_UTF8_FLAG = 0x0800;
+
+function makeLocalHeader(fileNameBytes, crcValue, size, dosTime, dosDate, flags) {
   const header = new Uint8Array(30 + fileNameBytes.length);
   const view = new DataView(header.buffer);
 
   view.setUint32(0, 0x04034B50, true);
   view.setUint16(4, 20, true);
-  view.setUint16(6, 0, true);
+  view.setUint16(6, flags, true);
   view.setUint16(8, 0, true);
   view.setUint16(10, dosTime, true);
   view.setUint16(12, dosDate, true);
@@ -530,14 +1053,14 @@ function makeLocalHeader(fileNameBytes, crcValue, size, dosTime, dosDate) {
   return header;
 }
 
-function makeCentralDirectoryHeader(fileNameBytes, crcValue, size, dosTime, dosDate, localOffset) {
+function makeCentralDirectoryHeader(fileNameBytes, crcValue, size, dosTime, dosDate, localOffset, flags) {
   const header = new Uint8Array(46 + fileNameBytes.length);
   const view = new DataView(header.buffer);
 
   view.setUint32(0, 0x02014B50, true);
   view.setUint16(4, 20, true);
   view.setUint16(6, 20, true);
-  view.setUint16(8, 0, true);
+  view.setUint16(8, flags, true);
   view.setUint16(10, 0, true);
   view.setUint16(12, dosTime, true);
   view.setUint16(14, dosDate, true);
@@ -573,25 +1096,42 @@ function makeEndOfCentralDirectory(entryCount, centralDirectorySize, centralDire
 }
 
 export function createZipBytes(entries) {
+  if (!Array.isArray(entries) || entries.length > 0xFFFF) {
+    throw new Error("ZIP entry count is outside the supported range.");
+  }
   const localChunks = [];
   const centralChunks = [];
   let localOffset = 0;
 
   for (const entry of entries) {
     const fileNameBytes = encodeFileName(entry.name);
+    if (fileNameBytes.length > 0xFFFF) {
+      throw new Error("ZIP entry name is too long.");
+    }
     const contentBytes = typeof entry.content === "string"
       ? TEXT_ENCODER.encode(entry.content)
       : toUint8Array(entry.content);
+    if (contentBytes.length > 0xFFFFFFFF) {
+      throw new Error("ZIP entry is too large.");
+    }
     const checksum = crc32(contentBytes);
     const { dosTime, dosDate } = dosDateTime(entry.date || new Date());
-    const localHeader = makeLocalHeader(fileNameBytes, checksum, contentBytes.length, dosTime, dosDate);
+    const localHeader = makeLocalHeader(
+      fileNameBytes,
+      checksum,
+      contentBytes.length,
+      dosTime,
+      dosDate,
+      ZIP_UTF8_FLAG
+    );
     const centralHeader = makeCentralDirectoryHeader(
       fileNameBytes,
       checksum,
       contentBytes.length,
       dosTime,
       dosDate,
-      localOffset
+      localOffset,
+      ZIP_UTF8_FLAG
     );
 
     localChunks.push(localHeader, contentBytes);
@@ -611,17 +1151,35 @@ function buildStandaloneDecryptRuntimeSource() {
     "const packet = JSON.parse(document.getElementById(\"tri-color-packet\").textContent);",
     "const TEXT_ENCODER = new TextEncoder();",
     "const TEXT_DECODER = new TextDecoder();",
+    "const TRI_COLOR_PACKET_VERSION_V1 = " + JSON.stringify(TRI_COLOR_PACKET_VERSION_V1) + ";",
     "const TRI_COLOR_PACKET_VERSION = " + JSON.stringify(TRI_COLOR_PACKET_VERSION) + ";",
+    "const PBKDF2_ITERATIONS_V1 = " + JSON.stringify(PBKDF2_ITERATIONS_V1) + ";",
+    "const PBKDF2_ITERATIONS_V2 = " + JSON.stringify(PBKDF2_ITERATIONS_V2) + ";",
+    "const MIN_PBKDF2_ITERATIONS_V1 = " + JSON.stringify(MIN_PBKDF2_ITERATIONS_V1) + ";",
+    "const MAX_PBKDF2_ITERATIONS = " + JSON.stringify(MAX_PBKDF2_ITERATIONS) + ";",
+    "const MAX_PACKET_TITLE_LENGTH = " + JSON.stringify(MAX_PACKET_TITLE_LENGTH) + ";",
+    "const MAX_LEGACY_TITLE_LENGTH = " + JSON.stringify(MAX_LEGACY_TITLE_LENGTH) + ";",
+    "const MAX_PACKET_BYTES = " + JSON.stringify(MAX_PACKET_BYTES) + ";",
     getCryptoOrThrow.toString(),
-    buildPassword.toString(),
-    buildAdditionalAuthenticatedData.toString(),
-    assertPacketShape.toString(),
+    toUint8Array.toString(),
     normalizeHex.toString(),
     canonicalizeColors.toString(),
     colorToTrits.toString(),
     buildTriSkeleton.toString(),
-    toUint8Array.toString(),
+    buildPassword.toString(),
+    buildAdditionalAuthenticatedData.toString(),
+    buildV2AuthenticatedData.toString(),
     base64ToBytes.toString(),
+    requirePlainObject.toString(),
+    requireString.toString(),
+    requireIsoDate.toString(),
+    requireHexColor.toString(),
+    requireIntegerInRange.toString(),
+    requireBase64Field.toString(),
+    validatePacket.toString(),
+    deriveLegacyKey.toString(),
+    deriveRawKeyV2.toString(),
+    importRawAesKeyV2.toString(),
     deriveKey.toString(),
     decryptPacket.toString(),
     [
@@ -654,10 +1212,16 @@ function buildStandaloneDecryptRuntimeSource() {
 const STANDALONE_DECRYPT_RUNTIME_SOURCE = buildStandaloneDecryptRuntimeSource();
 
 export function buildExportPage(packet) {
-  assertPacketShape(packet);
-
-  const escapedTitle = escapeHtml(packet.title);
-  const packetJson = safeJson(packet);
+  const safePacket = validatePacket(packet);
+  const escapedTitle = escapeHtml(safePacket.title);
+  const packetJson = safeJson(safePacket);
+  const fingerprintLabel = safePacket.version === TRI_COLOR_PACKET_VERSION ? "Packet ID" : "Tri Fingerprint";
+  const fingerprintValue = safePacket.version === TRI_COLOR_PACKET_VERSION
+    ? safePacket.packetId
+    : safePacket.triFingerprint;
+  const legacyNotice = safePacket.version === TRI_COLOR_PACKET_VERSION_V1
+    ? "<div class=\"meta legacy\">Legacy v1 packet: its public metadata leaks key information. Re-encrypt with v2 for new secrets.</div>"
+    : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -667,9 +1231,9 @@ export function buildExportPage(packet) {
   <title>${escapedTitle}</title>
   <style>
     :root {
-      --mix: ${packet.mixedColor};
-      --light: ${packet.lightTone};
-      --dark: ${packet.darkTone};
+      --mix: ${safePacket.mixedColor};
+      --light: ${safePacket.lightTone};
+      --dark: ${safePacket.darkTone};
       --text: #faf7f1;
       --muted: rgba(250, 247, 241, 0.78);
       --font-ui: "Aptos", "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC", sans-serif;
@@ -836,6 +1400,9 @@ export function buildExportPage(packet) {
       font-size: 0.86rem;
       line-height: 1.68;
     }
+    .meta.legacy {
+      color: #ffd29a;
+    }
     @media (max-width: 880px) {
       .wrap, .facts {
         grid-template-columns: 1fr;
@@ -853,15 +1420,15 @@ export function buildExportPage(packet) {
         <div class="facts">
           <article class="fact">
             <strong>Mixed Color</strong>
-            <span>${packet.mixedColor}</span>
+            <span>${safePacket.mixedColor}</span>
           </article>
           <article class="fact">
             <strong>Created At</strong>
-            <span>${packet.createdAt}</span>
+            <span>${escapeHtml(safePacket.createdAt)}</span>
           </article>
           <article class="fact">
-            <strong>Tri Fingerprint</strong>
-            <span>${packet.triFingerprint}</span>
+            <strong>${fingerprintLabel}</strong>
+            <span>${escapeHtml(fingerprintValue)}</span>
           </article>
         </div>
       </section>
@@ -886,6 +1453,7 @@ export function buildExportPage(packet) {
         <div class="status" id="statusBox">Waiting for the original tri-color key set. This page stores ciphertext and the public mixed-color surface, not the original colors.</div>
         <div class="output" id="outputBox"></div>
         <div class="meta">If decryption fails, the most common cause is that one or more of the three color codes does not exactly match the original set.</div>
+        ${legacyNotice}
       </aside>
     </div>
   </div>
@@ -899,23 +1467,16 @@ ${STANDALONE_DECRYPT_RUNTIME_SOURCE}
 }
 
 export function buildBatchExportEntries(envelope) {
-  if (
-    !envelope ||
-    envelope.version !== TRI_COLOR_BATCH_VERSION ||
-    !Array.isArray(envelope.packets)
-  ) {
-    throw new Error("Expected a valid tri-color batch envelope.");
-  }
-
-  const rootDirectory = sanitizeFilename(envelope.batchTitle, DEFAULT_BATCH_DIRECTORY);
+  const safeEnvelope = validateBatchEnvelope(envelope);
+  const rootDirectory = sanitizeFilename(safeEnvelope.batchTitle, DEFAULT_BATCH_DIRECTORY);
   const entries = [
     {
       name: rootDirectory + "/batch-envelope.json",
-      content: JSON.stringify(envelope, null, 2)
+      content: JSON.stringify(safeEnvelope, null, 2)
     }
   ];
 
-  envelope.packets.forEach((packet, index) => {
+  safeEnvelope.packets.forEach((packet, index) => {
     entries.push({
       name: rootDirectory + "/" +
         sanitizeFilename(
@@ -932,4 +1493,247 @@ export function buildBatchExportEntries(envelope) {
 
 export function buildBatchZipBytes(envelope) {
   return createZipBytes(buildBatchExportEntries(envelope));
+}
+
+const FILE_MAGIC_BYTES = TEXT_ENCODER.encode("PRISMSEALFILEv2\n");
+const MAX_FILENAME_LENGTH = 255;
+const MAX_MIME_TYPE_LENGTH = 255;
+
+function writeUint32BigEndian(value) {
+  const bytes = new Uint8Array(4);
+  new DataView(bytes.buffer).setUint32(0, value, false);
+  return bytes;
+}
+
+function readUint32BigEndian(bytes, offset) {
+  return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0, false);
+}
+
+function validateFileHeader(header) {
+  requirePlainObject(header, "File header");
+  if (header.version !== TRI_COLOR_FILE_VERSION) {
+    throw new Error("Unsupported or invalid tri-color file container.");
+  }
+
+  return {
+    version: header.version,
+    iterations: requireIntegerInRange(
+      header.iterations,
+      "File iterations",
+      PBKDF2_ITERATIONS_V2,
+      MAX_PBKDF2_ITERATIONS
+    ),
+    salt: requireBase64Field(header.salt, "File salt", 32, 32),
+    iv: requireBase64Field(header.iv, "File iv", 12, 12),
+    mixedColor: requireHexColor(header.mixedColor, "File mixedColor"),
+    lightTone: requireHexColor(header.lightTone, "File lightTone"),
+    darkTone: requireHexColor(header.darkTone, "File darkTone"),
+    packetId: (() => {
+      if (typeof header.packetId !== "string" || !/^[0-9a-f]{16}$/.test(header.packetId)) {
+        throw new Error("File packetId has an invalid format.");
+      }
+      return header.packetId;
+    })()
+  };
+}
+
+function validateFileMetadata(metadata) {
+  requirePlainObject(metadata, "File metadata");
+  const filename = requireString(metadata.filename, "File metadata filename", MAX_FILENAME_LENGTH);
+  if (/[\/\\\x00-\x1F]/.test(filename)) {
+    throw new Error("File metadata filename contains unsafe path characters.");
+  }
+  const mimeType = requireString(metadata.mimeType, "File metadata mimeType", MAX_MIME_TYPE_LENGTH);
+  if (!/^[\x20-\x7E]+$/.test(mimeType)) {
+    throw new Error("File metadata mimeType must be printable ASCII.");
+  }
+
+  return {
+    title: requireString(metadata.title, "File metadata title", MAX_PACKET_TITLE_LENGTH),
+    filename,
+    mimeType,
+    createdAt: requireIsoDate(metadata.createdAt, "File metadata createdAt")
+  };
+}
+
+export function parseFileContainer(containerBytes) {
+  const bytes = toUint8Array(containerBytes);
+  if (bytes.length < FILE_MAGIC_BYTES.length + 4 + 16) {
+    throw new Error("Invalid tri-color file container.");
+  }
+  for (let index = 0; index < FILE_MAGIC_BYTES.length; index += 1) {
+    if (bytes[index] !== FILE_MAGIC_BYTES[index]) {
+      throw new Error("Invalid tri-color file container magic.");
+    }
+  }
+
+  let offset = FILE_MAGIC_BYTES.length;
+  const headerLength = readUint32BigEndian(bytes, offset);
+  offset += 4;
+  if (
+    headerLength < 2 ||
+    headerLength > MAX_FILE_METADATA_BYTES ||
+    offset + headerLength > bytes.length
+  ) {
+    throw new Error("Invalid tri-color file header length.");
+  }
+
+  let parsedHeader;
+  try {
+    parsedHeader = JSON.parse(TEXT_DECODER.decode(bytes.subarray(offset, offset + headerLength)));
+  } catch (_) {
+    throw new Error("Invalid tri-color file header JSON.");
+  }
+  offset += headerLength;
+  const header = validateFileHeader(parsedHeader);
+  const cipherBytes = bytes.subarray(offset);
+  const maxCipherBytes = MAX_FILE_BYTES + 4 + MAX_FILE_METADATA_BYTES + 16;
+  if (cipherBytes.length < 16 || cipherBytes.length > maxCipherBytes) {
+    throw new Error("Invalid tri-color file ciphertext length.");
+  }
+
+  return {
+    header,
+    cipherBytes
+  };
+}
+
+function encodeFileContainer(header, cipherBytes) {
+  const safeHeader = validateFileHeader(header);
+  const headerBytes = TEXT_ENCODER.encode(JSON.stringify(safeHeader));
+  if (headerBytes.length > MAX_FILE_METADATA_BYTES) {
+    throw new Error("File header is too large.");
+  }
+  return concatUint8Arrays([
+    FILE_MAGIC_BYTES,
+    writeUint32BigEndian(headerBytes.length),
+    headerBytes,
+    toUint8Array(cipherBytes)
+  ]);
+}
+
+export async function encryptFileBytes(fileBytes, filename, mimeType, colors, options = {}) {
+  const rawBytes = toUint8Array(fileBytes);
+  if (rawBytes.length > MAX_FILE_BYTES) {
+    throw new Error("File exceeds the supported size limit of " + MAX_FILE_BYTES + " bytes.");
+  }
+  const iterations = options.iterations === undefined ? PBKDF2_ITERATIONS_V2 : options.iterations;
+  requireIntegerInRange(iterations, "PBKDF2 iterations", PBKDF2_ITERATIONS_V2, MAX_PBKDF2_ITERATIONS);
+
+  const safeFilename = sanitizeFilename(filename, "file.bin");
+  const resolvedMimeType = String(mimeType || "application/octet-stream").trim();
+  requireString(resolvedMimeType, "File mimeType", MAX_MIME_TYPE_LENGTH);
+  if (!/^[\x20-\x7E]+$/.test(resolvedMimeType)) {
+    throw new Error("File mimeType must be printable ASCII.");
+  }
+  const resolvedTitle = String(options.title ?? filename ?? "").trim() || safeFilename;
+  requireString(resolvedTitle, "File title", MAX_PACKET_TITLE_LENGTH);
+  const metadata = {
+    title: resolvedTitle,
+    filename: safeFilename,
+    mimeType: resolvedMimeType,
+    createdAt: new Date().toISOString()
+  };
+  const metadataBytes = TEXT_ENCODER.encode(JSON.stringify(metadata));
+  if (metadataBytes.length > MAX_FILE_METADATA_BYTES) {
+    throw new Error("File metadata is too large.");
+  }
+  const payload = concatUint8Arrays([
+    writeUint32BigEndian(metadataBytes.length),
+    metadataBytes,
+    rawBytes
+  ]);
+
+  const cryptoApi = getCryptoOrThrow();
+  const canonical = canonicalizeColors(colors);
+  const salt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const iv = cryptoApi.getRandomValues(new Uint8Array(12));
+  const rawKey = await deriveRawKeyV2(canonical, salt, iterations);
+  const surface = await deriveV2Surface(rawKey, salt, iv);
+  const packetId = await deriveV2PacketId(salt, iv);
+  const header = {
+    version: TRI_COLOR_FILE_VERSION,
+    iterations,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    mixedColor: surface.mixedColor,
+    lightTone: surface.lightTone,
+    darkTone: surface.darkTone,
+    packetId
+  };
+  const aad = buildV2AuthenticatedData([
+    "file",
+    header.version,
+    header.mixedColor,
+    header.packetId,
+    header.iterations
+  ]);
+  const key = await importRawAesKeyV2(rawKey, ["encrypt"]);
+  const cipherBuffer = await cryptoApi.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad },
+    key,
+    payload
+  );
+
+  return encodeFileContainer(header, new Uint8Array(cipherBuffer));
+}
+
+export async function decryptFileBytes(containerBytes, colors) {
+  const parsed = parseFileContainer(containerBytes);
+  const header = parsed.header;
+  const saltBytes = base64ToBytes(header.salt);
+  const iv = base64ToBytes(header.iv);
+  const cryptoApi = getCryptoOrThrow();
+  const key = await deriveKey(
+    colors,
+    saltBytes,
+    header.iterations,
+    ["decrypt"],
+    TRI_COLOR_PACKET_VERSION
+  );
+  const aad = buildV2AuthenticatedData([
+    "file",
+    header.version,
+    header.mixedColor,
+    header.packetId,
+    header.iterations
+  ]);
+
+  let plainBuffer;
+  try {
+    plainBuffer = await cryptoApi.subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData: aad },
+      key,
+      parsed.cipherBytes
+    );
+  } catch (_) {
+    throw new Error("File decryption failed. Check that the three colors match and the container has not been modified.");
+  }
+
+  const payload = new Uint8Array(plainBuffer);
+  if (payload.length < 4) {
+    throw new Error("Invalid decrypted file payload.");
+  }
+  const metadataLength = readUint32BigEndian(payload, 0);
+  if (
+    metadataLength < 2 ||
+    metadataLength > MAX_FILE_METADATA_BYTES ||
+    4 + metadataLength > payload.length
+  ) {
+    throw new Error("Invalid decrypted file metadata length.");
+  }
+
+  let parsedMetadata;
+  try {
+    parsedMetadata = JSON.parse(TEXT_DECODER.decode(payload.subarray(4, 4 + metadataLength)));
+  } catch (_) {
+    throw new Error("Invalid decrypted file metadata JSON.");
+  }
+  const metadata = validateFileMetadata(parsedMetadata);
+
+  return {
+    header,
+    metadata,
+    data: payload.slice(4 + metadataLength)
+  };
 }

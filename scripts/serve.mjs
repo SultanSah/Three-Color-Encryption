@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
-const port = Number(process.env.PORT || 4173);
+const host = process.env.HOST || "127.0.0.1";
+const port = process.env.PORT === undefined ? 4173 : Number(process.env.PORT);
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -15,34 +16,65 @@ const mimeTypes = {
   ".json": "application/json; charset=utf-8",
   ".ico": "image/x-icon",
   ".png": "image/png",
-  ".svg": "image/svg+xml"
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json; charset=utf-8"
 };
 
 const server = http.createServer((request, response) => {
-  const requestUrl = new URL(request.url || "/", "http://localhost");
-  const requestedPath = requestUrl.pathname === "/" ? "/index.html" : requestUrl.pathname;
-  const safePath = path.normalize(requestedPath).replace(/^(\.\.[/\\])+/, "");
-  const filePath = path.join(rootDir, safePath);
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    response.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", Allow: "GET, HEAD" });
+    response.end("Method Not Allowed");
+    return;
+  }
 
-  if (!filePath.startsWith(rootDir)) {
-    response.writeHead(403);
+  let requestUrl;
+  try {
+    requestUrl = new URL(request.url || "/", "http://localhost");
+  } catch (_) {
+    response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end("Bad Request");
+    return;
+  }
+
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(requestUrl.pathname === "/" ? "/index.html" : requestUrl.pathname);
+  } catch (_) {
+    response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end("Bad Request");
+    return;
+  }
+  const safePath = path.resolve(rootDir, "." + decodedPath);
+  if (safePath !== rootDir && !safePath.startsWith(rootDir + path.sep)) {
+    response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Forbidden");
     return;
   }
 
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  if (!fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Not Found");
     return;
   }
 
-  const extname = path.extname(filePath).toLowerCase();
+  const extname = path.extname(safePath).toLowerCase();
+  const size = fs.statSync(safePath).size;
   response.writeHead(200, {
-    "Content-Type": mimeTypes[extname] || "application/octet-stream"
+    "Content-Type": mimeTypes[extname] || "application/octet-stream",
+    "Content-Length": size,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
   });
-  fs.createReadStream(filePath).pipe(response);
+
+  if (request.method === "HEAD") {
+    response.end();
+    return;
+  }
+  fs.createReadStream(safePath).pipe(response);
 });
 
-server.listen(port, () => {
-  console.log(`PrismSeal preview server running at http://localhost:${port}`);
+server.listen(port, host, () => {
+  const address = server.address();
+  const actualPort = address && typeof address === "object" ? address.port : port;
+  console.log(`PrismSeal preview server running at http://${host}:${actualPort}`);
 });

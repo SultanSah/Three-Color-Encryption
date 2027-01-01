@@ -7,36 +7,47 @@ Thanks for contributing to PrismSeal.
 Contributions are welcome for:
 
 - UI and UX improvements
-- crypto flow hardening
-- batch processing improvements
+- crypto flow hardening (v2 and legacy compatibility)
+- batch/file processing improvements
 - validation and test tooling
 - documentation and release automation
 
 ## Local Setup
 
-PrismSeal is a static web project with zero runtime dependencies.
+PrismSeal is a static web project with zero runtime dependencies. Node.js 22+ is recommended (the browser smoke test requires Node 22+ and an installed Chrome/Chromium/Edge; core and CLI support Node 20+).
 
 ```bash
+npm test
 npm run validate
+npm run build
+npm run smoke:browser
 npm run dev
 ```
+
+Set `CHROME_PATH` to choose a browser for the smoke test; set `REQUIRE_BROWSER=1` to fail rather than skip when no browser is found.
 
 ## Development Rules
 
 1. Keep the project dependency-free unless there is a strong reason not to.
 2. Preserve the order-free tri-color key behavior.
-3. Avoid changes that weaken the current encryption assumptions without documenting the tradeoff.
-4. Keep exported HTML pages self-contained.
-5. Update docs when user-facing behavior changes.
+3. Never reintroduce v1's public ternary fingerprint or cheap key-derived metadata into new formats; v2 is legacy-compatible only for decryption/migration.
+4. Avoid changes that weaken encryption or authenticated metadata assumptions without documenting the tradeoff in `docs/CRYPTOGRAPHY.md` and `docs/THREAT_MODEL.md`.
+5. Keep exported HTML pages self-contained and strictly validated.
+6. Update docs, CHANGELOG, skill instructions, and tests when user-facing behavior changes.
+7. Do not weaken the overwrite/force guards or path containment checks.
 
 ## Pull Request Checklist
 
 Before opening a PR:
 
+- Run `npm test`
 - Run `npm run validate`
-- Confirm single-item encryption/decryption still works
-- Confirm batch mode still works
-- Confirm exported HTML pages still decrypt correctly
+- Run `npm run build`
+- Run `npm run smoke:browser` when a browser is available
+- Confirm v2 single/batch encrypt/decrypt still works
+- Confirm legacy v1 decrypt + migrate still works
+- Confirm exported HTML pages (v1 and v2) still decrypt correctly
+- Confirm `.pseal` file encrypt/decrypt and overwrite guards still work
 - Update `CHANGELOG.md` when appropriate
 - Keep changes focused and explain the reasoning in the PR description
 
@@ -44,19 +55,20 @@ Before opening a PR:
 
 Preferred style:
 
-- `feat: add zip export for batch pages`
-- `fix: reject duplicate colors in key input`
-- `docs: clarify batch input format`
-- `chore: improve pages workflow`
+- `feat: add v2 packets and migration command`
+- `feat: add encrypted .pseal file containers`
+- `fix: reject unsafe batch filename traversal`
+- `security: harden export page metadata validation`
+- `docs: explain v1 legacy key-space weakness`
 
 ## Reporting Bugs
 
 Please use the GitHub bug report template and include:
 
-- browser and version
+- browser and version (for UI issues) or Node.js version (for CLI issues)
 - exact steps to reproduce
 - expected behavior
 - actual behavior
-- sample color set format if relevant
+- sample color set format if relevant (never real secrets)
 
 Do not post real secrets, production payloads, or sensitive encrypted material in public issues.

@@ -9,13 +9,15 @@ The tri-color key set follows four rules:
 - order does not matter
 - all modes reuse the same active three-color key set
 
+New artifacts use **v2** by default. v1 packets, batches, and exported pages remain decryptable and can be upgraded with `migrate`.
+
 ## Human UI Usage
 
 The browser UI is the human-facing application shape.
 
 ### Single encryption
 
-Use the single-encryption mode when you want one packet or one export page.
+Use the single-encryption mode when you want one v2 packet or one export page.
 
 Output options:
 
@@ -25,7 +27,7 @@ Output options:
 
 ### Batch processing
 
-Use batch mode when one tri-color key set should protect multiple messages.
+Use batch mode when one tri-color key set should protect multiple messages (up to 200 items).
 
 Each non-empty line becomes one encrypted packet.
 
@@ -37,7 +39,7 @@ Accepted formats:
 
 Batch outputs:
 
-- one batch JSON envelope
+- one batch JSON envelope (`tri-color-cipher-batch/v2`)
 - multiple standalone export pages
 - one ZIP archive containing the batch envelope JSON and all exported HTML pages
 
@@ -45,11 +47,21 @@ Batch outputs:
 
 The decrypt panel accepts:
 
-- a single packet JSON object
-- a batch envelope JSON object
+- a v2 or legacy v1 single packet JSON object
+- a v2 or legacy v1 batch envelope JSON object
 - an exported HTML page file
+- legacy items show a migration reminder
 
 Re-enter the original three colors and PrismSeal attempts decryption.
+
+### File mode
+
+The 文件加解密 tab accepts a file up to 64 MiB:
+
+- encrypt: choose a file, click “加密文件并下载 .pseal”
+- decrypt: choose a `.pseal` file, click “解密并下载原文件”
+
+The filename, MIME type, title, and content are encrypted inside the container. The public header only contains KDF parameters and public identifiers.
 
 ## CLI Usage
 
@@ -61,10 +73,13 @@ The CLI is the machine-facing application shape.
 node cli.js encrypt --color "#FF0033" --color "#00C853" --color "#2979FF" --text "secret text"
 ```
 
-Optional file outputs:
+Optional flags:
 
 - `--out <packet.json>`
 - `--html-out <page.html>`
+- `--title <title>`
+- `--iterations <600000..2000000>` (v2 only)
+- `--format v1` (legacy compatibility only; prints a warning)
 
 ### Batch run
 
@@ -77,6 +92,9 @@ Optional file outputs:
 - `--out <batch.json>`
 - `--pages-dir <directory>`
 - `--zip-out <archive.zip>`
+- `--prefix <title>`
+- `--iterations <n>`
+- `--format v1` (legacy only)
 
 ### Decrypt packet, batch, or HTML export
 
@@ -89,6 +107,36 @@ The decrypt command also accepts:
 - batch envelope JSON files
 - exported HTML pages
 - stdin input via `--stdin`
+- legacy v1 artifacts (prints a migration reminder on stderr)
+
+### Migrate legacy v1 → v2
+
+```bash
+node cli.js migrate --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --input-file "./outputs/legacy.json" --out "./outputs/legacy.v2.json"
+```
+
+- Accepts v1 single packets, v1 batches, arrays, and exported HTML pages.
+- `--out` writes the v2 packet/envelope JSON.
+- For singles: `--html-out <page.html>` writes a v2 export page.
+- For batches: `--pages-dir <dir>` and `--zip-out <archive.zip>`.
+- `--prefix <title>` overrides the batch title.
+- Existing outputs are not overwritten unless `--force` is passed.
+- v2 input is verified and reused unless `--force` is passed.
+
+### Encrypt and decrypt files
+
+```bash
+node cli.js encrypt-file --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --input-file "./secret.pdf" --out "./secret.pdf.pseal"
+
+node cli.js decrypt-file --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --input-file "./secret.pdf.pseal" --out "./secret.restored.pdf"
+```
+
+Optional `encrypt-file` flags: `--title <title>`, `--mime <type>`, `--iterations <n>`, `--force`.
+
+Both file commands refuse to overwrite an existing `--out` path unless `--force` is supplied. File limit: 64 MiB.
 
 ## Agent Skill Usage
 
@@ -98,21 +146,29 @@ The repository-distributed skill lives at:
 skills/three-color-encryption-agent
 ```
 
-Use it when an agent should call the CLI instead of driving the browser.
+Use it when an agent should call the CLI instead of driving the browser. The skill is appropriate for:
 
-The skill is appropriate for:
-
-- structured encryption tasks
+- structured v2 encryption tasks
 - repeatable batch packaging
-- file-based decrypt workflows
+- migration of legacy artifacts
+- repeatable decrypt/file workflows
 - automation or pipeline use
 
 ## Export Pages
 
 Each exported HTML page is self-contained:
 
-- embedded packet JSON
-- built-in decrypt UI
+- embedded, validated packet JSON
+- built-in decrypt UI (v1 + v2 runtime)
 - no external asset dependency
 
-This makes each page easy to share, archive, or host separately.
+The page does not include the original colors. For v1 exports a visible warning recommends re-encryption with v2.
+
+## Error Handling and Limits
+
+- `encrypt`/`batch`: default v2; `--format v1` is legacy and warns.
+- `--iterations` only applies to v2; minimum 600,000, maximum 2,000,000.
+- Batch limit: 200 items.
+- Source import limit: 100 MiB; text packet ciphertext limit: 64 MiB.
+- `.pseal` file limit: 64 MiB; metadata/header limit: 16 KiB.
+- Decryption failures use one generic message for wrong colors and tampered packets.

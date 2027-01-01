@@ -1,17 +1,92 @@
-# Packet Schema
+# Packet, Batch, and File Schema
 
-## Single Packet
+## Versioning Overview
 
-Single-item encryption produces a JSON object with this shape:
+| Artifact | Current version | Legacy version |
+| --- | --- | --- |
+| Single packet | `tri-color-cipher/v2` | `tri-color-cipher/v1` (decrypt-only) |
+| Batch envelope | `tri-color-cipher-batch/v2` | `tri-color-cipher-batch/v1` (decrypt-only) |
+| File container | `tri-color-file/v2` | — |
+| Export page | Self-contained HTML embedding one packet | Same (v1 runtime still supported) |
+
+Readers must inspect `version` before interpreting fields. v2 encryption is the default for every new artifact. v1 artifacts remain accepted by `decrypt`, `migrate`, and the UI import flow.
+
+## Single Packet v2
+
+```json
+{
+  "version": "tri-color-cipher/v2",
+  "title": "Example title",
+  "createdAt": "2027-01-01T09:00:00.000Z",
+  "iterations": 600000,
+  "salt": "<base64 of 32 random bytes>",
+  "iv": "<base64 of 12 random bytes>",
+  "mixedColor": "#557799",
+  "lightTone": "#7F99B2",
+  "darkTone": "#2A3B4C",
+  "packetId": "0123456789abcdef",
+  "cipherText": "<base64 ciphertext || 16-byte GCM tag>"
+}
+```
+
+### Field Notes
+
+- `version`: `tri-color-cipher/v2`; required.
+- `title`: non-empty UTF-8 string, at most 512 characters; authenticated in AAD and visible publicly.
+- `createdAt`: ISO-8601 timestamp, at most 64 characters; authenticated in AAD.
+- `iterations`: integer from `600000` to `2000000`; authenticated in AAD and used as PBKDF2 cost.
+- `salt`: standard padded base64 decoding to exactly 32 bytes.
+- `iv`: standard padded base64 decoding to exactly 12 bytes.
+- `mixedColor`, `lightTone`, `darkTone`: uppercase `#RRGGBB`; `mixedColor` is key-derived (requires PBKDF2 output), tones are presentation-only. `mixedColor` is authenticated in AAD.
+- `packetId`: 16 lowercase hex characters derived from public salt/IV; an identifier, not a key verifier.
+- `cipherText`: standard padded base64, at least 16 bytes (GCM tag), at most 64 MiB, authenticated in AAD and encrypted with AES-GCM-256.
+- `triFingerprint` is intentionally **absent** in v2.
+
+## Batch Envelope v2
+
+```json
+{
+  "version": "tri-color-cipher-batch/v2",
+  "batchTitle": "Batch Demo",
+  "createdAt": "2027-01-01T09:00:00.000Z",
+  "itemCount": 2,
+  "batchId": "0123456789abcdef",
+  "packets": [
+    { "...single v2 packet..." : "..." }
+  ]
+}
+```
+
+### Field Notes
+
+- `version`: `tri-color-cipher-batch/v2`.
+- `batchTitle`: non-empty UTF-8 string, at most 512 characters; shown publicly and used as the export directory name after sanitization.
+- `createdAt`: ISO-8601 timestamp.
+- `itemCount`: integer equal to `packets.length`, from 1 to 200.
+- `batchId`: 16 lowercase hex characters derived from packet IDs; display identifier only.
+- `packets`: non-empty array of v2 single packets. Every packet must have the same version. Each packet authenticates its own title and ciphertext.
+- There is no top-level `triFingerprint` or `mixedColor` in v2 batch envelopes.
+
+## Export Page Embedding
+
+Standalone export pages embed the normalized packet in:
+
+```html
+<script id="tri-color-packet" type="application/json">...</script>
+```
+
+The embedded JSON escapes `<`, `>`, `&`, and line separators. The page validates the packet before generating CSS variables and HTML; metadata is rejected if fields are not valid `#RRGGBB` colors, bounded strings, valid base64 with expected lengths, or an expected fingerprint/ID format. The exported runtime is self-contained and decrypts both v1 and v2 embedded packets. v1 export pages carry a visible legacy warning.
+
+## Legacy v1 Packet
 
 ```json
 {
   "version": "tri-color-cipher/v1",
-  "title": "Example title",
+  "title": "Legacy example",
   "createdAt": "2026-04-12T00:00:00.000Z",
   "iterations": 210000,
-  "salt": "<base64>",
-  "iv": "<base64>",
+  "salt": "<base64 of 16 bytes>",
+  "iv": "<base64 of 12 bytes>",
   "mixedColor": "#557799",
   "lightTone": "#7F99B2",
   "darkTone": "#2A3B4C",
@@ -20,59 +95,65 @@ Single-item encryption produces a JSON object with this shape:
 }
 ```
 
-### Field Notes
+Legacy batches use `tri-color-cipher-batch/v1` with `batchTitle`, `createdAt`, `itemCount`, `triFingerprint`, `mixedColor`, and `packets`.
 
-- `version`: packet schema version
-- `title`: user-facing title
-- `createdAt`: ISO timestamp
-- `iterations`: PBKDF2 iteration count
-- `salt`: PBKDF2 salt
-- `iv`: AES-GCM IV
-- `mixedColor`: public mixed-color surface
-- `lightTone` and `darkTone`: presentation-only derived tones
-- `triFingerprint`: shortened display fingerprint, not the full secret
-- `cipherText`: encrypted payload
+**v1 is legacy decrypt-only.** Its `triFingerprint` and `mixedColor` collapse the public key-search space to thousands of candidates in reproduced samples (see [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md#legacy-v1-weakness)). Do not create new secrets with v1. Re-encrypt with:
 
-## Batch Envelope
+```bash
+node cli.js migrate --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --input-file legacy.json --out legacy.v2.json
+```
 
-Batch mode wraps multiple single packets:
+## `.pseal` File Container v2
+
+Binary layout (big-endian lengths):
+
+```text
+offset  size   field
+0       var    magic: "PRISMSEALFILEv2\n" (17 bytes)
+magic   4      headerLength (uint32 BE)
+...     var    header JSON (UTF-8)
+...     var    ciphertext (AES-GCM output + 16-byte tag)
+```
+
+Public header JSON:
 
 ```json
 {
-  "version": "tri-color-cipher-batch/v1",
-  "batchTitle": "Batch Demo",
-  "createdAt": "2026-04-12T00:00:00.000Z",
-  "itemCount": 2,
-  "triFingerprint": "000000000000...222222222222",
+  "version": "tri-color-file/v2",
+  "iterations": 600000,
+  "salt": "<base64 of 32 bytes>",
+  "iv": "<base64 of 12 bytes>",
   "mixedColor": "#557799",
-  "packets": [
-    { "...single packet..." : "..." }
-  ]
+  "lightTone": "#7F99B2",
+  "darkTone": "#2A3B4C",
+  "packetId": "0123456789abcdef"
 }
 ```
 
-### Field Notes
+The public header is limited to 16 KiB and contains no filename, title, MIME type, or content. The encrypted plaintext payload is:
 
-- `version`: batch envelope schema version
-- `batchTitle`: shared batch title
-- `createdAt`: ISO timestamp
-- `itemCount`: packet count
-- `triFingerprint`: shortened fingerprint for UI display
-- `mixedColor`: current shared mixed color
-- `packets`: array of single packet objects
-
-## Export Page Embedding
-
-Standalone export pages embed one single packet in:
-
-```html
-<script id="tri-color-packet" type="application/json">...</script>
+```text
+4-byte big-endian metadataLength
+metadata JSON (UTF-8):
+  {
+    "title": "...",
+    "filename": "...",
+    "mimeType": "...",
+    "createdAt": "..."
+  }
+raw file bytes
 ```
 
-The decrypt UI in the exported page reads that embedded JSON and performs the same key derivation logic client-side.
+- The AAD is `["PrismSealAAD", "v2", "file", version, mixedColor, packetId, iterations]`.
+- File content limit is 64 MiB; metadata is limited to 16 KiB.
+- Filenames are sanitized when encrypting and again when writing decrypted output. Path separators and control characters in decrypted metadata are rejected.
+- The file container is a v2-only format; v1 has no file-container equivalent.
 
-## Compatibility Guidance
+## Compatibility and Migration Rules
 
-- Readers should always inspect `version`
-- Future versions should preserve backward compatibility where possible
-- If compatibility cannot be preserved, migration logic should be explicit and documented
+- Decryption supports v1 single packets, v1 batch envelopes, v2 single packets, v2 batch envelopes, exported pages containing any supported packet, and `.pseal` containers.
+- Encryption defaults to v2. `--format v1` is explicitly legacy and prints a warning.
+- `migrate` decrypts v1 artifacts with the original colors and re-encrypts them as v2. Already-v2 packets are verified and reused unless `--force` is supplied.
+- Migration preserves titles and batch prefix (unless `--prefix` is provided) and generates fresh salts, IVs, IDs, and timestamps.
+- Readers should reject unknown versions instead of guessing field layouts.

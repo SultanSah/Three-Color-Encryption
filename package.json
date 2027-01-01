@@ -1,7 +1,7 @@
 {
   "name": "three-color-encryption",
-  "version": "1.0.0",
-  "description": "A tri-color, order-free cipher workbench for single, batch, and exportable HTML encryption flows.",
+  "version": "2.0.0",
+  "description": "PrismSeal: a tri-color, order-free cipher workbench for v2 packets, exportable HTML, batch packaging, and encrypted files.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -20,7 +20,9 @@
     "cli": "node cli.js",
     "dev": "node scripts/serve.mjs",
     "preview": "node scripts/serve.mjs",
+    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs",
     "validate": "node scripts/validate.mjs",
+    "smoke:browser": "node scripts/smoke-browser.mjs",
     "build": "node scripts/build-pages.mjs",
     "skill:validate": "node scripts/validate-skill.mjs"
   },
@@ -28,6 +30,9 @@
     "color-cipher",
     "aes-gcm",
     "tri-color",
+    "pbkdf2",
+    "file-encryption",
+    "privacy",
     "web-crypto",
     "github-pages",
     "static-site"

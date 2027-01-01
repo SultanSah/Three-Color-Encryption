@@ -6,12 +6,16 @@ import { webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
+  TRI_COLOR_FILE_VERSION,
   buildBatchExportEntries,
   buildBatchZipBytes,
   buildExportPage,
   decryptCollection,
+  decryptFileBytes,
   encryptBatchText,
+  encryptFileBytes,
   encryptPacket,
+  migrateCollection,
   parseDecryptSource
 } from "./shared/tri-color-core.js";
 
@@ -25,21 +29,48 @@ const packageJson = JSON.parse(
   fs.readFileSync(path.join(__dirname, "package.json"), "utf8")
 );
 
+const MIME_BY_EXTENSION = {
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".json": "application/json",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".xml": "application/xml",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".mp3": "audio/mpeg",
+  ".mp4": "video/mp4"
+};
+
 function printUsage() {
-  console.log(`Three-Color-Encryption CLI
+  console.log(`Three-Color-Encryption CLI (PrismSeal ${packageJson.version})
 
 Usage:
   node cli.js help
   node cli.js version
-  node cli.js encrypt --color <hex> --color <hex> --color <hex> --text <text> [--title <title>] [--out <packet.json>] [--html-out <page.html>]
-  node cli.js batch --color <hex> --color <hex> --color <hex> --input-file <batch.txt> [--prefix <title>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>]
+  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2] [--iterations <n>] [--out <packet.json>] [--html-out <page.html>]
+  node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2] [--iterations <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>]
   node cli.js decrypt --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin)
+  node cli.js migrate --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--prefix <title>] [--iterations <n>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
+  node cli.js encrypt-file --color <hex> --color <hex> --color <hex> --input-file <file> --out <file.pseal> [--title <title>] [--mime <type>] [--iterations <n>] [--force]
+  node cli.js decrypt-file --color <hex> --color <hex> --color <hex> --input-file <file.pseal> --out <file> [--force]
 
 Notes:
   - Repeat --color three times, or use --colors "#FF0033,#00C853,#2979FF".
-  - For encrypt and batch, stdout prints the generated packet or batch envelope JSON.
-  - For decrypt, stdout prints a JSON object containing kind, results, and formatted text.
-  - Use --stdin when an agent or shell pipeline should stream input directly.
+  - v2 is the default and recommended packet format. v1 is legacy decrypt-compatible only; use --format v1 only for deliberate compatibility tests.
+  - --iterations applies to v2 only and must be between 600000 and 2000000 (default: 600000).
+  - encrypt and batch write packet/batch JSON to stdout; decrypt writes structured JSON to stdout.
+  - migrate re-encrypts legacy v1 packets, batches, or exported pages as v2. v2 input is verified and reused unless --force is given.
+  - encrypt-file / decrypt-file accept files up to 64 MiB. File metadata is encrypted inside the .pseal payload.
+  - encrypt-file / decrypt-file / migrate refuse to overwrite existing outputs unless --force is supplied.
+  - Use --stdin to stream text input directly from a pipeline.
 `);
 }
 
@@ -51,6 +82,11 @@ function parseArgv(argv) {
 
   for (let index = 1; index < args.length; index += 1) {
     const token = args[index];
+
+    if (token === "--") {
+      positionals.push(...args.slice(index + 1));
+      break;
+    }
 
     if (!token.startsWith("--")) {
       positionals.push(token);
@@ -104,10 +140,20 @@ function getOptionList(options, key) {
   return Array.isArray(value) ? value : [value];
 }
 
+function getStringOption(options, key) {
+  const value = getOption(options, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function getBooleanOption(options, key) {
+  const value = getOption(options, key);
+  return value === true || value === "true";
+}
+
 function resolveColors(options) {
   const repeated = getOptionList(options, "color").map(String);
   const combined = getOption(options, "colors");
-  if (combined) {
+  if (combined && combined !== true) {
     repeated.push(...String(combined).split(",").map((item) => item.trim()).filter(Boolean));
   }
 
@@ -118,6 +164,32 @@ function resolveColors(options) {
   return repeated;
 }
 
+function resolveFormat(options) {
+  const format = getStringOption(options, "format");
+  if (format === undefined || format === "v2") {
+    return "v2";
+  }
+  if (format === "v1") {
+    return "v1";
+  }
+  throw new Error("--format must be either v1 or v2.");
+}
+
+function parseIterationsOption(options) {
+  const raw = getOption(options, "iterations");
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw === true) {
+    throw new Error("--iterations requires a numeric value.");
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value)) {
+    throw new Error("--iterations must be an integer.");
+  }
+  return value;
+}
+
 function resolvePathFromCwd(targetPath) {
   return path.resolve(process.cwd(), String(targetPath));
 }
@@ -126,18 +198,31 @@ function ensureParentDirectory(filePath) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 }
 
-function writeTextFile(targetPath, content) {
+function writeTextFile(targetPath, content, { force = true } = {}) {
   const resolvedPath = resolvePathFromCwd(targetPath);
+  if (!force && fs.existsSync(resolvedPath)) {
+    throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
+  }
   ensureParentDirectory(resolvedPath);
   fs.writeFileSync(resolvedPath, content, "utf8");
   return resolvedPath;
 }
 
-function writeBinaryFile(targetPath, content) {
+function writeBinaryFile(targetPath, content, { force = true } = {}) {
   const resolvedPath = resolvePathFromCwd(targetPath);
+  if (!force && fs.existsSync(resolvedPath)) {
+    throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
+  }
   ensureParentDirectory(resolvedPath);
   fs.writeFileSync(resolvedPath, content);
   return resolvedPath;
+}
+
+function readBinaryFile(targetPath, label) {
+  if (!targetPath || targetPath === true) {
+    throw new Error("Provide " + label + ".");
+  }
+  return fs.readFileSync(resolvePathFromCwd(targetPath));
 }
 
 async function readStdin() {
@@ -150,28 +235,36 @@ async function readStdin() {
 
 async function readTextSource(options, spec) {
   const inlineValue = getOption(options, spec.inlineKey);
-  if (inlineValue && inlineValue !== true) {
-    return String(inlineValue);
+  if (typeof inlineValue === "string") {
+    return inlineValue;
   }
 
   const fileValue = getOption(options, spec.fileKey);
-  if (fileValue && fileValue !== true) {
+  if (typeof fileValue === "string") {
     return fs.readFileSync(resolvePathFromCwd(fileValue), "utf8");
   }
 
-  if (getOption(options, "stdin")) {
+  if (getBooleanOption(options, "stdin")) {
     return readStdin();
   }
 
   throw new Error(spec.errorMessage);
 }
 
+function inferMimeType(filename) {
+  const extension = path.extname(String(filename || "")).toLowerCase();
+  return MIME_BY_EXTENSION[extension] || "application/octet-stream";
+}
+
 function writeBatchPages(pagesDir, envelope) {
-  const resolvedDir = resolvePathFromCwd(pagesDir);
+  const resolvedDir = path.resolve(process.cwd(), String(pagesDir));
   const entries = buildBatchExportEntries(envelope);
 
   for (const entry of entries) {
-    const targetPath = path.join(resolvedDir, entry.name);
+    const targetPath = path.resolve(resolvedDir, entry.name);
+    if (targetPath !== resolvedDir && !targetPath.startsWith(resolvedDir + path.sep)) {
+      throw new Error("Refusing to write outside the pages directory: " + entry.name);
+    }
     ensureParentDirectory(targetPath);
     fs.writeFileSync(targetPath, entry.content, "utf8");
   }
@@ -181,21 +274,29 @@ function writeBatchPages(pagesDir, envelope) {
 
 async function runEncrypt(options) {
   const colors = resolveColors(options);
+  const format = resolveFormat(options);
+  const iterations = parseIterationsOption(options);
+  if (format === "v1") {
+    if (iterations !== undefined) {
+      throw new Error("--iterations is only supported for v2 packets.");
+    }
+    process.stderr.write("Warning: v1 is legacy and its public metadata weakens the color key. Use v2 for new secrets.\n");
+  }
   const plainText = await readTextSource(options, {
     inlineKey: "text",
     fileKey: "text-file",
     errorMessage: "Provide plaintext with --text, --text-file, or --stdin."
   });
-  const title = getOption(options, "title") || "";
-  const packet = await encryptPacket(plainText, title, colors);
+  const title = getStringOption(options, "title") || "";
+  const packet = await encryptPacket(plainText, title, colors, { version: format, iterations });
 
   const outPath = getOption(options, "out");
-  if (outPath && outPath !== true) {
+  if (typeof outPath === "string") {
     writeTextFile(outPath, JSON.stringify(packet, null, 2) + "\n");
   }
 
   const htmlOutPath = getOption(options, "html-out");
-  if (htmlOutPath && htmlOutPath !== true) {
+  if (typeof htmlOutPath === "string") {
     writeTextFile(htmlOutPath, buildExportPage(packet));
   }
 
@@ -204,26 +305,34 @@ async function runEncrypt(options) {
 
 async function runBatch(options) {
   const colors = resolveColors(options);
+  const format = resolveFormat(options);
+  const iterations = parseIterationsOption(options);
+  if (format === "v1") {
+    if (iterations !== undefined) {
+      throw new Error("--iterations is only supported for v2 packets.");
+    }
+    process.stderr.write("Warning: v1 is legacy and its public metadata weakens the color key. Use v2 for new secrets.\n");
+  }
   const rawBatchText = await readTextSource(options, {
     inlineKey: "text",
     fileKey: "input-file",
     errorMessage: "Provide batch input with --text, --input-file, or --stdin."
   });
-  const prefix = getOption(options, "prefix") || "";
-  const envelope = await encryptBatchText(rawBatchText, prefix, colors);
+  const prefix = getStringOption(options, "prefix") || "";
+  const envelope = await encryptBatchText(rawBatchText, prefix, colors, { version: format, iterations });
 
   const outPath = getOption(options, "out");
-  if (outPath && outPath !== true) {
+  if (typeof outPath === "string") {
     writeTextFile(outPath, JSON.stringify(envelope, null, 2) + "\n");
   }
 
   const pagesDir = getOption(options, "pages-dir");
-  if (pagesDir && pagesDir !== true) {
+  if (typeof pagesDir === "string") {
     writeBatchPages(pagesDir, envelope);
   }
 
   const zipOutPath = getOption(options, "zip-out");
-  if (zipOutPath && zipOutPath !== true) {
+  if (typeof zipOutPath === "string") {
     writeBinaryFile(zipOutPath, buildBatchZipBytes(envelope));
   }
 
@@ -238,8 +347,114 @@ async function runDecrypt(options) {
     errorMessage: "Provide decrypt input with --input, --input-file, or --stdin."
   });
   const decryptResult = await decryptCollection(parseDecryptSource(rawInput), colors);
+  if (decryptResult.legacy) {
+    process.stderr.write("Warning: legacy v1 input decrypted. Use `migrate` to re-encrypt it as v2.\n");
+  }
 
   process.stdout.write(JSON.stringify(decryptResult, null, 2) + "\n");
+}
+
+async function runMigrate(options) {
+  const colors = resolveColors(options);
+  const iterations = parseIterationsOption(options);
+  const force = getBooleanOption(options, "force");
+  const rawInput = await readTextSource(options, {
+    inlineKey: "input",
+    fileKey: "input-file",
+    errorMessage: "Provide v1 packet, batch, or exported HTML with --input, --input-file, or --stdin."
+  });
+  const source = parseDecryptSource(rawInput);
+  const migration = await migrateCollection(source, colors, {
+    prefix: getStringOption(options, "prefix"),
+    iterations
+  });
+  const payload = migration.kind === "single" ? migration.packet : migration.envelope;
+
+  const outPath = getOption(options, "out");
+  if (typeof outPath === "string") {
+    writeTextFile(outPath, JSON.stringify(payload, null, 2) + "\n", { force });
+  }
+
+  if (migration.kind === "single") {
+    const htmlOutPath = getOption(options, "html-out");
+    if (typeof htmlOutPath === "string") {
+      writeTextFile(htmlOutPath, buildExportPage(migration.packet), { force });
+    }
+  } else {
+    const pagesDir = getOption(options, "pages-dir");
+    if (typeof pagesDir === "string") {
+      writeBatchPages(pagesDir, migration.envelope);
+    }
+    const zipOutPath = getOption(options, "zip-out");
+    if (typeof zipOutPath === "string") {
+      writeBinaryFile(zipOutPath, buildBatchZipBytes(migration.envelope), { force });
+    }
+  }
+
+  process.stderr.write(
+    migration.migrated
+      ? "Migrated " + migration.fromVersion + " to v2.\n"
+      : "Input already uses v2; verified and reused without re-encryption.\n"
+  );
+  process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+}
+
+async function runEncryptFile(options) {
+  const colors = resolveColors(options);
+  const iterations = parseIterationsOption(options);
+  const force = getBooleanOption(options, "force");
+  const inputPath = getOption(options, "input-file");
+  const outPath = getOption(options, "out");
+  if (!inputPath || inputPath === true) {
+    throw new Error("Provide the input file with --input-file.");
+  }
+  if (!outPath || outPath === true) {
+    throw new Error("Provide the output container path with --out.");
+  }
+
+  const rawBytes = readBinaryFile(inputPath, "an input file");
+  const filename = path.basename(String(inputPath));
+  const mimeType = getStringOption(options, "mime") || inferMimeType(filename);
+  const container = await encryptFileBytes(rawBytes, filename, mimeType, colors, {
+    title: getStringOption(options, "title"),
+    iterations
+  });
+  const writtenPath = writeBinaryFile(outPath, container, { force });
+
+  process.stdout.write(JSON.stringify({
+    version: TRI_COLOR_FILE_VERSION,
+    filename,
+    mimeType,
+    bytes: rawBytes.length,
+    encryptedBytes: container.length,
+    out: writtenPath
+  }, null, 2) + "\n");
+}
+
+async function runDecryptFile(options) {
+  const colors = resolveColors(options);
+  const force = getBooleanOption(options, "force");
+  const inputPath = getOption(options, "input-file");
+  const outPath = getOption(options, "out");
+  if (!inputPath || inputPath === true) {
+    throw new Error("Provide the .pseal container with --input-file.");
+  }
+  if (!outPath || outPath === true) {
+    throw new Error("Provide the output file path with --out.");
+  }
+
+  const container = readBinaryFile(inputPath, "a .pseal input file");
+  const result = await decryptFileBytes(container, colors);
+  const writtenPath = writeBinaryFile(outPath, result.data, { force });
+
+  process.stdout.write(JSON.stringify({
+    packetId: result.header.packetId,
+    title: result.metadata.title,
+    filename: result.metadata.filename,
+    mimeType: result.metadata.mimeType,
+    bytes: result.data.length,
+    out: writtenPath
+  }, null, 2) + "\n");
 }
 
 async function main() {
@@ -267,6 +482,21 @@ async function main() {
 
   if (command === "decrypt") {
     await runDecrypt(options);
+    return;
+  }
+
+  if (command === "migrate") {
+    await runMigrate(options);
+    return;
+  }
+
+  if (command === "encrypt-file") {
+    await runEncryptFile(options);
+    return;
+  }
+
+  if (command === "decrypt-file") {
+    await runDecryptFile(options);
     return;
   }
 

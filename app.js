@@ -1,16 +1,21 @@
 import {
   DEFAULT_BATCH_TITLE,
   DEFAULT_SINGLE_TITLE,
+  MAX_FILE_BYTES,
+  MAX_SOURCE_BYTES,
   TRI_COLOR_BATCH_VERSION,
   buildBatchZipBytes,
   buildExportPage,
   decryptCollection,
+  decryptFileBytes,
   encryptBatchText,
+  encryptFileBytes,
   encryptPacket,
   extractPacketJsonFromHtml,
   formatTriSkeleton,
   normalizeHex,
   parseBatchLines,
+  parseDecryptSource,
   resolveTheme,
   sanitizeFilename
 } from "./shared/tri-color-core.js";
@@ -60,7 +65,10 @@ const ui = {
   decryptInput: $("decryptInput"),
   decryptFile: $("decryptFile"),
   decryptStatus: $("decryptStatus"),
-  decryptOutput: $("decryptOutput")
+  decryptOutput: $("decryptOutput"),
+  filePlainInput: $("filePlainInput"),
+  fileCipherInput: $("fileCipherInput"),
+  fileStatus: $("fileStatus")
 };
 
 function getKeyColors() {
@@ -76,6 +84,16 @@ function delay(ms) {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
   });
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) {
+    return bytes + " B";
+  }
+  if (bytes < 1024 * 1024) {
+    return (bytes / 1024).toFixed(1) + " KB";
+  }
+  return (bytes / (1024 * 1024)).toFixed(2) + " MB";
 }
 
 function syncColorBinding(binding, source) {
@@ -154,6 +172,14 @@ function getActiveModeText() {
     };
   }
 
+  if (state.activeMode === "file") {
+    return {
+      badge: "File Vault",
+      title: "Encrypt or decrypt a binary file",
+      summary: "Files are sealed into self-describing .pseal containers (max 64 MB). File name, MIME type, title, and content are encrypted inside the AES-GCM payload."
+    };
+  }
+
   const singleTitle = ui.singleTitle.value.trim() || DEFAULT_SINGLE_TITLE;
   const singlePlain = ui.singlePlain.value.trim();
   return {
@@ -203,7 +229,7 @@ function updateBatchSummary(envelope) {
 
   ui.batchCountLabel.textContent = String(envelope.itemCount);
   ui.batchVersionLabel.textContent = envelope.version;
-  ui.batchFingerprintLabel.textContent = envelope.triFingerprint;
+  ui.batchFingerprintLabel.textContent = envelope.batchId || envelope.triFingerprint || "-";
 }
 
 function triggerDownload(filename, content, mimeType) {
@@ -273,6 +299,66 @@ async function handleBatchEncrypt() {
     );
   } catch (error) {
     setStatus(ui.batchStatus, error.message, "danger");
+  }
+}
+
+async function handleFileEncrypt() {
+  try {
+    const file = ui.filePlainInput.files && ui.filePlainInput.files[0];
+    if (!file) {
+      setStatus(ui.fileStatus, "Choose a file to encrypt first.", "danger");
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      setStatus(ui.fileStatus, "File exceeds the 64 MB browser limit.", "danger");
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const container = await encryptFileBytes(
+      bytes,
+      file.name,
+      file.type || "application/octet-stream",
+      getKeyColors()
+    );
+    const filename = sanitizeFilename(file.name, "prismseal-file") + ".pseal";
+    triggerBlobDownload(filename, new Blob([container], { type: "application/octet-stream" }));
+    setStatus(
+      ui.fileStatus,
+      "Encrypted " + file.name + " (" + formatBytes(file.size) + ") → " + filename +
+        ". Metadata is encrypted inside the v2 container.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.fileStatus, "File encryption failed: " + error.message, "danger");
+  }
+}
+
+async function handleFileDecrypt() {
+  try {
+    const file = ui.fileCipherInput.files && ui.fileCipherInput.files[0];
+    if (!file) {
+      setStatus(ui.fileStatus, "Choose a .pseal container to decrypt first.", "danger");
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES + 2 * 1024 * 1024) {
+      setStatus(ui.fileStatus, "Container exceeds the supported browser size limit.", "danger");
+      return;
+    }
+    const container = new Uint8Array(await file.arrayBuffer());
+    const result = await decryptFileBytes(container, getKeyColors());
+    const filename = sanitizeFilename(result.metadata.filename, "prismseal-restored");
+    triggerBlobDownload(
+      filename,
+      new Blob([result.data], { type: result.metadata.mimeType || "application/octet-stream" })
+    );
+    setStatus(
+      ui.fileStatus,
+      "Decrypted " + result.metadata.filename + " (" + formatBytes(result.data.length) +
+        ") · packet " + result.header.packetId + ".",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.fileStatus, "File decryption failed: " + error.message, "danger");
   }
 }
 
@@ -410,6 +496,10 @@ async function handleImport(file) {
   if (!file) {
     return;
   }
+  if (file.size > MAX_SOURCE_BYTES) {
+    setStatus(ui.decryptStatus, "Import failed: file exceeds the supported source size limit.", "danger");
+    return;
+  }
 
   const text = await file.text();
   const embeddedJson = extractPacketJsonFromHtml(text);
@@ -506,6 +596,9 @@ function bindEvents() {
       setStatus(ui.batchStatus, "Copy failed: " + error.message, "danger");
     }
   });
+
+  $("fileEncryptBtn").addEventListener("click", handleFileEncrypt);
+  $("fileDecryptBtn").addEventListener("click", handleFileDecrypt);
 
   $("decryptBtn").addEventListener("click", handleDecrypt);
   $("loadLatestBtn").addEventListener("click", loadLatestOutput);
