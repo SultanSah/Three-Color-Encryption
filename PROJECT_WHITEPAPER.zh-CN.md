@@ -21,9 +21,9 @@
 15. [常见误解澄清](#section-15)
 16. [一句话总结](#section-16)
 
-> **2027-01 · v5 Human Wall 2.0 修订说明**
+> **2027-01 · v6.0.0 “Quorum Stream” 修订说明**
 >
-> 本文档初版描述的是 1.0.0（v1）设计。审计发现 v1 公开的 `triFingerprint` 与 `mixedColor` 会把三色密钥的离线搜索空间从约 `2^69.42` 压缩到几千个候选，因此 v1 已降级为“兼容解密”格式，不再适合加密新内容。v2 改用 PBKDF2-SHA256、32 字节盐、AES-GCM-256 与结构化 AAD，并移除公开三色指纹。v3 进一步使用 Argon2id 作为默认 KDF，支持可选第四口令与 PBKDF2 回退、批量封套、16 GiB 分块流式 `.pseal`、轮换与迁移、发布签名。v4 引入 **Human Wall（人类气闸）**：面向 AI 时代的可选单条/阈值格式，使用离线 **Prism Card**（160-bit 卡码 + 二维码 + 12 个校验色块）与 **k-of-n 人类阈值**（Shamir 秘密共享 + 每人独立三色/口令/卡片包装）。**v5 是当前 Human Wall 2.0（人类气闸 2.0，v5.0.0）**：在 v4 的每份份额上可选增加 **WebAuthn Passkey PRF** 因子（32 字节 PRF，仅保存 `{credentialId, salt, rpId}` 描述，PRF 不写入密文/文件/导出页；浏览器中要求用户手势、用户验证和来源/RP ID 绑定），并新增**单共享流式 v5 `.pseal` 文件**（threshold=1, total=1，最多 16 GiB / 16,384 块）。v4 密文包仍可解密；v3 仍是普通内容默认格式；v4/v5 密文包不支持批量/迁移/轮换，`rotate-file` 拒绝 v5。完整证据与边界见 `docs/HUMAN-WALL.md`、`docs/ANALYSIS-2027-01.md`、`docs/CRYPTOGRAPHY.md`、`docs/SCHEMA.md`、`docs/THREAT_MODEL.md` 与 `SECURITY.md`。
+> 本文档初版描述的是 1.0.0（v1）设计。审计发现 v1 公开的 `triFingerprint` 与 `mixedColor` 会把三色密钥的离线搜索空间从约 `2^69.42` 压缩到几千个候选，因此 v1 已降级为“兼容解密”格式，不再适合加密新内容。v2 改用 PBKDF2-SHA256、32 字节盐、AES-GCM-256 与结构化 AAD，并移除公开三色指纹。v3 进一步使用 Argon2id 作为默认 KDF，支持可选第四口令与 PBKDF2 回退、批量封套、16 GiB 分块流式 `.pseal`、轮换与迁移、发布签名。v4 引入 **Human Wall（人类气闸）**：面向 AI 时代的可选单条/阈值格式，使用离线 **Prism Card**（160-bit 卡码 + 二维码 + 12 个校验色块）与 **k-of-n 人类阈值**（Shamir 秘密共享 + 每人独立三色/口令/卡片包装）。v5 引入 **Human Wall 2.0（人类气闸 2.0）**：在 v4 的每份份额上可选增加 **WebAuthn Passkey PRF** 因子（32 字节 PRF，仅保存 `{credentialId, salt, rpId}` 描述，PRF 不写入密文/文件/导出页；浏览器中要求用户手势、用户验证和来源/RP ID 绑定），并新增**单共享流式 v5 `.pseal` 文件**（threshold=1, total=1，最多 16 GiB / 16,384 块）。**v6.0.0 是当前 “Quorum Stream” 版本**：新增 **k-of-n 阈值流式 v6 `.pseal` 文件**（`tri-color-file/v6`，1–16 份份额，threshold 1..total，可选每份额 passkey，v6 独立密钥材料/AAD/surface/fileId 域，头部 JSON ≤64 KiB，元数据加密，任意 k 份有效份额可解密）；v6 阈值文件目前仅 CLI/core 支持，网页工作台尚未实现，但网页的 v4/v5 阈值密文包加密/解密现已支持 v5 的逐参与者 Passkey PRF 选项。v5 单条/阈值包与 v5 单共享文件格式未变、仍可解密；v4 密文包仍可解密；v3 仍是普通内容默认格式；v4/v5 密文包不支持批量/迁移/轮换，`rotate-file` 拒绝 v5 和 v6。完整证据与边界见 `docs/HUMAN-WALL.md`、`docs/ANALYSIS-2027-01.md`、`docs/CRYPTOGRAPHY.md`、`docs/SCHEMA.md`、`docs/THREAT_MODEL.md` 与 `SECURITY.md`。
 
 <a id="section-1"></a>
 ## 1. 文档定位
@@ -187,9 +187,9 @@
 
 只要再次输入完全一致的三组原始颜色（以及设置过的口令），系统就能重新派生出同一把密钥，并完成解密。解密失败时不会泄露具体是颜色错、口令错还是数据被篡改。
 
-### 人类气闸 v4/v5 的工作方式（补充）
+### 人类气闸 v4/v5/v6 的工作方式（补充）
 
-人类气闸不直接用三色密钥加密正文，而是先为每个密文包（或 v5 文件）生成一个随机 256-bit 内容密钥（CEK），用 CEK 以 AES-GCM-256 加密正文；再把 CEK 用 Shamir 秘密共享拆成 k-of-n 份（v5 文件固定为 1-of-1）。每份份额由该人类自己的三色 + 可选口令 + 离线 Prism Card 秘密（20 字节/160-bit）派生 KEK 包装（AES-GCM-256）；v5 若该份额启用 passkey，则 KEK 的材料还包含 WebAuthn PRF 的 32 字节输出（base64）或 JSON `null`。密文包的 AAD 认证整个 gate（schema、threshold、total、所有份额的 KDF、口令模式、wrap 信息、wrappedShare 以及 v5 的 passkey 描述），v5 文件则对每条记录再认证整个 gate 和记录序号/是否最后一条。解密时每份凭证只尝试目标份额，凑够 k 份有效份额即可恢复 CEK；没有卡、口令或 PRF（如该份额需要）就无法解出对应份额。
+人类气闸不直接用三色密钥加密正文，而是先为每个密文包（或 v5/v6 文件）生成一个随机 256-bit 内容密钥（CEK），用 CEK 以 AES-GCM-256 加密正文；再把 CEK 用 Shamir 秘密共享拆成 k-of-n 份（v5 文件固定为 1-of-1；v6 文件为 1..total）。每份份额由该人类自己的三色 + 可选口令 + 离线 Prism Card 秘密（20 字节/160-bit）派生 KEK 包装（AES-GCM-256）；v5/v6 若该份额启用 passkey，则 KEK 的材料还包含 WebAuthn PRF 的 32 字节输出（base64）或 JSON `null`。密文包的 AAD 认证整个 gate（schema、threshold、total、所有份额的 KDF、口令模式、wrap 信息、wrappedShare 以及 passkey 描述）；v5 文件对每条记录再认证整个 gate 和记录序号/是否最后一条；v6 文件使用独立 v6 域（密钥材料、AAD、surface、fileId），每条记录认证完整 gate（含所有 wrappedShare 与 passkey 描述）及记录序号/是否最后一条，文件头 JSON 上限 64 KiB。解密时每份凭证只尝试目标份额，凑够 k 份有效份额即可恢复 CEK；没有卡、口令或 PRF（如该份额需要）就无法解出对应份额。v6 阈值文件目前仅 CLI/core，使用参与者/凭证 JSON 传递因子。
 
 <a id="section-7"></a>
 ## 7. 为什么采用这种设计
@@ -217,7 +217,7 @@
 | `dist/` | 构建后的发布产物目录 |
 | `scripts/build-pages.mjs` | 生成 `dist/` 的构建脚本 |
 | `scripts/validate.mjs` | 校验核心功能和发布文件完整性的脚本 |
-| `shared/tri-color-core.js` | v1/v2/v3/v4/v5 加解密、批量、文件、迁移与轮换的唯一核心实现（含 v5 passkey 描述/PRF 校验与 v5 文件格式） |
+| `shared/tri-color-core.js` | v1/v2/v3/v4/v5/v6 加解密、批量、文件、迁移与轮换的唯一核心实现（含 v5 passkey 描述/PRF 校验、v5 文件格式与 v6 k-of-n 阈值文件格式） |
 | `shared/prism-card.js` | 离线 Prism Card 生成/解析与可打印二维码卡片页面 |
 | `vendor/noble-hashes/` | 以 MIT 许可引入的 Argon2id 最小子集（`@noble/hashes@2.5.1`） |
 | `release/` | 发布签名公钥与验证说明 |
@@ -247,9 +247,9 @@
 
 适合把 v1/v2 旧内容升级到 v3，或在怀疑三色密钥/口令泄露时更换密钥与口令。网页“迁移 / 轮换”页签与命令行 `migrate`、`rotate`、`rotate-file` 均可完成；轮换使用全新随机数重新加密。
 
-### 9.6 人类气闸 / Prism Card（v4/v5）
+### 9.6 人类气闸 / Prism Card（v4/v5/v6）
 
-适合“在 AI 面前放一道只有持有离线卡片（以及可选 passkey 用户验证）才能打开的门”：家庭/个人无 AI 房间、AI 代理最后一步人类批准、吹哨人与记者交接、董事会/HR/法务敏感材料、创作者防抓取发布、考试/评审封存、ARG/实体卡隐藏内容、数字遗产等。每人持有自己的离线 Prism Card，可单独使用（1-of-1）或设置 k-of-n 阈值（如 2-of-3 真人共同解封）。v5 还可为每份份额可选增加 WebAuthn Passkey PRF：浏览器要求用户手势、authenticator 用户验证（PIN/生物识别）与来源/RP ID 绑定，并支持单个共享的 v5 流式 `.pseal` 文件。它不是“AI 数学上永远破解不了”的承诺：卡片被拍照/复制、passkey 被同步到其他设备、authenticator/设备/浏览器被入侵、PRF 泄露、本地代理触发 WebAuthn 且用户批准、人类被胁迫时仍可能失效；当前版本未包含活体检测、attestation/认证器信任策略，也尚未独立第三方审计。`127.0.0.1` 会被 WebAuthn 拒绝，请用 `localhost` 或 HTTPS；导出的 v5 页面需要粘贴 PRF，不能直接调用 passkey。
+适合“在 AI 面前放一道只有持有离线卡片（以及可选 passkey 用户验证）才能打开的门”：家庭/个人无 AI 房间、AI 代理最后一步人类批准、吹哨人与记者交接、董事会/HR/法务敏感材料、创作者防抓取发布、考试/评审封存、ARG/实体卡隐藏内容、数字遗产等。每人持有自己的离线 Prism Card，可单独使用（1-of-1）或设置 k-of-n 阈值（如 2-of-3 真人共同解封）。v5 还可为每份份额可选增加 WebAuthn Passkey PRF：浏览器要求用户手势、authenticator 用户验证（PIN/生物识别）与来源/RP ID 绑定，并支持单个共享的 v5 流式 `.pseal` 文件；网页工作台支持 v4/v5 阈值密文包（v5 阈值可为每位参与者单独勾选并创建新 passkey，全部不勾选则生成 v4）。v6 新增 k-of-n 阈值流式 `.pseal` 文件（1–16 份份额，任意 k 份有效份额可解密；仅 CLI/core，头部 JSON ≤64 KiB，无网页 UI/断点续传/轮换）。它不是“AI 数学上永远破解不了”的承诺：卡片被拍照/复制、passkey 被同步到其他设备、authenticator/设备/浏览器被入侵、PRF 泄露、本地代理触发 WebAuthn 且用户批准、人类被胁迫时仍可能失效；k-of-n 仍是份额阈值而非 k 个不同真人的证明；当前版本未包含活体检测、attestation/认证器信任策略，也尚未独立第三方审计（v1–v6）。`127.0.0.1` 会被 WebAuthn 拒绝，请用 `localhost` 或 HTTPS；导出的 v5 页面需要粘贴 PRF，不能直接调用 passkey；v6 没有导出页。
 
 <a id="section-10"></a>
 ## 10. 典型使用场景
@@ -293,7 +293,8 @@
 - v3 批量封套带 `batchMac` 认证；v3 文件逐记录认证，元数据加密，且路径与长度经过严格校验
 - 支持三色/口令轮换与 v1/v2→v3 迁移
 - v4 人类气闸：随机内容密钥 + Shamir k-of-n 人类份额 + 离线 Prism Card（160-bit 卡码）+ 每份额独立三色/口令/Argon2id；导出页与网页端本地解封
-- v5 人类气闸 2.0：在 v4 基础上增加每份额可选 WebAuthn Passkey PRF（32 字节 PRF 不写入密文，仅存 credentialId/salt/rpId 描述；浏览器要求用户手势、用户验证与来源/RP ID 绑定；`127.0.0.1` 不可用，需 `localhost`/HTTPS）；支持 v5 单条/阈值包、v5 导出页、v5 单共享流式 `.pseal` 文件（最多 16 GiB / 16,384 块，仅 threshold=1, total=1）；v4 包仍可解密，v3 仍是普通内容默认格式；v4/v5 包被批量/迁移/轮换拒绝，`rotate-file` 拒绝 v5
+- v5 人类气闸 2.0：在 v4 基础上增加每份额可选 WebAuthn Passkey PRF（32 字节 PRF 不写入密文，仅存 credentialId/salt/rpId 描述；浏览器要求用户手势、用户验证与来源/RP ID 绑定；`127.0.0.1` 不可用，需 `localhost`/HTTPS）；支持 v5 单条/阈值包、v5 导出页、v5 单共享流式 `.pseal` 文件（最多 16 GiB / 16,384 块，仅 threshold=1, total=1）；网页工作台支持 v4/v5 阈值密文包（v5 可逐参与者勾选 Passkey PRF，混合纯卡参与者；v5 阈值 UI 不提供 passkey JSON 下载）；v4 包仍可解密，v3 仍是普通内容默认格式；v4/v5 包被批量/迁移/轮换拒绝，`rotate-file` 拒绝 v5 和 v6
+- v6 Quorum Stream：新增 `tri-color-file/v6` k-of-n 阈值流式 `.pseal` 文件（1–16 份份额，threshold 1..total；每人自己的三色/可选口令/Prism Card/可选 passkey；随机 32 字节 CEK 经 GF(2^8) Shamir 拆分并逐份 AES-GCM-256 包装；v6 独立 key-material/AAD/surface/fileId 域；头部 JSON ≤64 KiB、元数据加密 ≤16 KiB、每个记录 AAD 绑定完整 gate；任意 k 份有效份额可解密）；仅 CLI/core，无网页 UI、导出页、批量、迁移/轮换或断点续传
 - 发布产物带 SHA-256 清单与 Ed25519 签名，可离线校验
 
 ### 12.2 使用时仍需注意的风险
@@ -307,10 +308,11 @@
 - 尚未进行独立第三方安全审计；项目内部审查与测试不能替代独立审计
 - v1 旧密文包和旧导出页面仍可解密，但其公开元数据会削弱密钥搜索空间；请用 `migrate` 迁移到 v3，并不要把旧页面当作安全载体
 - 浏览器处理超大文件最终仍受浏览器内存限制；`.pseal` 格式上限为 16 GiB 且受 16,384 块 × 块大小限制
-- Prism Card 是“持有即拥有”的离线凭证：被拍照、复制或窃取后可能被冒用；k-of-n 假设 k 份卡/passkey 由不同真人分别保管；同一人持有 k 份即可满足阈值，passkey 份额若不在实际使用的 k 份中也可以被绕过
+- Prism Card 是“持有即拥有”的离线凭证：被拍照、复制或窃取后可能被冒用；k-of-n（含 v6 阈值文件）假设 k 份卡/passkey 由不同真人分别保管；同一人持有 k 份即可满足阈值，passkey 份额若不在实际使用的 k 份中也可以被绕过。为防止误配置，threshold > 1 时 v4/v5/v6 阈值创建会拒绝重复的 Prism Card 秘密或完全相同的因子材料（threshold 1 仍允许重复），但这不构成“不同真人”的证明
 - v5 passkey PRF 是 32 字节可复用因子：同步/云 passkey 可能被平台复制到其他设备；被入侵的 authenticator/系统/浏览器/扩展、本地代理触发 WebAuthn 且用户批准、PRF 泄露（日志/聊天/剪贴板/passkey JSON/粘贴到不可信页面）都可能破坏该份额；WebAuthn 用户验证只发生在 authenticator 本地，不是活体检测；没有 attestation/认证器信任策略
 - 导出的 v5 HTML 页面无法直接调用 WebAuthn（passkey 绑定来源/RP ID），passkey 份额需要粘贴从原来源工作台或 CLI/其他工具取得的 32 字节 base64 PRF；PRF 输入是敏感秘密
-- v5 `.pseal` 文件只支持单个共享，不支持阈值文件、断点续传或 v5 `rotate-file`/`migrate`/`rotate`；v4/v5 包不支持批量/迁移/轮换
+- v5 `.pseal` 文件只支持单个共享；v6 是独立的 k-of-n 阈值 `.pseal` 文件格式（仅 CLI/core，单容器，不支持断点续传、网页 UI、导出页或 v6 `rotate-file`/`migrate`/`rotate`）；v4/v5 包不支持批量/迁移/轮换；`rotate-file` 拒绝 v5 和 v6
+- v6 阈值文件的公开头部可增至 64 KiB（容纳最多 16 个大型 passkey 描述），包含全部 wrappedShare、KDF 参数与 passkey 描述（无文件名/时间）；元数据在加密记录中。v6 的参与者/凭证 JSON 含卡码或 PRF，必须离线保存
 
 ### 12.3 建议的安全实践
 
@@ -318,7 +320,7 @@
 - 为重要内容设置足够强的第四口令；不要把三色密钥或口令写在和密文同一个公开位置
 - 定期使用“迁移 / 轮换”或 `rotate` / `rotate-file` 更换三色密钥和口令
 - 优先使用 v3，及时迁移 v1/v2 旧内容
-- 对高价值或“AI 不应读取”的内容使用 v4/v5 人类气闸：生成离线 Prism Card、离线保存卡片、为不同真人分配不同卡片，并根据需要设置 k-of-n 阈值；需要用户验证时使用 v5 passkey 份额（在 `localhost`/HTTPS 工作台操作），并分别离线保存 passkey/PRF（`passkey.json` 是敏感文件），不要把卡码、口令和 PRF 放在同一在线位置
+- 对高价值或“AI 不应读取”的内容使用 v4/v5/v6 人类气闸：生成离线 Prism Card、离线保存卡片、为不同真人分配不同卡片，并根据需要设置 k-of-n 阈值；需要用户验证时使用 v5 passkey 份额（在 `localhost`/HTTPS 工作台操作），并分别离线保存 passkey/PRF（`passkey.json` 及 v6 参与者/凭证 JSON 是敏感文件），不要把卡码、口令和 PRF 放在同一在线位置；需要 k-of-n 阈值文件时使用 v6 CLI/core（1–16 人，任意 k 份有效份额；v6 尚无网页 UI）
 - v5 阈值包若希望强制使用某份 passkey 份额，应把阈值设为 k=n 或用策略要求；因为任意 k 份有效份额即可解密，k<n 时其他 k 份可以绕过该 passkey 份额
 - 对下载的发布包核对 SHA-256 清单与 Ed25519 签名（见 `release/README.md`）
 - 真正重要的数据不要只依赖单一工具
@@ -364,11 +366,11 @@
 
 不是。它是一个前端静态加密工具和演示型密码工作台，不是完整的企业安全平台。
 
-### 误解五：v5 的 passkey 等于活体检测或“唯一真人证明”
+### 误解五：v5/v6 的 passkey 等于活体检测或“唯一真人证明”
 
-不是。passkey PRF 增加的是凭证/用户验证因子：浏览器要求用户手势和 authenticator 本地的 PIN/生物识别，WebAuthn 绑定来源/RP ID；但同步 passkey 可能被复制到多台设备，authenticator/设备/浏览器被入侵、本地代理触发 WebAuthn 且用户批准、PRF 被泄露时都可能失效。当前没有活体检测、attestation 验证或认证器信任策略，也没有独立第三方审计。
+不是。passkey PRF 增加的是凭证/用户验证因子：浏览器要求用户手势和 authenticator 本地的 PIN/生物识别，WebAuthn 绑定来源/RP ID；但同步 passkey 可能被复制到多台设备，authenticator/设备/浏览器被入侵、本地代理触发 WebAuthn 且用户批准、PRF 被泄露时都可能失效；v6 阈值文件在 CLI/core 中把 PRF 当作静态因子使用，不做来源/UV 校验；k-of-n 也仍是份额阈值而非不同真人证明。当前没有活体检测、attestation 验证或认证器信任策略，也没有独立第三方审计（v1–v6）。
 
 <a id="section-16"></a>
 ## 16. 一句话总结
 
-`Three-Color-Encryption` 是一个把“三组颜色代码”变成“可视化密码”的浏览器端加密工具，既能做概念演示，也能完成实际的轻量级文本加密、批量处理、独立页面导出，以及基于离线 Prism Card 与可选 WebAuthn Passkey PRF 的人类气闸（v5 Human Wall 2.0；v3 仍是普通内容默认格式）。
+`Three-Color-Encryption` 是一个把“三组颜色代码”变成“可视化密码”的浏览器端加密工具，既能做概念演示，也能完成实际的轻量级文本加密、批量处理、独立页面导出，以及基于离线 Prism Card 与可选 WebAuthn Passkey PRF 的人类气闸（v5 Human Wall 2.0 的单条/阈值包与单共享文件、v6 “Quorum Stream” 的 k-of-n 阈值流式文件；v3 仍是普通内容默认格式，v6 阈值文件目前仅 CLI/core）。

@@ -363,7 +363,8 @@ try {
       "quorumPlain", "quorumRunBtn", "quorumStatus", "quorumOutput",
       "quorumDownloadJsonBtn", "quorumDownloadHtmlBtn",
       "quorumDecryptSource", "quorumDecryptFile", "quorumParseBtn", "quorumDecryptMeta",
-      "quorumDecryptRows", "quorumDecryptBtn", "quorumDecryptStatus", "quorumDecryptOutput"
+      "quorumDecryptRows", "quorumDecryptBtn", "quorumPasskeyDecryptBtn", "quorumPasskeyDecryptNote",
+      "quorumDecryptStatus", "quorumDecryptOutput"
     ].every((id) => !!document.getElementById(id));
     const v5Ids = [
       "singlePasskeyFields", "singlePasskeyGate", "singlePasskeyActions", "v5PasskeyDownloadBtn",
@@ -400,6 +401,25 @@ try {
       quorumInitRows: document.querySelectorAll("#quorumParticipants .quorum-participant-row").length,
       quorumInitThreshold: document.getElementById("quorumThreshold").value,
       quorumInitMax: document.getElementById("quorumThreshold").max,
+      quorumPasskeyInit: (() => {
+        const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+        const boxes = rows.map((row) => row.querySelector(".quorum-participant-passkey"));
+        const note = document.getElementById("quorumPasskeyDecryptNote");
+        return {
+          rows: rows.length,
+          allCheckboxes: boxes.every((box) =>
+            !!box &&
+            box.type === "checkbox" &&
+            !box.checked &&
+            !!box.closest("label") &&
+            /Passkey PRF/.test(box.closest("label").textContent) &&
+            /v5/.test(box.closest("label").textContent)
+          ),
+          buttonHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+          buttonDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+          noteHidden: !!note && note.classList.contains("hidden")
+        };
+      })(),
       singleHumanGateType: document.getElementById("singleHumanGate").type,
       v5Ids,
       v5Init
@@ -442,6 +462,17 @@ try {
   ) {
     throw new Error("Human Wall panel did not initialize as expected: " + JSON.stringify(interactiveCheck).slice(0, 400));
   }
+  const quorumPasskeyInit = interactiveCheck.quorumPasskeyInit;
+  if (
+    !quorumPasskeyInit ||
+    quorumPasskeyInit.rows !== 2 ||
+    !quorumPasskeyInit.allCheckboxes ||
+    !quorumPasskeyInit.buttonHidden ||
+    !quorumPasskeyInit.buttonDisabled ||
+    !quorumPasskeyInit.noteHidden
+  ) {
+    throw new Error("v5 quorum passkey controls did not initialize as expected: " + JSON.stringify(quorumPasskeyInit));
+  }
   if (!interactiveCheck.v5Ids) {
     throw new Error("v5 passkey controls are missing from index.html.");
   }
@@ -461,7 +492,7 @@ try {
   ) {
     throw new Error("v5 passkey controls did not start disabled/hidden: " + JSON.stringify(v5Init));
   }
-  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; v5 passkey controls present and initially gated; jsQR loaded");
+  transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; v5 passkey controls (single/file/quorum) present and initially gated; jsQR loaded");
 
   // Intercept downloads (capture Blob objects and anchor names instead of writing files).
   await cdp.evaluate(`(() => {
@@ -1429,6 +1460,10 @@ try {
       status: document.getElementById("quorumStatus").textContent,
       decryptRows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
       decryptMeta: document.getElementById("quorumDecryptMeta").textContent,
+      passkeyBoxes: [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")]
+        .map((row) => row.querySelector(".quorum-participant-passkey").checked),
+      passkeyDecryptHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+      passkeyDecryptDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
       jsonDisabled: document.getElementById("quorumDownloadJsonBtn").disabled,
       htmlDisabled: document.getElementById("quorumDownloadHtmlBtn").disabled
     };
@@ -1448,6 +1483,9 @@ try {
     !quorumInfo.status.includes("Alice, Bob, Carol") ||
     quorumInfo.decryptRows !== 3 ||
     !quorumInfo.decryptMeta.includes("2 of 3 shares required") ||
+    !quorumInfo.passkeyBoxes.every((checked) => checked === false) ||
+    !quorumInfo.passkeyDecryptHidden ||
+    !quorumInfo.passkeyDecryptDisabled ||
     quorumInfo.jsonDisabled ||
     quorumInfo.htmlDisabled
   ) {
@@ -1909,49 +1947,511 @@ try {
     120000
   );
 
-  // v5 quorum packets with passkey shares: clear CLI / exported-page guidance.
-  await cdp.evaluate(`(async () => {
-    const core = await import("./shared/tri-color-core.js");
-    const colors = ["#FF0033", "#00C853", "#2979FF"];
-    const other = ["#112233", "#445566", "#778899"];
-    const pkA = {
-      credentialId: ${JSON.stringify(Buffer.from("v5-quorum-cred-a").toString("base64url"))},
-      salt: ${JSON.stringify(Buffer.alloc(32, 1).toString("base64"))},
-      rpId: "localhost",
-      prf: ${JSON.stringify(Buffer.alloc(32, 2).toString("base64"))}
+  transcript.push("v5 single passkey packet (real WebAuthn PRF create+get) encrypt/decrypt OK; passkey JSON download OK; missing Prism Card, origin mismatch and v4/v5-card-only button states OK");
+
+  // --- v5 k-of-n quorum with real WebAuthn Passkey PRF (mixed passkey/card-only shares).
+  // Clear the active Prism Card first: quorum encryption uses per-participant card codes and must not depend on it.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("human");
+    document.getElementById("cardClearBtn").click();
+    smoke.setValue("keyKdf", "argon2id");
+    smoke.setValue("keyPassphrase", "");
+    smoke.setValue("quorumTitle", "Smoke v5 Quorum 2 of 3");
+    smoke.setValue("quorumPlain", "浏览器冒烟测试 · v5 quorum secret");
+    while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length < 3) {
+      document.getElementById("quorumAddParticipantBtn").click();
+    }
+    while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length > 3) {
+      const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+      rows[rows.length - 1].querySelector(".quorum-remove-participant").click();
+    }
+    const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
+    const specs = [
+      { label: "Alice", colors: ["#FF0033", "#00C853", "#2979FF"], passphrase: "quorum-pass-1", card: ${JSON.stringify(cards[0].code)}, passkey: true },
+      { label: "Bob", colors: ["#112233", "#445566", "#778899"], passphrase: "", card: ${JSON.stringify(cards[1].code)}, passkey: false },
+      { label: "Carol", colors: ["#102030", "#405060", "#708090"], passphrase: "quorum-pass-3", card: ${JSON.stringify(cards[2].code)}, passkey: false }
+    ];
+    rows.forEach((row, index) => {
+      const spec = specs[index];
+      row.querySelector(".quorum-label").value = spec.label;
+      [...row.querySelectorAll(".quorum-color")].forEach((input, colorIndex) => {
+        input.value = spec.colors[colorIndex];
+      });
+      row.querySelector(".quorum-passphrase").value = spec.passphrase;
+      row.querySelector(".quorum-card-code").value = spec.card;
+      const box = row.querySelector(".quorum-participant-passkey");
+      box.checked = spec.passkey;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    smoke.setValue("quorumThreshold", "2");
+    window.__smoke.quorumEncryptUi = {
+      rowCount: rows.length,
+      thresholdMax: document.getElementById("quorumThreshold").max,
+      rowPasskeyBoxes: rows.map((row) => {
+        const box = row.querySelector(".quorum-participant-passkey");
+        return {
+          checked: box.checked,
+          type: box.type,
+          label: box.closest("label").textContent.trim()
+        };
+      }),
+      cardActive: document.getElementById("cardActiveInfo").textContent,
+      runButtonLabel: document.getElementById("quorumRunBtn").textContent
     };
-    const pkB = {
-      credentialId: ${JSON.stringify(Buffer.from("v5-quorum-cred-b").toString("base64url"))},
-      salt: ${JSON.stringify(Buffer.alloc(32, 3).toString("base64"))},
-      rpId: "localhost",
-      prf: ${JSON.stringify(Buffer.alloc(32, 4).toString("base64"))}
-    };
-    window.__smoke.v5QuorumJson = JSON.stringify(await core.encryptQuorumPacketV5("v5 quorum secret", "V5 Quorum 2 of 2", [
-      { label: "Alice", colors, passphrase: "qpass-a", cardCode: ${JSON.stringify(cards[0].code)}, passkey: pkA },
-      { label: "Bob", colors: other, passphrase: "", cardCode: ${JSON.stringify(cards[1].code)}, passkey: pkB }
-    ], { threshold: 2, kdf: "pbkdf2", iterations: 600000 }), null, 2);
-    window.__smoke.setValue("decryptInput", window.__smoke.v5QuorumJson);
+    document.getElementById("quorumRunBtn").click();
   })()`);
-  const v5QuorumUi = await cdp.evaluate(`(() => ({
+  const v5QuorumEncryptUi = await cdp.evaluate("window.__smoke.quorumEncryptUi");
+  if (
+    v5QuorumEncryptUi.rowCount !== 3 ||
+    v5QuorumEncryptUi.thresholdMax !== "3" ||
+    !v5QuorumEncryptUi.rowPasskeyBoxes[0].checked ||
+    v5QuorumEncryptUi.rowPasskeyBoxes[1].checked ||
+    v5QuorumEncryptUi.rowPasskeyBoxes[2].checked ||
+    !v5QuorumEncryptUi.rowPasskeyBoxes.every((box) =>
+      box.type === "checkbox" && /Passkey PRF/.test(box.label) && /v5/.test(box.label)) ||
+    !/v4\/v5/.test(v5QuorumEncryptUi.runButtonLabel) ||
+    !/尚未载入|cleared|No active/i.test(v5QuorumEncryptUi.cardActive)
+  ) {
+    throw new Error("v5 quorum participant UI did not initialize: " + JSON.stringify(v5QuorumEncryptUi));
+  }
+  await expectSuccess("quorumStatus", "v5 quorum encryption with real WebAuthn PRF", 240000);
+  const v5QuorumInfo = await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    const packet = JSON.parse(document.getElementById("quorumOutput").value);
+    smoke.v5QuorumJson = document.getElementById("quorumOutput").value;
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    return {
+      packet,
+      serialized: document.getElementById("quorumOutput").value,
+      status: document.getElementById("quorumStatus").textContent,
+      decryptRows: rows.length,
+      decryptMeta: document.getElementById("quorumDecryptMeta").textContent,
+      shareMeta: rows.map((row) => row.querySelector(".share-head-meta").textContent),
+      shareNotes: rows.map((row) => {
+        const note = row.querySelector(".quorum-share-passkey-note");
+        return note ? note.textContent : "";
+      }),
+      passkeyRowFlags: rows.map((row) => row.dataset.passkeyRequired),
+      passkeyRowClasses: rows.map((row) => row.classList.contains("quorum-passkey-share")),
+      quorumDecryptDisabled: document.getElementById("quorumDecryptBtn").disabled,
+      passkeyBtnHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+      passkeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+      passkeyNoteHidden: document.getElementById("quorumPasskeyDecryptNote").classList.contains("hidden"),
+      passkeyNote: document.getElementById("quorumPasskeyDecryptNote").textContent,
+      jsonDisabled: document.getElementById("quorumDownloadJsonBtn").disabled,
+      htmlDisabled: document.getElementById("quorumDownloadHtmlBtn").disabled
+    };
+  })()`);
+  const v5QuorumPacket = v5QuorumInfo.packet;
+  const v5QuorumPasskeyShares = v5QuorumPacket.gate.shares.filter((share) => share.passkey);
+  const v5QuorumPasskey = v5QuorumPacket.gate.shares[0].passkey;
+  if (
+    v5QuorumPacket.version !== "tri-color-cipher/v5" ||
+    !v5QuorumPacket.gate ||
+    v5QuorumPacket.gate.schema !== "prism-seal-human-gate/v2" ||
+    v5QuorumPacket.gate.threshold !== 2 ||
+    v5QuorumPacket.gate.total !== 3 ||
+    v5QuorumPacket.gate.shares.length !== 3 ||
+    JSON.stringify(v5QuorumPacket.gate.shares.map((share) => share.label)) !== JSON.stringify(["Alice", "Bob", "Carol"]) ||
+    !v5QuorumPacket.gate.shares.every((share) => share.kdf.name === "argon2id") ||
+    JSON.stringify(v5QuorumPacket.gate.shares.map((share) => share.hasPassphrase)) !== JSON.stringify([true, false, true]) ||
+    v5QuorumPasskeyShares.length !== 1 ||
+    v5QuorumPacket.gate.shares[0].passkey === null ||
+    v5QuorumPacket.gate.shares[1].passkey !== null ||
+    v5QuorumPacket.gate.shares[2].passkey !== null ||
+    !v5QuorumPasskey ||
+    Object.keys(v5QuorumPasskey).sort().join(",") !== "credentialId,rpId,salt" ||
+    !/^[A-Za-z0-9_-]{8,1366}$/.test(v5QuorumPasskey.credentialId || "") ||
+    v5QuorumPasskey.rpId !== "localhost" ||
+    v5QuorumPasskey.salt.length !== 44 ||
+    typeof v5QuorumPasskey.prf !== "undefined" ||
+    v5QuorumInfo.serialized.includes("浏览器冒烟测试 · v5 quorum secret") ||
+    v5QuorumInfo.serialized.includes("quorum-pass-1") ||
+    v5QuorumInfo.serialized.includes(cards[0].code) ||
+    !/v5/.test(v5QuorumInfo.status) || !/2 of 3 shares required/.test(v5QuorumInfo.status) ||
+    !/Argon2id/i.test(v5QuorumInfo.status) || !/Alice/.test(v5QuorumInfo.status) ||
+    !/passkey/i.test(v5QuorumInfo.status) || !/localhost/.test(v5QuorumInfo.status) ||
+    v5QuorumInfo.decryptRows !== 3 ||
+    !/Parsed v5 human-wall quorum packet/.test(v5QuorumInfo.decryptMeta) ||
+    !/2 of 3 shares required/.test(v5QuorumInfo.decryptMeta) ||
+    !/passkey PRF required for 1 share/.test(v5QuorumInfo.decryptMeta) ||
+    !/需要 Passkey PRF/.test(v5QuorumInfo.shareMeta[0]) ||
+    !/无需 Passkey/.test(v5QuorumInfo.shareMeta[1]) ||
+    !v5QuorumInfo.shareNotes[0].includes(v5QuorumPasskey.credentialId) ||
+    !/localhost/.test(v5QuorumInfo.shareNotes[0]) ||
+    v5QuorumInfo.shareNotes[1] !== "" || v5QuorumInfo.shareNotes[2] !== "" ||
+    JSON.stringify(v5QuorumInfo.passkeyRowFlags) !== JSON.stringify(["true", "false", "false"]) ||
+    JSON.stringify(v5QuorumInfo.passkeyRowClasses) !== JSON.stringify([true, false, false]) ||
+    v5QuorumInfo.quorumDecryptDisabled ||
+    v5QuorumInfo.passkeyBtnHidden ||
+    v5QuorumInfo.passkeyBtnDisabled ||
+    v5QuorumInfo.passkeyNoteHidden ||
+    !/Alice/.test(v5QuorumInfo.passkeyNote) || !/localhost/.test(v5QuorumInfo.passkeyNote) ||
+    v5QuorumInfo.jsonDisabled || v5QuorumInfo.htmlDisabled
+  ) {
+    throw new Error("Unexpected v5 quorum packet/UI state: " + JSON.stringify(v5QuorumInfo).slice(0, 1200));
+  }
+
+  await cdp.evaluate('document.getElementById("quorumDownloadJsonBtn").click()');
+  const v5QuorumJsonDownload = await cdp.evaluate(`(async () => ({
+    name: window.__smoke.lastDownload ? window.__smoke.lastDownload.name : "",
+    matches: (await window.__smoke.lastBlob.text()) === document.getElementById("quorumOutput").value
+  }))()`);
+  if (!v5QuorumJsonDownload.name.endsWith(".json") || !v5QuorumJsonDownload.matches) {
+    throw new Error("v5 quorum JSON download failed: " + JSON.stringify(v5QuorumJsonDownload));
+  }
+  await cdp.evaluate('document.getElementById("quorumDownloadHtmlBtn").click()');
+  const v5QuorumHtmlDownload = await cdp.evaluate(`(async () => {
+    const html = await window.__smoke.lastBlob.text();
+    return {
+      name: window.__smoke.lastDownload ? window.__smoke.lastDownload.name : "",
+      shareRows: (html.match(/data-share-index=/g) || []).length,
+      passkeyTrueRows: (html.match(/data-passkey="true"/g) || []).length,
+      passkeyFalseRows: (html.match(/data-passkey="false"/g) || []).length,
+      hasThreshold: html.includes("2 of 3 humans · 1 passkey share(s)"),
+      hasV5Banner: html.includes("PrismSeal Export Page · Human Wall v5"),
+      hasPrfInput: html.includes('class="share-prf"') && html.includes("Passkey PRF output for Alice"),
+      hasCredential: html.includes(${JSON.stringify(v5QuorumPasskey.credentialId)}),
+      hasPlain: html.includes("浏览器冒烟测试 · v5 quorum secret"),
+      hasCardCode: html.includes(${JSON.stringify(cards[0].code)}) || html.includes(${JSON.stringify(cards[1].code)}) || html.includes(${JSON.stringify(cards[2].code)}),
+      hasPassphrase: html.includes("quorum-pass-1") || html.includes("quorum-pass-3"),
+      status: document.getElementById("quorumStatus").textContent
+    };
+  })()`);
+  if (
+    !v5QuorumHtmlDownload.name.endsWith(".html") ||
+    v5QuorumHtmlDownload.shareRows !== 3 ||
+    v5QuorumHtmlDownload.passkeyTrueRows !== 1 ||
+    v5QuorumHtmlDownload.passkeyFalseRows !== 2 ||
+    !v5QuorumHtmlDownload.hasThreshold ||
+    !v5QuorumHtmlDownload.hasV5Banner ||
+    !v5QuorumHtmlDownload.hasPrfInput ||
+    !v5QuorumHtmlDownload.hasCredential ||
+    v5QuorumHtmlDownload.hasPlain ||
+    v5QuorumHtmlDownload.hasCardCode ||
+    v5QuorumHtmlDownload.hasPassphrase ||
+    !/v5/.test(v5QuorumHtmlDownload.status) || !/PRF/i.test(v5QuorumHtmlDownload.status)
+  ) {
+    throw new Error("v5 quorum HTML export is invalid: " + JSON.stringify(v5QuorumHtmlDownload).slice(0, 700));
+  }
+
+  // Fill share 1 (passkey) + share 2 (card-only). The normal decrypt button must prompt cleanly.
+  const v5QuorumFill = await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const setColors = (row, colors) => {
+      [...row.querySelectorAll(".quorum-share-color")].forEach((input, index) => { input.value = colors[index]; });
+    };
+    const row1 = byIndex.get("1");
+    const row2 = byIndex.get("2");
+    setColors(row1, ["#FF0033", "#00C853", "#2979FF"]);
+    row1.querySelector(".quorum-share-passphrase").value = "quorum-pass-1";
+    row1.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[0].code)};
+    setColors(row2, ["#112233", "#445566", "#778899"]);
+    row2.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[1].code)};
+    return { rows: rows.length };
+  })()`);
+  if (v5QuorumFill.rows !== 3) {
+    throw new Error("v5 quorum decrypt rows were not rendered: " + JSON.stringify(v5QuorumFill));
+  }
+  const v5QuorumNeutral = await cdp.evaluate(`(async () => {
+    document.getElementById("quorumDecryptBtn").click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const s = document.getElementById("quorumDecryptStatus");
+    return {
+      tone: s.dataset.tone,
+      text: s.textContent,
+      output: document.getElementById("quorumDecryptOutput").value
+    };
+  })()`);
+  if (
+    v5QuorumNeutral.tone !== "" ||
+    !/Passkey verification available/.test(v5QuorumNeutral.text) ||
+    !/使用 Passkey PRF 验证并解密/.test(v5QuorumNeutral.text) ||
+    !/Nothing was decrypted/.test(v5QuorumNeutral.text) ||
+    v5QuorumNeutral.output !== ""
+  ) {
+    throw new Error("v5 quorum auto decrypt did not prompt cleanly: " + JSON.stringify(v5QuorumNeutral).slice(0, 600));
+  }
+  await cdp.evaluate('document.getElementById("quorumPasskeyDecryptBtn").click()');
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "success" && document.getElementById("quorumDecryptOutput").value === "浏览器冒烟测试 · v5 quorum secret"',
+    "v5 quorum decryption with passkey + non-passkey shares",
+    180000
+  );
+  const v5QuorumDecryptOk = await cdp.evaluate(`(() => ({
+    status: document.getElementById("quorumDecryptStatus").textContent,
+    quorumDisabled: document.getElementById("quorumDecryptBtn").disabled,
+    passkeyDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+    output: document.getElementById("quorumDecryptOutput").value
+  }))()`);
+  if (
+    !/Human gate cleared\. v5 quorum packet decrypted/.test(v5QuorumDecryptOk.status) ||
+    !/2 of 3 required/.test(v5QuorumDecryptOk.status) ||
+    !/2 share row\(s\) submitted/.test(v5QuorumDecryptOk.status) ||
+    !/1 passkey PRF verified/.test(v5QuorumDecryptOk.status) ||
+    v5QuorumDecryptOk.quorumDisabled ||
+    v5QuorumDecryptOk.passkeyDisabled
+  ) {
+    throw new Error("Unexpected v5 quorum decrypt status/controls: " + JSON.stringify(v5QuorumDecryptOk).slice(0, 700));
+  }
+
+  // Only the two card-only shares (2 + 3) meet the threshold: no WebAuthn prompt, zero passkey PRFs acquired.
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const row1 = byIndex.get("1");
+    row1.querySelectorAll(".quorum-share-color").forEach((input) => { input.value = ""; });
+    row1.querySelector(".quorum-share-passphrase").value = "";
+    row1.querySelector(".quorum-share-card").value = "";
+    const row3 = byIndex.get("3");
+    [...row3.querySelectorAll(".quorum-share-color")].forEach((input, index) => {
+      input.value = ["#102030", "#405060", "#708090"][index];
+    });
+    row3.querySelector(".quorum-share-passphrase").value = "quorum-pass-3";
+    row3.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[2].code)};
+    document.getElementById("quorumPasskeyDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "success" && document.getElementById("quorumDecryptOutput").value === "浏览器冒烟测试 · v5 quorum secret"',
+    "v5 quorum decryption with non-passkey shares only",
+    120000
+  );
+  const v5QuorumNoPasskeyStatus = await cdp.evaluate('document.getElementById("quorumDecryptStatus").textContent');
+  if (
+    !/v5 quorum packet decrypted/.test(v5QuorumNoPasskeyStatus) ||
+    !/2 share row\(s\) submitted/.test(v5QuorumNoPasskeyStatus) ||
+    !/0 passkey PRF verified/.test(v5QuorumNoPasskeyStatus)
+  ) {
+    throw new Error("v5 quorum non-passkey-only decrypt status was unexpected: " + v5QuorumNoPasskeyStatus);
+  }
+
+  // Only the passkey row (1 of 2 required) must be rejected after acquiring its PRF.
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const row1 = byIndex.get("1");
+    [...row1.querySelectorAll(".quorum-share-color")].forEach((input, index) => {
+      input.value = ["#FF0033", "#00C853", "#2979FF"][index];
+    });
+    row1.querySelector(".quorum-share-passphrase").value = "quorum-pass-1";
+    row1.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[0].code)};
+    const row2 = byIndex.get("2");
+    row2.querySelectorAll(".quorum-share-color").forEach((input) => { input.value = ""; });
+    row2.querySelector(".quorum-share-card").value = "";
+    const row3 = byIndex.get("3");
+    row3.querySelectorAll(".quorum-share-color").forEach((input) => { input.value = ""; });
+    row3.querySelector(".quorum-share-passphrase").value = "";
+    row3.querySelector(".quorum-share-card").value = "";
+    document.getElementById("quorumPasskeyDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "danger" && /Not enough valid human shares/.test(document.getElementById("quorumDecryptStatus").textContent)',
+    "v5 quorum insufficient share rejection",
+    120000
+  );
+  const v5QuorumInsufficient = await cdp.evaluate(`(() => ({
+    status: document.getElementById("quorumDecryptStatus").textContent,
+    output: document.getElementById("quorumDecryptOutput").value
+  }))()`);
+  if (v5QuorumInsufficient.output !== "" || !/2 of 3 required/.test(v5QuorumInsufficient.status)) {
+    throw new Error("v5 quorum insufficient shares were not rejected cleanly: " + JSON.stringify(v5QuorumInsufficient));
+  }
+
+  // The generic decrypt panel must route v5 quorum packets (including passkey shares) to the Human Wall panel.
+  await cdp.evaluate(`(() => {
+    const smoke = window.__smoke;
+    smoke.clickTab("decrypt");
+    smoke.setValue("decryptInput", smoke.v5QuorumJson);
+  })()`);
+  await sleep(350);
+  const v5QuorumRouteNote = await cdp.evaluate(`(() => ({
     rowHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
     noteHidden: document.getElementById("passkeyDecryptNote").classList.contains("hidden"),
     note: document.getElementById("passkeyDecryptNote").textContent
   }))()`);
   if (
-    !v5QuorumUi.rowHidden || v5QuorumUi.noteHidden ||
-    !/v5 multi-human quorum packet/.test(v5QuorumUi.note) ||
-    !/--credential-file/.test(v5QuorumUi.note) || !/PRF output/.test(v5QuorumUi.note) ||
-    !/passkeyFile/.test(v5QuorumUi.note)
+    !v5QuorumRouteNote.rowHidden || v5QuorumRouteNote.noteHidden ||
+    !/v5 multi-human quorum packet/.test(v5QuorumRouteNote.note) ||
+    !/Human Wall/.test(v5QuorumRouteNote.note) ||
+    !/使用 Passkey PRF 验证并解密/.test(v5QuorumRouteNote.note) ||
+    /--credential-file/.test(v5QuorumRouteNote.note)
   ) {
-    throw new Error("v5 quorum guidance was not shown: " + JSON.stringify(v5QuorumUi).slice(0, 500));
+    throw new Error("v5 quorum decrypt-panel note was not updated: " + JSON.stringify(v5QuorumRouteNote).slice(0, 600));
   }
   await cdp.evaluate('document.getElementById("decryptBtn").click()');
   await cdp.waitFor(
-    'document.getElementById("decryptStatus").dataset.tone === "danger" && /v5 multi-human quorum packet/.test(document.getElementById("decryptStatus").textContent) && /--credential-file/.test(document.getElementById("decryptStatus").textContent)',
-    "v5 quorum packet guidance from decrypt panel",
+    '(() => { const s = document.getElementById("decryptStatus"); const t = s.textContent; return s.dataset.tone === "danger" && /v5 multi-human quorum packet/.test(t) && /quorum decrypt section/.test(t) && /使用 Passkey PRF 验证并解密/.test(t); })()',
+    "v5 quorum packet routed from decrypt panel",
     30000
   );
-  transcript.push("v5 single passkey packet (real WebAuthn PRF create+get) encrypt/decrypt OK; passkey JSON download OK; missing Prism Card, origin mismatch and v4/v5-card-only button states OK; v5 quorum CLI/HTML guidance OK");
+  const v5QuorumRouted = await cdp.evaluate(`(() => ({
+    rows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+    meta: document.getElementById("quorumDecryptMeta").textContent,
+    passkeyBtnHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+    passkeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+    quorumBtnDisabled: document.getElementById("quorumDecryptBtn").disabled
+  }))()`);
+  if (
+    v5QuorumRouted.rows !== 3 ||
+    !/Parsed v5 human-wall quorum packet/.test(v5QuorumRouted.meta) ||
+    v5QuorumRouted.passkeyBtnHidden || v5QuorumRouted.passkeyBtnDisabled ||
+    v5QuorumRouted.quorumBtnDisabled
+  ) {
+    throw new Error("v5 quorum packet was not routed into the Human Wall decrypt panel: " + JSON.stringify(v5QuorumRouted));
+  }
+
+  // v5 quorum packet without any passkey share: ordinary human-share decrypt works unchanged (no Passkey button).
+  await cdp.evaluate(`(async () => {
+    const core = await import("./shared/tri-color-core.js");
+    const colors = ["#FF0033", "#00C853", "#2979FF"];
+    const other = ["#112233", "#445566", "#778899"];
+    window.__smoke.v5QuorumNoPasskeyJson = JSON.stringify(await core.encryptQuorumPacketV5("v5 quorum no-passkey secret", "V5 Quorum No Passkey 2 of 2", [
+      { label: "Alice", colors, passphrase: "qpass-a", cardCode: ${JSON.stringify(cards[0].code)} },
+      { label: "Bob", colors: other, passphrase: "", cardCode: ${JSON.stringify(cards[1].code)} }
+    ], { threshold: 2, kdf: "pbkdf2", iterations: 600000 }), null, 2);
+    const smoke = window.__smoke;
+    smoke.clickTab("human");
+    smoke.setValue("quorumDecryptSource", smoke.v5QuorumNoPasskeyJson);
+    document.getElementById("quorumParseBtn").click();
+  })()`);
+  const v5QuorumNoPasskeyUi = await cdp.evaluate(`(() => ({
+    rows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+    meta: document.getElementById("quorumDecryptMeta").textContent,
+    metaTone: document.getElementById("quorumDecryptMeta").dataset.tone,
+    passkeyBtnHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+    passkeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+    passkeyNoteHidden: document.getElementById("quorumPasskeyDecryptNote").classList.contains("hidden"),
+    quorumBtnDisabled: document.getElementById("quorumDecryptBtn").disabled
+  }))()`);
+  if (
+    v5QuorumNoPasskeyUi.rows !== 2 ||
+    v5QuorumNoPasskeyUi.metaTone !== "success" ||
+    !/Parsed v5 human-wall quorum packet/.test(v5QuorumNoPasskeyUi.meta) ||
+    !/no passkey shares/.test(v5QuorumNoPasskeyUi.meta) ||
+    !v5QuorumNoPasskeyUi.passkeyBtnHidden || !v5QuorumNoPasskeyUi.passkeyBtnDisabled ||
+    !v5QuorumNoPasskeyUi.passkeyNoteHidden ||
+    v5QuorumNoPasskeyUi.quorumBtnDisabled
+  ) {
+    throw new Error("v5 quorum without passkey UI was unexpected: " + JSON.stringify(v5QuorumNoPasskeyUi));
+  }
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const setColors = (row, colors) => {
+      [...row.querySelectorAll(".quorum-share-color")].forEach((input, index) => { input.value = colors[index]; });
+    };
+    const row1 = byIndex.get("1");
+    const row2 = byIndex.get("2");
+    setColors(row1, ["#FF0033", "#00C853", "#2979FF"]);
+    row1.querySelector(".quorum-share-passphrase").value = "qpass-a";
+    row1.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[0].code)};
+    setColors(row2, ["#112233", "#445566", "#778899"]);
+    row2.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[1].code)};
+    document.getElementById("quorumDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "success" && document.getElementById("quorumDecryptOutput").value === "v5 quorum no-passkey secret"',
+    "v5 quorum without passkeys decryption",
+    120000
+  );
+  const v5QuorumNoPasskeyOk = await cdp.evaluate('document.getElementById("quorumDecryptStatus").textContent');
+  if (
+    !/v5 quorum packet decrypted/.test(v5QuorumNoPasskeyOk) ||
+    !/2 share row\(s\) submitted/.test(v5QuorumNoPasskeyOk) ||
+    !/0 passkey PRF verified/.test(v5QuorumNoPasskeyOk)
+  ) {
+    throw new Error("v5 quorum without passkeys produced an unexpected status: " + v5QuorumNoPasskeyOk);
+  }
+
+  // v5 quorum passkey bound to another origin must fail with explicit origin guidance in the quorum panel.
+  await cdp.evaluate(`(async () => {
+    const core = await import("./shared/tri-color-core.js");
+    const colors = ["#FF0033", "#00C853", "#2979FF"];
+    const other = ["#112233", "#445566", "#778899"];
+    window.__smoke.v5QuorumForeignJson = JSON.stringify(await core.encryptQuorumPacketV5("foreign quorum secret", "V5 Quorum Foreign Origin", [
+      {
+        label: "Alice", colors, passphrase: "qpass-a", cardCode: ${JSON.stringify(cards[0].code)},
+        passkey: {
+          credentialId: ${JSON.stringify(foreignCredentialId)},
+          salt: ${JSON.stringify(foreignSalt)},
+          rpId: "example.test",
+          prf: ${JSON.stringify(foreignPrf)}
+        }
+      },
+      { label: "Bob", colors: other, passphrase: "", cardCode: ${JSON.stringify(cards[1].code)} }
+    ], { threshold: 2, kdf: "pbkdf2", iterations: 600000 }), null, 2);
+    const smoke = window.__smoke;
+    smoke.setValue("quorumDecryptSource", smoke.v5QuorumForeignJson);
+    document.getElementById("quorumParseBtn").click();
+  })()`);
+  const v5QuorumForeignUi = await cdp.evaluate(`(() => {
+    const row1 = document.querySelector('#quorumDecryptRows [data-share-index="1"]');
+    const note = row1.querySelector(".quorum-share-passkey-note");
+    return {
+      rowNote: note ? note.textContent : "",
+      rowNoteDanger: !!note && note.classList.contains("is-danger"),
+      globalNoteDanger: document.getElementById("quorumPasskeyDecryptNote").classList.contains("is-danger"),
+      meta: document.getElementById("quorumDecryptMeta").textContent
+    };
+  })()`);
+  if (
+    !v5QuorumForeignUi.rowNoteDanger || !v5QuorumForeignUi.globalNoteDanger ||
+    !/example\.test/.test(v5QuorumForeignUi.rowNote) ||
+    !/localhost/.test(v5QuorumForeignUi.rowNote) ||
+    !/passkey PRF required for 1 share/.test(v5QuorumForeignUi.meta)
+  ) {
+    throw new Error("v5 quorum origin mismatch note was not shown: " + JSON.stringify(v5QuorumForeignUi).slice(0, 600));
+  }
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll("#quorumDecryptRows [data-share-index]")];
+    const byIndex = new Map(rows.map((row) => [row.dataset.shareIndex, row]));
+    const setColors = (row, colors) => {
+      [...row.querySelectorAll(".quorum-share-color")].forEach((input, index) => { input.value = colors[index]; });
+    };
+    const row1 = byIndex.get("1");
+    setColors(row1, ["#FF0033", "#00C853", "#2979FF"]);
+    row1.querySelector(".quorum-share-passphrase").value = "qpass-a";
+    row1.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[0].code)};
+    const row2 = byIndex.get("2");
+    setColors(row2, ["#112233", "#445566", "#778899"]);
+    row2.querySelector(".quorum-share-card").value = ${JSON.stringify(cards[1].code)};
+    document.getElementById("quorumPasskeyDecryptBtn").click();
+  })()`);
+  await cdp.waitFor(
+    'document.getElementById("quorumDecryptStatus").dataset.tone === "danger" && /Passkey origin mismatch/.test(document.getElementById("quorumDecryptStatus").textContent) && document.getElementById("quorumDecryptStatus").textContent.includes("example.test") && document.getElementById("quorumDecryptStatus").textContent.includes("localhost")',
+    "v5 quorum passkey origin mismatch rejection",
+    30000
+  );
+  const v5QuorumReplacementUi = await cdp.evaluate(`(() => {
+    const packet = JSON.parse(window.__smoke.v5QuorumForeignJson);
+    packet.gate.shares[0].label = "Replaced Alice";
+    packet.gate.shares[0].passkey.credentialId = "cmVwbGFjZWQtY3JlZGVudGlhbC0wMQ";
+    packet.gate.shares[0].passkey.rpId = "replaced.example.test";
+    window.__smoke.setValue("quorumDecryptSource", JSON.stringify(packet, null, 2));
+    document.getElementById("quorumParseBtn").click();
+    const row1 = document.querySelector('#quorumDecryptRows [data-share-index="1"]');
+    const note = row1 ? row1.querySelector(".quorum-share-passkey-note") : null;
+    return {
+      label: row1 ? row1.querySelector("strong").textContent : "",
+      note: note ? note.textContent : "",
+      meta: document.getElementById("quorumDecryptMeta").textContent
+    };
+  })()`);
+  if (
+    !/Replaced Alice/.test(v5QuorumReplacementUi.label) ||
+    !/cmVwbGFjZWQtY3JlZGVudGlhbC0wMQ/.test(v5QuorumReplacementUi.note) ||
+    !/replaced\.example\.test/.test(v5QuorumReplacementUi.note) ||
+    !/Replaced Alice/.test(v5QuorumReplacementUi.meta)
+  ) {
+    throw new Error(
+      "v5 quorum replacement packet did not re-render stale rows: " +
+        JSON.stringify(v5QuorumReplacementUi).slice(0, 600)
+    );
+  }
+  transcript.push("v5 quorum replacement packet reusing packetId/version/total re-rendered labels and passkey metadata OK");
+  transcript.push("v5 k-of-n quorum (2 of 3, Argon2id, passkey on Alice only): real WebAuthn PRF encrypt OK; JSON/HTML v5 exports valid; Passkey-button decrypt with shares 1+2 OK; card-only shares 2+3 decrypt with 0 PRFs OK; insufficient shares rejected; neutral prompt on normal decrypt button OK; decrypt panel routes v5 quorum packets; v5 quorum without passkey uses normal decrypt OK; quorum origin mismatch rejected");
 
   // --- v5 streaming file with Prism Card + real WebAuthn PRF passkey.
   const fileGateUi = await cdp.evaluate(`(() => {
@@ -2300,6 +2800,9 @@ try {
       smoke.setValue("quorumTitle", "PrismSeal 阈值密文");
       smoke.setValue("quorumPlain", "");
       smoke.setValue("quorumThreshold", "2");
+      while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length < 2) {
+        document.getElementById("quorumAddParticipantBtn").click();
+      }
       while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length > 2) {
         const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
         rows[rows.length - 1].querySelector(".quorum-remove-participant").click();
@@ -2309,10 +2812,29 @@ try {
         row.querySelector(".quorum-passphrase").value = "";
         row.querySelectorAll(".quorum-color").forEach((input) => { input.value = ""; });
         row.querySelector(".quorum-card-code").value = "";
+        const box = row.querySelector(".quorum-participant-passkey");
+        if (box) {
+          box.checked = false;
+        }
       });
+      const quorumStatus = document.getElementById("quorumStatus");
+      quorumStatus.textContent = "尚未生成阈值密文包。默认复用左侧 KDF；每位参与者各自的口令留空表示该份额不设口令。全部不勾选 Passkey PRF 时输出 v4；任一参与者勾选时输出 v5（逐位注册新的 WebAuthn passkey）。至少需要 2 位完整参与者。";
+      quorumStatus.dataset.tone = "";
       document.getElementById("quorumOutput").value = "";
       document.getElementById("quorumDownloadJsonBtn").disabled = true;
       document.getElementById("quorumDownloadHtmlBtn").disabled = true;
+      smoke.setValue("quorumDecryptSource", "");
+      document.getElementById("quorumParseBtn").click();
+      document.getElementById("quorumDecryptOutput").value = "";
+      const quorumDecryptStatus = document.getElementById("quorumDecryptStatus");
+      quorumDecryptStatus.textContent = "尚未解密。缺少份额、卡片代码不匹配、口令错误或 v5 Passkey PRF 不匹配会由核心直接拒绝并显示原因。v4 与不含 Passkey 份额的 v5 阈值包可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包请使用「使用 Passkey PRF 验证并解密」。";
+      quorumDecryptStatus.dataset.tone = "";
+      const cardScanStatus = document.getElementById("cardScanStatus");
+      cardScanStatus.textContent = "摄像头未开启。扫码只在本机识别卡片二维码。";
+      cardScanStatus.dataset.tone = "";
+      document.getElementById("cardScanBtn").disabled = false;
+      document.getElementById("cardScanStopBtn").disabled = true;
+      document.getElementById("cardVideo").classList.add("hidden");
       smoke.clickTab("human");
       smoke.setValue("cardLabel", "演示卡片 · Demo Card");
       document.getElementById("cardGenerateBtn").click();
@@ -2363,7 +2885,16 @@ try {
         passkeyDecryptRowHidden: document.getElementById("passkeyDecryptRow").classList.contains("hidden"),
         passkeyDecryptNote: document.getElementById("passkeyDecryptNote").textContent.slice(0, 240),
         passkeyDecryptStatusTone: document.getElementById("decryptStatus").dataset.tone,
-        filePasskeyGateDisabled: document.getElementById("filePasskeyGate").disabled
+        filePasskeyGateDisabled: document.getElementById("filePasskeyGate").disabled,
+        quorumStatus: document.getElementById("quorumStatus").textContent.slice(0, 260),
+        quorumStatusTone: document.getElementById("quorumStatus").dataset.tone,
+        quorumDecryptStatus: document.getElementById("quorumDecryptStatus").textContent.slice(0, 260),
+        quorumDecryptTone: document.getElementById("quorumDecryptStatus").dataset.tone,
+        quorumDecryptMeta: document.getElementById("quorumDecryptMeta").textContent.slice(0, 260),
+        quorumDecryptRows: document.querySelectorAll("#quorumDecryptRows [data-share-index]").length,
+        quorumPasskeyBtnHidden: document.getElementById("quorumPasskeyDecryptBtn").classList.contains("hidden"),
+        quorumPasskeyBtnDisabled: document.getElementById("quorumPasskeyDecryptBtn").disabled,
+        quorumDecryptBtnDisabled: document.getElementById("quorumDecryptBtn").disabled
       })`);
       console.error("Diagnostic:", JSON.stringify(diagnostic));
     } catch (diagnosticError) {

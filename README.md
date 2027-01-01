@@ -8,7 +8,7 @@
   <strong>PrismSeal</strong><br>
   A tri-color, order-free encryption workbench with an optional fourth-secret
   passphrase, Argon2id, streaming files, a Prism Card Human Wall (optional passkey PRF),
-  key rotation, and verifiable releases.
+  k-of-n quorum streaming files, key rotation, and verifiable releases.
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="https://github.com/SultanSah/Three-Color-Encryption/blob/main/LICENSE"><img src="https://img.shields.io/github/license/SultanSah/Three-Color-Encryption" alt="MIT License"></a>
   <a href="https://github.com/SultanSah/Three-Color-Encryption"><img src="https://img.shields.io/badge/repository-SultanSah%2FThree--Color--Encryption-24292f?logo=github" alt="Repository"></a>
   <img src="https://img.shields.io/badge/npm%20deps-none-efba70.svg" alt="No npm runtime dependencies">
-  <img src="https://img.shields.io/badge/cipher-v5%20Human%20Wall%202.0%20%C2%B7%20Argon2id%20%2B%20AES--GCM%20256-0b2434" alt="v5 Human Wall 2.0 Cipher Suite">
+  <img src="https://img.shields.io/badge/cipher-v6%20Quorum%20Stream%20%C2%B7%20Argon2id%20%2B%20AES--GCM%20256-0b2434" alt="v6 Quorum Stream Cipher Suite">
 </p>
 
 Repository URL:
@@ -52,12 +52,12 @@ It turns three original color codes into a canonical, order-independent key set,
 
 **v3 is the default packet, batch, and file format.** New ordinary encryptions default to `tri-color-cipher/v3`, `tri-color-cipher-batch/v3`, and `tri-color-file/v3`. Legacy **v1 and v2 artifacts remain decryptable** and can be upgraded with `node cli.js migrate`; existing keys can be rotated with `node cli.js rotate` and `rotate-file`.
 
-**v5 "Human Wall 2.0" (人类气闸 2.0) is the current opt-in human-gate format for the AI-agent era.** A v5 packet (`tri-color-cipher/v5`, gate `prism-seal-human-gate/v2`) wraps a random content key behind your three colors, optional passphrase, an **offline Prism Card**, and an optional **WebAuthn Passkey PRF** factor per share; with quorum it splits that key into **k-of-n human shares**, each belonging to a different person with their own colors, passphrase, Prism Card, and optional passkey. v5 also adds **single-share streaming human-gate files** (`tri-color-file/v5`). **v4 Human Wall packets (`tri-color-cipher/v4`) remain decryptable**; v3 remains the default for ordinary packets, batches, files, migration, and rotation. v4/v5 packets are single-packet/quorum artifacts (batch, migrate, and rotate reject them; `rotate-file` rejects v5). See [docs/HUMAN-WALL.md](./docs/HUMAN-WALL.md) for the vision, threat model, and honest limits.
+**v5 "Human Wall 2.0" (人类气闸 2.0) is the current opt-in human-gate packet format for the AI-agent era.** A v5 packet (`tri-color-cipher/v5`, gate `prism-seal-human-gate/v2`) wraps a random content key behind your three colors, optional passphrase, an **offline Prism Card**, and an optional **WebAuthn Passkey PRF** factor per share; with quorum it splits that key into **k-of-n human shares**, each belonging to a different person with their own colors, passphrase, Prism Card, and optional passkey. v5 also adds **single-share streaming human-gate files** (`tri-color-file/v5`). **v6.0.0 "Quorum Stream"** adds **k-of-n quorum streaming files** (`tri-color-file/v6`): one `.pseal` container holds 1–16 wrapped human shares with threshold 1..total, optional per-share passkey PRF, and a random content key split with Shamir secret sharing. The browser workbench now handles **v4 and v5 quorum packets** (v5 with per-participant WebAuthn PRF), while **v6 quorum files are currently CLI/core only** (not in the workbench UI). **v4 Human Wall packets (`tri-color-cipher/v4`) remain decryptable**; v3 remains the default for ordinary packets, batches, files, migration, and rotation. v4/v5 packets are single-packet/quorum artifacts (batch, migrate, and rotate reject them; `rotate-file` rejects v5 and v6). See [docs/HUMAN-WALL.md](./docs/HUMAN-WALL.md) for the vision, threat model, and honest limits.
 
 ## Highlights
 
 - Order-free key logic based on three distinct color codes
-- **Human Wall 2.0 (v5)**: offline **Prism Card** (160-bit card code, printable QR card), optional per-share **WebAuthn Passkey PRF** user verification (32-byte PRF, descriptor `{credentialId, salt, rpId}` stored, PRF never stored; origin/RP ID bound in the browser), single-card human gate, and **k-of-n human quorum** using Shamir secret sharing over GF(2^8) (v5 quorum via core/CLI/export pages; the browser workbench quorum sections remain v4-only); v4 Human Wall packets remain decryptable
+- **Human Wall 2.0 (v5)**: offline **Prism Card** (160-bit card code, printable QR card), optional per-share **WebAuthn Passkey PRF** user verification (32-byte PRF, descriptor `{credentialId, salt, rpId}` stored, PRF never stored; origin/RP ID bound in the browser), single-card human gate, and **k-of-n human quorum** using Shamir secret sharing over GF(2^8). v5 quorum works in the core/CLI/export pages and in the browser workbench (v4 + v5 quorum packets; per-participant passkey option); v4 Human Wall packets remain decryptable
 - **Prism Card generator & scanner**: printable HTML card, card JSON, browser camera QR scanning via vendored jsQR (local frames only), and manual code entry fallback
 - Optional **fourth-secret passphrase** (Unicode NFC-normalized, never stored in ciphertext metadata)
 - **Argon2id** default KDF (19,456 KiB × 2 iterations × 1 lane) with explicit PBKDF2-HMAC-SHA256 fallback (600,000–2,000,000 iterations)
@@ -65,6 +65,7 @@ It turns three original color codes into a canonical, order-independent key set,
 - **v3 batch envelopes** with per-item encryption, `batchId`, color/passphrase-derived `batchMac` HMAC-SHA256, KDF-policy pinning, item and work budgets
 - **v3 streaming `.pseal` containers**: chunked AES-GCM records, encrypted metadata, up to 16 GiB via `createFileEncryptor`/`createFileDecryptor`, CLI streaming, and browser `File.slice` streaming
 - **v5 single-share human-gate files**: opt-in `tri-color-file/v5` (`PRISMSEALFILEv5\n`) with Prism Card, optional passphrase and optional passkey; chunked up to 16 GiB / 16,384 chunks, per-record AAD binding the gate; `rotate-file` rejects v5; no quorum/resumable v5 files
+- **v6 quorum streaming files ("Quorum Stream")**: opt-in `tri-color-file/v6` (`PRISMSEALFILEv6\n`) with 1–16 human shares in one container, threshold 1..total, per-share colors/passphrase/Prism Card/optional passkey, random 32-byte CEK split with Shamir over GF(2^8), v6 key-material/AAD/surface/`fileId` domains, encrypted metadata, per-record v6 chunk AAD binding the full gate and passkey descriptors; chunked up to 16 GiB / 16,384 chunks; max header JSON 64 KiB; any k valid shares decrypt; CLI/core only (not in the workbench UI) (workbench file mode remains v3/v2 + v5 single-share); `rotate-file` rejects v6
 - **Key rotation and migration**: Web UI "迁移 / 轮换" panel, `rotateCollection()`, `rotate` / `rotate-file` CLI commands, and v1/v2 → v3 `migrate`
 - **Verifiable releases**: SHA-256 manifest, Ed25519 signing, offline verifier, reproducible ZIP packaging, and a release workflow
 - Strict schema, KDF-cost, base64, size, ordering, and path validation; unified decryption failure messages
@@ -72,7 +73,7 @@ It turns three original color codes into a canonical, order-independent key set,
 - Zero npm runtime dependencies (the Argon2id subset of `@noble/hashes@2.5.1` is vendored under MIT — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md))
 - Automated `node:test` suite, zero-dependency Chrome DevTools Protocol browser smoke test, and validation/build scripts
 
-## Security Evolution (v1 → v2 → v3 → v4 → v5)
+## Security Evolution (v1 → v2 → v3 → v4 → v5 → v6)
 
 **v1 was weak by design.** It published `triFingerprint` (12 trits from each end of the 48-trit skeleton) and `mixedColor` (rounded RGB average). Public metadata alone reduced the effective color-key search space to **12,825** candidate triples in a reproduced sample (2,187–27,128 across tested sets) versus approximately **2^69.42** total triples. v1 is retained for decryption and migration only.
 
@@ -101,8 +102,18 @@ It turns three original color codes into a canonical, order-independent key set,
 - **v5 packets (`tri-color-cipher/v5`, gate `prism-seal-human-gate/v2`)**: v4's CEK/Shamir/AES-GCM construction with v5 key material and AAD binding every share's passkey descriptor (or `null`) alongside KDF, passphrase mode, wrap material, and wrapped share. Single and quorum packets; passkey optional per share and mixable in a quorum; any k valid shares decrypt (a passkey share is only needed if it is among the k used).
 - **v5 streaming files (`tri-color-file/v5`)**: a single human share only (threshold=1, total=1), three colors + Prism Card + optional passphrase + optional passkey, up to 16 GiB / 16,384 chunks; public header has the gate and fileId but no filename; metadata encrypted; each record authenticated with v5 chunk AAD.
 - **Export pages**: v5 pages inline the Argon2id and v5 decrypt runtimes and show a `.share-prf` base64 input for passkey-required shares (exported pages cannot call WebAuthn; the user pastes a PRF obtained on the matching origin or via CLI). Card codes, passphrases, plaintext, and PRF outputs are not embedded.
-- **Scope**: batch envelopes, `migrate`, and `rotate` reject v4/v5 packets; `rotate-file` rejects v5 (v2/v3 only); v4 packets remain fully decryptable. v3 remains the default for ordinary content.
+- **Scope**: batch envelopes, `migrate`, and `rotate` reject v4/v5 packets; `rotate-file` rejects v5 and v6 (v2/v3 only); v4 packets remain fully decryptable. v3 remains the default for ordinary content.
 - **Honest boundary**: a synced passkey may replicate across devices; a compromised authenticator/OS/browser/extension, a local agent triggering WebAuthn with user approval, a leaked PRF, a photographed card, coercion, or a human sharing factors can break the gate. WebAuthn user verification is authenticator-local, provides no liveness, and v5 has no attestation verification or authenticator trust policy. There is no independent third-party audit.
+
+**v6 (Quorum Stream, 6.0.0)** extends the human gate from single-share files to k-of-n quorum streaming files while leaving the packet formats and ordinary defaults unchanged:
+
+- **v6 quorum streaming files (`tri-color-file/v6`, magic `PRISMSEALFILEv6\n`)**: a single `.pseal` container holds 1–16 human shares and gate schema `prism-seal-human-gate/v2`; `threshold` is 1..total. Each share has its own colors, optional passphrase, a required Prism Card, and an optional passkey descriptor `{credentialId, salt, rpId}` with a 32-byte PRF. A random 32-byte CEK encrypts the file and is Shamir-split over GF(2^8) into `total` 32-byte shares; each share is wrapped with AES-GCM-256 under a v6-derived per-human KEK (Argon2id/PBKDF2 per share, same KDF bounds and aggregate gate budgets as v5).
+- **v6 domain separation**: key material is `JSON.stringify(["PrismSeal:key-material","v6",...canonicalColors,triSkeleton,normalizedPassphrase,cardSecretBase64,prfBase64OrNull])`; AAD uses `["PrismSealAAD","v6",context,...fields]`; the public surface uses `PrismSeal:v6:surface|`; `fileId` is the first 16 hex characters of `SHA-256("PrismSeal:v6:file-id|" + base64(packetSalt) + "|" + base64(iv))`.
+- **Header and records**: public header `{version, gate:{schema,threshold,total,shares}, packetSalt, iv, mixedColor, lightTone, darkTone, fileId, chunkSize}` (JSON ≤ 64 KiB, so up to 16 large passkey descriptors fit); filename/title/MIME/timestamp stay in the encrypted metadata record (≤ 16 KiB plaintext). Record framing and nonces match v3/v5; record 0 is metadata, records 1..N are data chunks, and the v6 chunk AAD binds the header, full gate (including every wrapped share and passkey descriptor), kind, index, and `isFinal`. Limits: up to 16 GiB, 16,384 chunks, chunk size 64 KiB–4 MiB (default 1 MiB); an empty file has one empty final data chunk.
+- **Decryption**: any k valid unwrapped shares recover the CEK; the decryptor takes the first k valid shares by index and reconstructs the CEK with Lagrange interpolation over GF(2^8). Missing card/passphrase/passkey and credentialId mismatch are explicit (single vs multi-share wording); wrong factors or tamper give generic `File decryption failed...`; too few valid shares gives `Not enough valid human shares to decrypt this v6 file (k of n required).`
+- **Scope and compatibility**: v5 packets (`tri-color-cipher/v5`) and v5 single-share files (`tri-color-file/v5`) are unchanged and decryptable; v3 remains the default for ordinary packets, batches, files, migration, and rotation; v4 packets remain decryptable. v4/v5 packets are rejected by batch/migrate/rotate; `rotate-file` rejects v5 and v6. v6 is currently **core + CLI only** — the browser workbench supports v4/v5 quorum packets but not v6 quorum files yet.
+- **Duplicate-factor guard**: v4/v5/v6 quorum creation rejects reusing the same Prism Card secret or identical human factor material across two shares when `threshold > 1`, preventing a repeated participant file/card from silently collapsing a 2-of-2 gate into one person's factors. Threshold-1 quorums and distinct cards with shared colors/passphrase remain allowed.
+- **Honest boundary**: v6 inherits every Human Wall 2.0 limit (bearer Prism Cards, optional synced/compromised PRF, no liveness/attestation/trust policy, no independent audit) and adds the usual quorum caveat: k-of-n is a threshold of shares, not proof of k distinct people. v6 quorum files are a single container (not resumable, no rotation/migration), have no batch/migrate/rotate path, and have no audit.
 
 See [Cryptography Notes](./docs/CRYPTOGRAPHY.md), [Threat Model](./docs/THREAT_MODEL.md), [Schema](./docs/SCHEMA.md), and [Release Verification](./release/README.md) for the full design and limitations.
 
@@ -113,8 +124,8 @@ See [Cryptography Notes](./docs/CRYPTOGRAPHY.md), [Threat Model](./docs/THREAT_M
 Use the browser application when a person wants to:
 
 - enter three colors manually, preview their mixed color, optionally set a fourth-secret passphrase, and choose Argon2id or PBKDF2-SHA256
-- generate/import/scan **Prism Cards** and use the **人类气闸 / Human Wall** panel for v4 single-card and k-of-n quorum encryption/decryption (the quorum sections remain v4-only), plus v5 passkey single-packet and v5 single-share file flows
-- use v5 single-packet and single-share file flows with a passkey option (real WebAuthn PRF via `navigator.credentials.create`/`get`, user gesture and user verification; `localhost` or HTTPS for WebAuthn), and download a passkey JSON for CLI use. The workbench's single-packet v5 option requires the passkey checkbox (otherwise the Human Wall checkbox produces v4); the workbench quorum sections remain v4-only, with v5 quorum handled by the CLI or v5 exported HTML pages
+- generate/import/scan **Prism Cards** and use the **人类气闸 / Human Wall** panel for v4 single-card and **v4/v5 k-of-n quorum** encryption/decryption (v5 quorum supports a per-participant Passkey PRF checkbox), plus v5 passkey single-packet and v5 single-share file flows
+- use v5 single-packet and single-share file flows with a passkey option (real WebAuthn PRF via `navigator.credentials.create`/`get`, user gesture and user verification; `localhost` or HTTPS for WebAuthn), and download a passkey JSON for CLI use. The workbench's single-packet v5 option requires the passkey checkbox (otherwise the Human Wall checkbox produces v4). For quorum packets, any checked **Passkey PRF 用户验证（v5）** participant row makes the packet v5 (a fresh passkey is created for each checked participant; unchecked participants remain card-only); with no checked passkey rows the workbench produces v4. The workbench quorum decrypt section accepts v4 and v5 quorum packets and exposes **使用 Passkey PRF 验证并解密** for passkey-requiring v5 packets. **v6 quorum streaming files are not supported in the UI** — use the CLI or core API
 - encrypt or decrypt single packets and batch envelopes
 - download standalone HTML pages or ZIP bundles
 - encrypt/decrypt binary files through the `.pseal` file mode (v3 streaming up to 16 GiB; legacy v2 `.pseal` up to 64 MiB)
@@ -134,7 +145,8 @@ Use the CLI and repository skill when an AI agent or automation wants to:
 - rotate keys and passphrases for packets, batches, and files
 - generate Prism Cards, encrypt/decrypt v4/v5 single-card packets, and create/decrypt k-of-n quorum packets (v5 auto-selected when any participant has `passkey`/`passkeyFile`)
 - use v5 passkey JSON files (`{credentialId, salt, rpId, prf}`) with `--passkey-file` or `passkey`/`passkeyFile` in participant/credential JSON
-- stream-encrypt/decrypt large files (v3, or opt-in v5 single-share human-gated files) and rotate v2/v3 file containers
+- create and decrypt **v6 k-of-n quorum streaming files** with `encrypt-file --format v6 --threshold <k> --participant-file ...` and `decrypt-file --credential-file ...` (factors live in participant/credential JSON; at least two participant files for encryption)
+- stream-encrypt/decrypt large files (v3, opt-in v5 single-share human-gated files, or opt-in v6 k-of-n quorum files) and rotate v2/v3 file containers
 - generate HTML pages or ZIP bundles without opening the browser
 
 CLI entry:
@@ -158,7 +170,7 @@ Skill path:
 5. For old v1/v2 packets or exported pages, run `node cli.js migrate` to re-encrypt them as v3. To change colors or passphrase, use the rotate command or UI panel.
 6. For a human-gated secret, open the "人类气闸 / Human Wall" tab: generate an offline Prism Card, import/scan it, then create a v4 single-card packet or a k-of-n quorum packet. Decryption requires the matching card code for each supplied human share.
 7. For Human Wall 2.0, enable the v5 passkey option where available (Prism Card + optional passphrase + optional passkey), or use CLI `--format v5` / `--passkey-file`; for a single-share file use `encrypt-file --format v5`. For passkey-required shares, WebAuthn needs `localhost` or HTTPS and a PRF-capable authenticator with user verification; exported v5 pages require a pasted PRF for passkey shares.
-8. In the browser workbench, v5 quorum packets (passkey or mixed shares) are created with the CLI (`quorum-encrypt`) or core API, and decrypted with the CLI (`decrypt --credential-file`), core API, or v5 exported HTML pages (pasting PRFs for passkey shares); the workbench quorum panels still handle v4 Prism Card quorums only.
+8. In the browser workbench, v4/v5 quorum packets are handled in the Human Wall quorum panels: check **Passkey PRF 用户验证（v5）** on one or more participant rows to create a v5 quorum packet (fresh passkey per checked participant; mixed passkey/card-only allowed), or leave all unchecked for v4. Decrypt v4/v5 quorum packets in the quorum decrypt section; v5 packets with passkey shares use **使用 Passkey PRF 验证并解密** (PRFs are requested only for filled passkey rows), while k card-only shares can still clear the gate when the threshold is met. For **v6 quorum streaming files**, use the CLI (`encrypt-file --format v6 ...` / `decrypt-file --credential-file ...`) or the core API; v6 is not yet in the workbench UI.
 
 ## Project Structure
 
@@ -180,7 +192,7 @@ Skill path:
 |  |- README.md               # release provenance and verification steps
 |  `- public-key.pem          # Ed25519 release signing public key
 |- shared/
-|  |- tri-color-core.js       # Single source of truth for v1–v5 packets, batches, files, migration, rotation
+|  |- tri-color-core.js       # Single source of truth for v1–v6 packets, batches, files, migration, rotation
 |  |- argon2-runtime.js       # Generated inline Argon2id runtime for v3/v4/v5 export pages
 |  `- prism-card.js           # Prism Card generation/parsing and printable QR card page
 |- vendor/
@@ -197,6 +209,7 @@ Skill path:
 |  |- v3.test.mjs
 |  |- v4.test.mjs
 |  |- v5.test.mjs
+|  |- v6.test.mjs
 |  `- release.test.mjs
 |- scripts/
 |  |- serve.mjs
@@ -235,7 +248,7 @@ Then open the local preview URL printed by the server:
 http://127.0.0.1:4173
 ```
 
-`npm run smoke:browser` drives a real headless browser through the single, batch, decrypt, file, rotate/migrate, Prism Card, v4 single-card, and k-of-n quorum flows, plus v5 single passkey and v5 single-share file passkey flows using a CDP virtual authenticator configured with `hasPrf: true` (passkey JSON download, hidden/gated controls, missing Prism Card and origin-mismatch rejections, v5 quorum CLI/export-page guidance, and returning to v3 when the v5 gates are unchecked). Set `CHROME_PATH` to choose a browser; set `REQUIRE_BROWSER=1` to fail rather than skip when no browser is found.
+`npm run smoke:browser` drives a real headless browser through the single, batch, decrypt, file, rotate/migrate, Prism Card, v4 single-card, and k-of-n quorum flows, plus v5 single passkey, **v5 k-of-n quorum passkey** (2-of-3 with a passkey checked only on one participant: real WebAuthn PRF create/get, JSON/HTML export, passkey-button decrypt with 1 passkey + 1 card-only share, card-only-only decrypt with 0 PRFs, insufficient-share and origin-mismatch rejection, decrypt-panel routing, v5 quorum without passkeys), and v5 single-share file passkey flows using a CDP virtual authenticator configured with `hasPrf: true`. Set `CHROME_PATH` to choose a browser; set `REQUIRE_BROWSER=1` to fail rather than skip when no browser is found.
 
 Regenerate the inline Argon2id runtime after updating the vendored noble-hashes files:
 
@@ -363,17 +376,37 @@ node cli.js decrypt-file --color "#FF0033" --color "#00C853" --color "#2979FF" \
   --card-file "./alice-card.json" --passkey-file "./alice-passkey.json" --passphrase "fourth secret"
 ```
 
+Create and decrypt a **v6 k-of-n quorum streaming file** (participant JSON: `{label?, colors:[3], passphrase, cardCode|cardFile, passkey?|passkeyFile?, kdf?, iterations?, memoryKiB?, parallelism?}`; credential JSON for decrypt: `{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`):
+
+```bash
+# Participant JSON files look like the quorum-encrypt shapes; passkey is optional per participant.
+node cli.js encrypt-file --format v6 --threshold 2 \
+  --participant-file "./alice.participant.json" \
+  --participant-file "./bob.participant.json" \
+  --participant-file "./carol.participant.json" \
+  --input-file "./secret.pdf" --out "./secret.v6.pseal" \
+  --title "Board-only file" --kdf pbkdf2 --iterations 600000
+
+node cli.js decrypt-file \
+  --credential-file "./alice.credential.json" \
+  --credential-file "./carol.credential.json" \
+  --input-file "./secret.v6.pseal" --out "./secret.restored.pdf"
+```
+
+The v6 CLI requires at least two participant files and an explicit `--threshold` (1..participants.length), reads every participant's colors/passphrase/card/passkey from its participant JSON, and rejects top-level `--color`/`--colors`, `--card-code`/`--card-file`, `--passkey-file`, and explicit/global passphrase options (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`). `decrypt-file` auto-detects v6, requires repeated `--credential-file` JSON, and rejects top-level colors/card/passkey/global passphrase for v6. `--credential-file` is v6-only for file decryption; `--participant-file`/`--threshold` are v6-only for `encrypt-file`. The output summary includes `version: "tri-color-file/v6"`, `threshold`, `total`, `chunks`, and `packetId` (= `fileId`).
+
 CLI notes:
 
 - v3 encryption is default. `--format v1` / `--format v2` exist for deliberate compatibility testing only; v1 prints a warning.
 - v3 KDF flags: `--kdf argon2id|pbkdf2`; for Argon2id `--iterations` is `t` (2–10), `--memory-kib` is `m` (19,456–262,144 KiB), `--parallelism` is `p` (1–4); for PBKDF2 `--iterations` is 600,000–2,000,000.
-- `encrypt-file` streams v3 files up to 16 GiB in 1 MiB chunks (`--chunk-size` 65,536–4,194,304; at most 16,384 chunks). `--format v2` writes the legacy in-memory container (64 MiB limit). `--format v5` writes a single-share human-gated v5 container and requires `--card-code`/`--card-file`; optional `--passphrase` and `--passkey-file`; `decrypt-file` auto-detects v2/v3/v5; `rotate-file` rejects v5 and accepts v2/v3 only.
+- `encrypt-file` streams v3 files up to 16 GiB in 1 MiB chunks (`--chunk-size` 65,536–4,194,304; at most 16,384 chunks). `--format v2` writes the legacy in-memory container (64 MiB limit). `--format v5` writes a single-share human-gated v5 container and requires `--card-code`/`--card-file`; optional `--passphrase` and `--passkey-file`. `--format v6` writes a k-of-n quorum container (`tri-color-file/v6`) and requires `--threshold` plus at least two `--participant-file` JSON files; every factor comes from the participant files. `decrypt-file` auto-detects v2/v3/v5/v6; `rotate-file` rejects v5 and v6 and accepts v2/v3 only.
 - All commands that write files refuse to overwrite existing outputs unless `--force` is passed. Streaming file outputs are written to a temporary path and renamed on success; failed decryptions leave no partial output.
 - Batch v3: at most 20 items and a KDF work budget (Argon2id: Σ memoryKiB × iterations ≤ 1,000,000; PBKDF2: Σ iterations + 600,000 MAC ≤ 32,000,000). Legacy v2: 50 items / 32,000,000 PBKDF2 iterations; legacy v1: 200 items / 50,000,000 iterations.
 - Oversized/legacy batches are split into multiple v3 envelopes with `Part N` titles; CLI file outputs use `.part-N` suffixes and stdout becomes a JSON array of envelopes.
 - Arrays of signed batch envelopes (such as multi-part JSON output) are accepted by `decrypt`, `migrate`, and `rotate` and by the web UI import flow; each envelope is validated and MAC-verified independently. Bare v2/v3 packet arrays remain rejected.
 - v4 Human Wall: `--format v4` requires `--card-code`/`--card-file` and is single-packet only; `quorum-encrypt` builds k-of-n packets (2–16 participants). `decrypt` accepts v4 single packets with `--card-code`/`--card-file`, or quorum packets with repeated `--credential-file` (top-level colors may be omitted for quorum). Batch, file, migrate, and rotate commands reject v4. Card HTML/JSON contain the secret card code; keep them offline, and prefer files/environment variables over shell history for secrets.
-- v5 Human Wall 2.0: `--format v5` requires `--card-code`/`--card-file`; optional `--passphrase` and `--passkey-file` (`{credentialId, salt, rpId, prf}`, prf 32-byte base64; `--passkey-file` is rejected for non-v5 `encrypt` formats and is used for v5 single-packet `decrypt`). `decrypt` rejects `--passkey-file` unless the input contains a passkey-protected v5 share, rejects card flags for v1/v2/v3, and rejects top-level `--passkey-file`/`--card-code`/`--card-file`/global passphrase (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`) together with `--credential-file`. v5 quorum is auto-selected when any participant has `passkey`/`passkeyFile`. v5 single packets, quorum packets, export pages (passkey rows need a pasted PRF because exported pages cannot call WebAuthn), and single-share files are supported; batch/migrate/rotate reject v4/v5, `rotate-file` rejects v5. WebAuthn requires a user gesture, UV, a PRF-capable authenticator, and `localhost`/HTTPS (`127.0.0.1` fails RP ID validation). Synced passkeys may replicate; PRF files/pasted PRFs are sensitive factors; no liveness/attestation/trust policy and no independent audit.
+- v5 Human Wall 2.0: `--format v5` requires `--card-code`/`--card-file`; optional `--passphrase` and `--passkey-file` (`{credentialId, salt, rpId, prf}`, prf 32-byte base64; `--passkey-file` is rejected for non-v5 `encrypt` formats and is used for v5 single-packet `decrypt`). `decrypt` rejects `--passkey-file` unless the input contains a passkey-protected v5 share, rejects card flags for v1/v2/v3, and rejects top-level `--passkey-file`/`--card-code`/`--card-file`/global passphrase (`--passphrase`/`--passphrase-file`/`PRISMSEAL_PASSPHRASE`) together with `--credential-file`. v5 quorum is auto-selected when any participant has `passkey`/`passkeyFile`. v5 single packets, quorum packets, export pages (passkey rows need a pasted PRF because exported pages cannot call WebAuthn), and single-share files are supported; batch/migrate/rotate reject v4/v5, `rotate-file` rejects v5 and v6. WebAuthn requires a user gesture, UV, a PRF-capable authenticator, and `localhost`/HTTPS (`127.0.0.1` fails RP ID validation). Synced passkeys may replicate; PRF files/pasted PRFs are sensitive factors; no liveness/attestation/trust policy and no independent audit.
+- v6 quorum files: `encrypt-file --format v6 --threshold <k> --participant-file <json> ...` (≥2 participant files; threshold 1..count; participant JSON `{label?, colors, passphrase, cardCode|cardFile, passkey?|passkeyFile?, kdf?, iterations?, memoryKiB?, parallelism?}`; `cardFile`/`passkeyFile` resolve from cwd; top-level colors/card/passkey/passphrase rejected). `decrypt-file` auto-detects v6 and requires repeated `--credential-file` JSON (`{colors, passphrase, shareIndex, cardCode|cardFile, passkey?|passkeyFile?}`; top-level colors/card/passkey/global passphrase rejected). `--credential-file` on file decryption is v6-only; `--participant-file`/`--threshold` are v6-only for `encrypt-file`. v6 files are a single container (not resumable), have no batch/migrate/rotate path, and `rotate-file` rejects them; the browser UI does not handle v6 files yet. Missing card/passphrase/passkey/credentialId mismatch are explicit; wrong factors/tamper are generic; too few shares gives `Not enough valid human shares to decrypt this v6 file (k of n required).`
 
 ## Batch Input Format
 
@@ -425,6 +458,7 @@ Current models:
 - v2/v1 artifacts remain decrypt-compatible; v1 has the public-metadata weakness above and must be migrated.
 - **v4 Human Wall**: each v4 packet uses a random 256-bit content key (CEK); the payload is AES-GCM-256 encrypted under CEK, and CEK is Shamir-split (GF(2^8)) into k-of-n shares, each wrapped under a per-human Argon2id/PBKDF2 key derived from that human's three colors, optional passphrase, and offline Prism Card secret (160-bit card code). The payload AAD binds the entire gate (threshold, total, all share descriptors including wrapped shares, KDF parameters, passphrase modes), packet salt, IV, surface, and packet ID; the ciphertext is authenticated by the AES-GCM tag. The card secret is never stored in the packet; exported v4 pages process shares and cards locally and embed the Argon2id runtime.
 - **v5 Human Wall 2.0**: each v5 packet/file uses a random 256-bit CEK; the payload/v5 file records are AES-GCM-256 encrypted under the CEK, and for packets the CEK is Shamir-split (GF(2^8)) into k-of-n shares (v5 files: one share, 1-of-1). Each share is wrapped under a per-human Argon2id/PBKDF2 key derived from the v5 key material including the human's three colors, optional passphrase, 160-bit Prism Card secret, and the base64 32-byte WebAuthn PRF output or `null`. The share stores only the passkey descriptor `{credentialId, salt, rpId}` or `null`; the PRF is never stored. v5 AAD binds the gate v2 schema, threshold, total, all share descriptors (including wrappedShare and passkey descriptor fields), KDF parameters, passphrase modes, packetSalt/fileId, IV, surface, packet/file ID; v5 file chunk AAD additionally binds the full gate, chunk size, kind, index, and `isFinal`. The card and PRF are never stored in packets/files/export pages; exported v5 pages process shares locally and require a pasted PRF for passkey shares.
+- **v6 Quorum Stream**: each v6 file uses a random 256-bit CEK; the metadata and data records are AES-GCM-256 encrypted under the CEK. The CEK is Shamir-split (GF(2^8)) into k-of-n 32-byte shares (1–16 participants, threshold 1..total), and each share is wrapped under a per-human Argon2id/PBKDF2 key derived from the v6 key material including that human's three colors, optional passphrase, 160-bit Prism Card secret, and the base64 32-byte WebAuthn PRF output or `null`; only the passkey descriptor `{credentialId, salt, rpId}` or `null` is stored. The public header carries the full gate, packetSalt/IV, surface, fileId, and chunkSize (no filename/title/MIME/timestamp; max header JSON 64 KiB); metadata (≤16 KiB plaintext) is encrypted in record 0. Every record uses AES-GCM-256 with a nonce derived from the base IV XOR BE counter (meta 0, data 1+index) and v6 chunk AAD binding the header, full gate (all wrapped shares and passkey descriptors), kind, index, and `isFinal`. Any k valid shares decrypt; missing card/passphrase/passkey and credentialId mismatch are explicit; wrong factors/tamper are generic; insufficient shares reports `Not enough valid human shares...`.
 
 Practical limits:
 
@@ -435,7 +469,8 @@ Practical limits:
 - Batch envelopes and packet metadata (title, timestamps, public IDs, public surface) remain visible; only ciphertext and secrets are protected.
 - Browser file streaming uses `File.slice` and collects output `Blob` parts; very large files are bounded by browser memory even though the format supports up to 16 GiB with 1 MiB chunks (and at most 16,384 chunks).
 - There is no account system, server-side policy, recovery, or escrow. Release signing is self-attestation, not external certification.
-- The Prism Card is a **bearer possession factor**: anyone who photographs/copies the card code (and knows the colors/passphrase and, for a v5 passkey share, the PRF) can satisfy that human share. A single human who holds k cards/passkeys can satisfy k-of-n; quorum assumes cards/passkeys are distributed one per human. v5 passkeys add optional user verification and origin binding in browser flows, but synced passkeys may replicate across devices, compromised authenticators/devices/extensions or a user-approved malicious WebAuthn prompt can release the PRF, and a leaked PRF is a reusable factor. No liveness check, attestation/trust policy, or independent audit exists. The human gate is not proof of biology, not liveness detection, and not protection against a compromised local device, malicious extension, virtual camera, or coerced human. Quorum files, v5 rotation/migration, resumable files, and batch gates remain roadmap work.
+- The Prism Card is a **bearer possession factor**: anyone who photographs/copies the card code (and knows the colors/passphrase and, for a v5/v6 passkey share, the PRF) can satisfy that human share. A single human who holds k cards/passkeys can satisfy k-of-n; quorum assumes cards/passkeys are distributed one per human. v5/v6 passkeys add optional user verification and origin binding in browser flows, but synced passkeys may replicate across devices, compromised authenticators/devices/extensions or a user-approved malicious WebAuthn prompt can release the PRF, and a leaked PRF is a reusable factor. No liveness check, attestation/trust policy, or independent audit exists. The human gate is not proof of biology, not liveness detection, and not protection against a compromised local device, malicious extension, virtual camera, or coerced human.
+- **v6 quorum files** are a single container: they are not resumable/seekable, have no rotation, migration, re-wrap, batch, or audit path, and are currently CLI/core only (not in the workbench UI). The header is public (gate metadata including labels, KDF parameters, passkey descriptors, fileId, chunk size, and wrapped shares) and can be up to 64 KiB; the decryptor enforces that bound but metadata/credential lists can still reveal participant labels and credential IDs. v5/v6 rotation/migration, resumable v5/v6 files, authenticator attestation/trust policy, and broader real-device testing remain roadmap work.
 
 For production-grade usage, add audited key management, strong passphrase/organizational controls, and independent security review.
 
@@ -466,19 +501,19 @@ For production-grade usage, add audited key management, strong passphrase/organi
 - CI, GitHub Pages, and release workflows
 - deployment, usage, architecture, cryptography, threat-model, schema, audit, FAQ, and release-verification docs
 - shared core module, Prism Card module, vendored Argon2id/qrcode-generator/jsQR subsets + generated inline runtime, CLI interface, and repository-distributed Agent skill
-- automated tests (`core`, `export-page`, `zip`, `cli`, `v3`, `v4`, `v5`, `release`) and zero-dependency browser smoke test
+- automated tests (`core`, `export-page`, `zip`, `cli`, `v3`, `v4`, `v5`, `v6`, `release`) and zero-dependency browser smoke test
 - branding assets, screenshot, favicon, manifest, robots, and 404 page
 - release notes config and optional custom domain template
 
 ## Roadmap
 
 - Independent third-party security audit and publication of its findings
-- Quorum human-gate files and richer multi-party approval UX (v5 files are single-share only; v4/v5 packets support k-of-n quorum)
+- Workbench UI UX for **v6 quorum streaming files** and richer multi-party approval UX (v6 is currently CLI/core only; v4/v5 quorum packets work in the UI; v4/v5 packets support k-of-n quorum; v5 files are single-share only)
 - On-device liveness/biometric gesture ceremony (currently offline card + optional WebAuthn PRF user verification + k-of-n shares; no liveness)
 - Authenticator attestation policy / trust anchors and broader authenticator/browser testing (WebAuthn PRF, user verification, synced passkeys, cross-browser behavior)
-- v5 packet/file rotation and migration (currently decrypt-and-recreate; `rotate-file` rejects v5)
+- v5/v6 packet/file rotation and migration (currently decrypt-and-recreate; `rotate-file` rejects v5 and v6)
 - Native/WebAssembly Argon2id acceleration and benchmarking guidance for high-cost parameters
-- Resumable/seekable v5 authenticated streaming files
+- Resumable/seekable v5/v6 authenticated streaming files
 - Batch gates for Human Wall packets if ever needed (batch envelopes currently support v1/v2/v3 only)
 
 ## Contributing

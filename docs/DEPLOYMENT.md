@@ -33,8 +33,8 @@ The build creates:
 - `dist/style.css`
 - `dist/app.js`
 - `dist/shared/tri-color-core.js`
-- `dist/shared/argon2-runtime.js` and `dist/vendor/noble-hashes/` (Argon2id runtime for v3/v4/v5 export pages)
-- `dist/shared/prism-card.js`, `dist/vendor/qrcode-generator/`, and `dist/vendor/jsqr/` (v4/v5 Prism Cards, QR generation, and local camera scanning)
+- `dist/shared/argon2-runtime.js` and `dist/vendor/noble-hashes/` (Argon2id runtime for v3/v4/v5 export pages and the shared core used by v3/v4/v5/v6 flows)
+- `dist/shared/prism-card.js`, `dist/vendor/qrcode-generator/`, and `dist/vendor/jsqr/` (v4/v5/v6 Prism Cards in the core, v4/v5 Prism Card workbench UI, QR generation, and local camera scanning)
 - copied static assets and metadata files
 - `dist/version.json`
 
@@ -82,8 +82,9 @@ You can deploy `dist/` to:
 - no environment variables are required
 - all encryption and decryption run in the browser
 - `dist/` must include `shared/tri-color-core.js` alongside `app.js` (the build script copies it)
-- `dist/` must include `shared/argon2-runtime.js` and `vendor/noble-hashes/` (the build script copies both; v3/v4/v5 export pages and Argon2id depend on them)
-- `dist/` must include `shared/prism-card.js`, `vendor/qrcode-generator/`, and `vendor/jsqr/` (the build script copies them; v4/v5 Human Wall pages/workbench and Prism Card scanning depend on them)
+- `dist/` must include `shared/argon2-runtime.js` and `vendor/noble-hashes/` (the build script copies both; v3/v4/v5 export pages, Argon2id, and the shared v3/v4/v5/v6 core depend on them)
+- `dist/` must include `shared/prism-card.js`, `vendor/qrcode-generator/`, and `vendor/jsqr/` (the build script copies them; v4/v5 Human Wall pages/workbench, Prism Card scanning, and v6 core quorum files depend on them)
+- The deployed browser workbench supports v4/v5 quorum packets and v5 single/file flows; **v6 quorum streaming files are CLI/core only** and are not exposed by the static UI (no v6 static assets are required beyond the shared core)
 - `index.html` references only relative assets; keep them together when deploying
 
 ## Recommended Release Flow

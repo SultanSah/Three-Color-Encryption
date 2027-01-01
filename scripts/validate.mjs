@@ -285,6 +285,59 @@ if (!wrongKeyRejected) {
   ) {
     throw new Error("v5 streaming file validation failed");
   }
+  const v6ParticipantColors = ["#112233", "#445566", "#778899"];
+  const v6SecondCard = await prismCard.generatePrismCard({ label: "Validate Card B" });
+  const v6File = await core.encryptQuorumFileBytes(
+    new TextEncoder().encode("v6 quorum file validate"),
+    "validate-v6.txt",
+    "text/plain",
+    [
+      {
+        label: "Alice",
+        colors,
+        passphrase: "validate pass",
+        cardCode: v4Card.code,
+        passkey: v5Passkey
+      },
+      {
+        label: "Bob",
+        colors: v6ParticipantColors,
+        passphrase: "",
+        cardCode: v6SecondCard.code
+      }
+    ],
+    {
+      threshold: 2,
+      kdf: "pbkdf2",
+      iterations: 600000,
+      chunkSize: 65536
+    }
+  );
+  const v6FilePlain = await core.decryptFileBytes(v6File, null, {
+    credentials: [
+      {
+        colors,
+        passphrase: "validate pass",
+        cardCode: v4Card.code,
+        passkey: { prf: v5Passkey.prf, credentialId: v5Passkey.credentialId },
+        shareIndex: 1
+      },
+      {
+        colors: v6ParticipantColors,
+        passphrase: "",
+        cardCode: v6SecondCard.code,
+        shareIndex: 2
+      }
+    ]
+  });
+  if (
+    v6FilePlain.header.version !== core.TRI_COLOR_FILE_VERSION_V6 ||
+    v6FilePlain.header.gate.threshold !== 2 ||
+    v6FilePlain.header.gate.total !== 2 ||
+    new TextDecoder().decode(v6FilePlain.data) !== "v6 quorum file validate"
+  ) {
+    throw new Error("v6 quorum streaming file validation failed");
+  }
 }
 
 const lines = parseBatchLines("First | One\nSecond line only");
