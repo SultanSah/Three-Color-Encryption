@@ -4,6 +4,7 @@ import {
   DEFAULT_SINGLE_TITLE,
   FILE_MAGIC_V2_TEXT,
   FILE_MAGIC_V3_TEXT,
+  FILE_MAGIC_V5_TEXT,
   MAX_FILE_CHUNKS,
   MAX_FILE_CONTAINER_BYTES,
   MAX_FILE_METADATA_BYTES,
@@ -15,7 +16,9 @@ import {
   buildExportPage,
   buildFileMetadata,
   createFileDecryptor,
+  createFileDecryptorV5,
   createFileEncryptor,
+  createFileEncryptorV5,
   createZipBytes,
   decryptCollection,
   decryptFileBytes,
@@ -29,6 +32,7 @@ import {
   parseBatchLines,
   parseDecryptSource,
   parseFileHeaderV3,
+  parseFileHeaderV5,
   resolveTheme,
   rotateCollection,
   sanitizeFilename,
@@ -50,15 +54,23 @@ const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 const FILE_MAGIC_V2_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V2_TEXT);
 const FILE_MAGIC_V3_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V3_TEXT);
-const FILE_HEADER_PROBE_BYTES = FILE_MAGIC_V3_BYTES.length + 4 + MAX_FILE_METADATA_BYTES;
+const FILE_MAGIC_V5_BYTES = TEXT_ENCODER.encode(FILE_MAGIC_V5_TEXT);
+const FILE_HEADER_PROBE_BYTES =
+  Math.max(FILE_MAGIC_V3_BYTES.length, FILE_MAGIC_V5_BYTES.length) + 4 + MAX_FILE_METADATA_BYTES;
 
 const state = {
   latestSinglePacket: null,
+  latestSinglePasskey: null,
   latestBatchEnvelope: null,
   latestTriSkeleton: "",
   latestOutputKind: null,
   latestRotate: null,
+  latestFilePasskey: null,
   activeMode: "single",
+  singleEncryptBusy: false,
+  decryptBusy: false,
+  decryptPasskeyInfo: null,
+  decryptProbeTimer: null,
   fileBusy: false,
   rotateBusy: false,
   activeCard: null,
@@ -126,6 +138,11 @@ const ui = {
   decryptOutput: $("decryptOutput"),
   filePlainInput: $("filePlainInput"),
   fileCipherInput: $("fileCipherInput"),
+  fileHumanGate: $("fileHumanGate"),
+  filePasskeyGate: $("filePasskeyGate"),
+  filePasskeyRow: $("filePasskeyRow"),
+  filePasskeyActions: $("filePasskeyActions"),
+  filePasskeyDownloadBtn: $("filePasskeyDownloadBtn"),
   fileEncryptBtn: $("fileEncryptBtn"),
   fileDecryptBtn: $("fileDecryptBtn"),
   fileStatus: $("fileStatus"),
@@ -164,7 +181,15 @@ const ui = {
   cardClearBtn: $("cardClearBtn"),
   cardStatus: $("cardStatus"),
   singleHumanGate: $("singleHumanGate"),
+  singlePasskeyFields: $("singlePasskeyFields"),
+  singlePasskeyGate: $("singlePasskeyGate"),
+  singlePasskeyActions: $("singlePasskeyActions"),
+  v5PasskeyDownloadBtn: $("v5PasskeyDownloadBtn"),
   singleEncryptBtn: $("singleEncryptBtn"),
+  decryptBtn: $("decryptBtn"),
+  passkeyDecryptRow: $("passkeyDecryptRow"),
+  passkeyDecryptBtn: $("passkeyDecryptBtn"),
+  passkeyDecryptNote: $("passkeyDecryptNote"),
   quorumParticipants: $("quorumParticipants"),
   quorumAddParticipantBtn: $("quorumAddParticipantBtn"),
   quorumThreshold: $("quorumThreshold"),
@@ -339,15 +364,23 @@ function getActiveModeText() {
     return {
       badge: "Decrypt Check",
       title: "Restore with the original tri-color key",
-      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, and v4 single-card packets. v4 single-card decryption also needs the active Prism Card and passphrase; v4 quorum packets are routed to the Human Wall panel."
+      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, v4 single-card packets, and v5 human-gate packets (card-only or WebAuthn passkey PRF). v5 passkey packets use the explicit passkey verification button; v4 quorum packets are routed to the Human Wall panel, while v5 quorum packets are CLI/exported-page only."
     };
   }
 
   if (state.activeMode === "file") {
+    const fileHuman = Boolean(ui.fileHumanGate && ui.fileHumanGate.checked);
+    const filePasskey = fileHuman && Boolean(ui.filePasskeyGate && ui.filePasskeyGate.checked);
     return {
-      badge: "Streaming File Vault",
-      title: "Encrypt or decrypt a .pseal file in 1 MiB chunks",
-      summary: "v3 containers stream 1 MiB chunks with AES-GCM 256 and Argon2id (or PBKDF2 fallback), up to 16 GiB and 16,384 chunks (browser memory still applies). Legacy v2 containers decrypt in memory up to 64 MiB."
+      badge: filePasskey ? "v5 Passkey File Vault" : (fileHuman ? "v5 Human Gate File Vault" : "Streaming File Vault"),
+      title: fileHuman
+        ? "Encrypt a .pseal file behind the v5 human gate"
+        : "Encrypt or decrypt a .pseal file in 1 MiB chunks",
+      summary: fileHuman
+        ? "v5 files are single-share streaming containers (PRISMSEALFILEv5) that also require the active Prism Card" +
+          (filePasskey ? " and a WebAuthn passkey PRF user-verification factor" : "") +
+          ". Recipients still need the three colors and optional passphrase; v3 stays the default when the v5 human gate is unchecked."
+        : "v3 containers stream 1 MiB chunks with AES-GCM 256 and Argon2id (or PBKDF2 fallback), up to 16 GiB and 16,384 chunks (browser memory still applies). Legacy v2 containers decrypt in memory up to 64 MiB. Check the v5 human gate to add the active Prism Card (and optional passkey PRF)."
     };
   }
 
@@ -361,11 +394,11 @@ function getActiveModeText() {
 
   if (state.activeMode === "human") {
     return {
-      badge: "v4 Human Wall",
-      title: "Prism Card · k-of-n Quorum",
+      badge: "v4/v5 Human Wall",
+      title: "Prism Card · Passkey PRF · k-of-n Quorum",
       summary: state.activeCard
-        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4 single-card packets bind this offline card; a k-of-n quorum needs any k complete human share rows. Card codes stay in page memory only."
-        : "Generate or import an offline Prism Card to seal a v4 single-card packet, or build a k-of-n human quorum. Ordinary single, batch, file and rotate flows keep using v3."
+        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4/v5 single-card packets bind this offline card; v5 can add a WebAuthn passkey PRF factor in the Single and File panels. A k-of-n quorum needs any k complete human share rows. Card codes stay in page memory only."
+        : "Generate or import an offline Prism Card to seal a v4/v5 single-card packet or a v5 passkey file, or build a k-of-n human quorum. Ordinary single, batch and rotate flows keep using v3."
     };
   }
 
@@ -373,6 +406,17 @@ function getActiveModeText() {
   const singlePlain = ui.singlePlain.value.trim();
   const passphraseNote = getPassphrase() ? " plus the optional shared passphrase" : "";
   if (ui.singleHumanGate && ui.singleHumanGate.checked) {
+    if (ui.singlePasskeyGate && ui.singlePasskeyGate.checked) {
+      return {
+        badge: "v5 Passkey Human Wall",
+        title: singleTitle,
+        summary: state.activeCard
+          ? (singlePlain
+            ? singlePlain.slice(0, 46) + (singlePlain.length > 46 ? "..." : "") + " · v5 passkey gate with Prism Card " + state.activeCard.id
+            : "v5 passkey packet: the AES-GCM key is bound to the three colors, optional passphrase, KDF, offline Prism Card " + state.activeCard.id + ", and a WebAuthn passkey PRF released after user verification.")
+          : "v5 human gate is selected but no Prism Card is loaded. Generate or import a Prism Card in the Human Wall panel before encrypting."
+      };
+    }
     return {
       badge: "v4 Human Wall Single",
       title: singleTitle,
@@ -396,10 +440,21 @@ function refreshPreview() {
   try {
     const theme = updateTheme(getKeyColors());
     const modeText = getActiveModeText();
-    const humanNote = (state.activeMode === "human" || (ui.singleHumanGate && ui.singleHumanGate.checked))
-      ? " v4 Human Wall also binds the offline Prism Card" +
-        (state.activeCard ? " (" + state.activeCard.id + ")" : " (none loaded yet)") + "."
-      : "";
+    const singleHuman = Boolean(ui.singleHumanGate && ui.singleHumanGate.checked);
+    const singlePasskey = singleHuman && Boolean(ui.singlePasskeyGate && ui.singlePasskeyGate.checked);
+    const fileHuman = Boolean(ui.fileHumanGate && ui.fileHumanGate.checked);
+    const filePasskey = fileHuman && Boolean(ui.filePasskeyGate && ui.filePasskeyGate.checked);
+    let humanNote = "";
+    if (state.activeMode === "human" || singleHuman || fileHuman) {
+      const gateLabels = [];
+      if (singleHuman || fileHuman || state.activeMode === "human") {
+        gateLabels.push("the offline Prism Card" + (state.activeCard ? " (" + state.activeCard.id + ")" : " (none loaded yet)"));
+      }
+      if (singlePasskey || filePasskey) {
+        gateLabels.push("a WebAuthn passkey PRF factor on rpId " + location.hostname);
+      }
+      humanNote = " Human Wall binds " + gateLabels.join(" and ") + ".";
+    }
 
     ui.previewModeBadge.textContent = modeText.badge;
     ui.previewTitle.textContent = modeText.title;
@@ -467,43 +522,377 @@ function triggerBlobDownload(filename, blob) {
   URL.revokeObjectURL(url);
 }
 
+/* ---------- v5 Human Wall 2.0: WebAuthn passkey PRF helpers ---------- */
+
+const PASSKEY_RP_NAME = "PrismSeal";
+const PASSKEY_TIMEOUT_MS = 60000;
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return window.btoa(binary);
+}
+
+function base64ToBytes(base64) {
+  const binary = window.atob(String(base64 || ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(text) {
+  const normalized = String(text || "").replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  return base64ToBytes(padded);
+}
+
+function ensureWebAuthnAvailable() {
+  if (!window.isSecureContext) {
+    throw new Error(
+      "WebAuthn passkey PRF requires a secure context (HTTPS or http://localhost). " +
+        "Open PrismSeal over HTTPS/localhost, or use the CLI / exported v5 HTML page with a PRF output."
+    );
+  }
+  if (
+    !navigator.credentials ||
+    typeof navigator.credentials.create !== "function" ||
+    typeof navigator.credentials.get !== "function" ||
+    typeof window.PublicKeyCredential !== "function"
+  ) {
+    throw new Error(
+      "This browser does not support WebAuthn passkeys. Use a browser with WebAuthn PRF support, " +
+        "or use the CLI / exported v5 HTML page with a PRF output."
+    );
+  }
+  const host = String(location.hostname || "").trim();
+  if (
+    !host ||
+    !/^[A-Za-z0-9.-]+$/.test(host) ||
+    host.startsWith(".") ||
+    host.endsWith(".") ||
+    host.includes("..")
+  ) {
+    throw new Error(
+      "WebAuthn passkeys require a valid RP ID domain (for example http://localhost or an HTTPS domain); " +
+        "IP addresses are not valid RP IDs."
+    );
+  }
+}
+
+function describeWebAuthnError(error, action) {
+  const name = error && error.name ? error.name : "";
+  const message = error && error.message ? error.message : String(error);
+  if (name === "NotAllowedError" || name === "AbortError") {
+    return new Error(
+      "Passkey " + action + " was cancelled, timed out, or no matching credential/authenticator was available."
+    );
+  }
+  if (name === "SecurityError") {
+    return new Error(
+      "Passkey " + action + " failed for this origin: " + message + ". WebAuthn passkeys are origin-bound; " +
+        "open PrismSeal on the domain that created the passkey (for example http://localhost:<port>), " +
+        "or use the CLI / exported v5 HTML page with a PRF output obtained on the matching origin."
+    );
+  }
+  if (name === "NotSupportedError") {
+    return new Error("This authenticator/browser does not support the WebAuthn PRF extension: " + message);
+  }
+  if (name === "InvalidStateError") {
+    return new Error("This passkey is already registered on the authenticator: " + message);
+  }
+  return new Error("Passkey " + action + " failed: " + message);
+}
+
+function readPasskeyPrfResult(credential) {
+  let results = null;
+  try {
+    const extensionResults = credential && typeof credential.getClientExtensionResults === "function"
+      ? credential.getClientExtensionResults()
+      : null;
+    results = extensionResults && extensionResults.prf && extensionResults.prf.results
+      ? extensionResults.prf.results
+      : null;
+  } catch (_) {
+    results = null;
+  }
+  if (!results) {
+    throw new Error(
+      "The authenticator did not return a WebAuthn PRF result. Use an authenticator that supports the " +
+        "PRF extension (for example a platform passkey or a CTAP2 authenticator with PRF)."
+    );
+  }
+  const first = results.first;
+  if (!first) {
+    throw new Error(
+      "The authenticator returned a PRF extension without a 'first' result for this salt. " +
+        "Use an authenticator with PRF support or re-register the passkey."
+    );
+  }
+  let bytes;
+  if (first instanceof ArrayBuffer) {
+    bytes = new Uint8Array(first);
+  } else if (ArrayBuffer.isView(first)) {
+    bytes = new Uint8Array(first.buffer, first.byteOffset, first.byteLength);
+  } else {
+    throw new Error("The WebAuthn PRF result has an unsupported format.");
+  }
+  if (bytes.length !== 32) {
+    throw new Error("The WebAuthn PRF result must be exactly 32 bytes (got " + bytes.length + ").");
+  }
+  return bytes;
+}
+
+async function evaluatePasskeyPrf(rawIdBytes, saltBytes, rpId) {
+  let assertion;
+  try {
+    assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: window.crypto.getRandomValues(new Uint8Array(32)),
+        rpId,
+        allowCredentials: [{ type: "public-key", id: rawIdBytes }],
+        userVerification: "required",
+        timeout: PASSKEY_TIMEOUT_MS,
+        extensions: { prf: { eval: { first: saltBytes } } }
+      }
+    });
+  } catch (error) {
+    throw describeWebAuthnError(error, "verification");
+  }
+  if (!assertion) {
+    throw new Error("Passkey verification returned no assertion.");
+  }
+  return readPasskeyPrfResult(assertion);
+}
+
+async function createPasskeyPrf() {
+  ensureWebAuthnAvailable();
+  const rpId = location.hostname;
+  const salt = window.crypto.getRandomValues(new Uint8Array(32));
+  const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+  const userId = window.crypto.getRandomValues(new Uint8Array(16));
+  const userName = "prismseal-" + Array.from(userId, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let credential;
+  try {
+    credential = await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { id: rpId, name: PASSKEY_RP_NAME },
+        user: { id: userId, name: userName, displayName: "PrismSeal Passkey" },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 }
+        ],
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        timeout: PASSKEY_TIMEOUT_MS,
+        extensions: { prf: { eval: { first: salt } } }
+      }
+    });
+  } catch (error) {
+    throw describeWebAuthnError(error, "registration");
+  }
+  if (!credential || !credential.rawId) {
+    throw new Error("Passkey registration returned no credential.");
+  }
+  // Some authenticators only release the PRF output on assertion; always run get with the same salt.
+  const prfBytes = await evaluatePasskeyPrf(new Uint8Array(credential.rawId), salt, rpId);
+  return {
+    credentialId: bytesToBase64Url(new Uint8Array(credential.rawId)),
+    salt: bytesToBase64(salt),
+    rpId,
+    prf: bytesToBase64(prfBytes)
+  };
+}
+
+async function acquirePasskeyPrf(descriptor) {
+  const target = descriptor && typeof descriptor === "object" ? descriptor : {};
+  if (
+    typeof target.credentialId !== "string" ||
+    target.credentialId.length < 8 ||
+    target.credentialId.length > 1366 ||
+    !/^[A-Za-z0-9_-]+$/.test(target.credentialId)
+  ) {
+    throw new Error("This v5 human share has an invalid passkey credentialId descriptor.");
+  }
+  if (typeof target.rpId !== "string" || !target.rpId.trim()) {
+    throw new Error("This v5 human share has an invalid passkey rpId descriptor.");
+  }
+  if (target.rpId !== location.hostname) {
+    throw new Error(
+      "Passkey origin mismatch: this passkey is bound to RP ID \"" + target.rpId +
+        "\", but the current page origin is \"" + location.hostname + "\". WebAuthn credentials are origin-bound. " +
+        "Open PrismSeal on the origin that created the passkey (https://" + target.rpId + "/), " +
+        "or use the CLI / exported v5 HTML page with a PRF output obtained on the matching origin."
+    );
+  }
+  let saltBytes;
+  try {
+    saltBytes = base64ToBytes(String(target.salt || ""));
+  } catch (_) {
+    throw new Error("This v5 human share has an invalid passkey salt descriptor.");
+  }
+  if (saltBytes.length !== 32) {
+    throw new Error("The passkey salt must be exactly 32 bytes.");
+  }
+  let rawIdBytes;
+  try {
+    rawIdBytes = base64UrlToBytes(target.credentialId);
+  } catch (_) {
+    throw new Error("This v5 human share has an invalid passkey credentialId descriptor.");
+  }
+  if (rawIdBytes.length < 8 || rawIdBytes.length > 1024) {
+    throw new Error("This v5 human share has an invalid passkey credentialId length.");
+  }
+  ensureWebAuthnAvailable();
+  const prfBytes = await evaluatePasskeyPrf(rawIdBytes, saltBytes, target.rpId);
+  return {
+    prf: bytesToBase64(prfBytes),
+    credentialId: target.credentialId
+  };
+}
+
+function syncPasskeyDownloadButtons() {
+  const hasSinglePasskey = Boolean(state.latestSinglePasskey);
+  const hasFilePasskey = Boolean(state.latestFilePasskey);
+  if (ui.singlePasskeyActions) {
+    ui.singlePasskeyActions.classList.toggle("hidden", !hasSinglePasskey);
+  }
+  if (ui.v5PasskeyDownloadBtn) {
+    ui.v5PasskeyDownloadBtn.disabled = !hasSinglePasskey;
+  }
+  if (ui.filePasskeyActions) {
+    ui.filePasskeyActions.classList.toggle("hidden", !hasFilePasskey);
+  }
+  if (ui.filePasskeyDownloadBtn) {
+    ui.filePasskeyDownloadBtn.disabled = !hasFilePasskey;
+  }
+}
+
+function handlePasskeyJsonDownload(passkey, statusNode, scopeLabel) {
+  if (!passkey) {
+    setStatus(
+      statusNode,
+      "No passkey PRF is available for the latest " + scopeLabel +
+        " output yet. Encrypt with the passkey option checked first.",
+      "danger"
+    );
+    return;
+  }
+  const payload = {
+    credentialId: passkey.credentialId,
+    salt: passkey.salt,
+    rpId: passkey.rpId,
+    prf: passkey.prf
+  };
+  const filename =
+    sanitizeFilename("prismseal-passkey-" + passkey.rpId + "-" + passkey.credentialId.slice(0, 10), "prismseal-passkey") +
+    ".json";
+  triggerDownload(filename, JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+  setStatus(
+    statusNode,
+    "Passkey PRF JSON downloaded (" + filename + "). WARNING: it contains the PRF secret for this v5 " + scopeLabel +
+      " — keep it offline and never upload it. For CLI interop pass it with --passkey-file (or as passkey in " +
+      "--credential-file for quorum); it only works with the matching passkey descriptor and origin.",
+    "success"
+  );
+}
+
+function handleSinglePasskeyDownload() {
+  handlePasskeyJsonDownload(state.latestSinglePasskey, ui.singleStatus, "single packet");
+}
+
+function handleFilePasskeyDownload() {
+  handlePasskeyJsonDownload(state.latestFilePasskey, ui.fileStatus, "file");
+}
+
 async function copyText(text, successNode, successMessage) {
   await navigator.clipboard.writeText(text);
   setStatus(successNode, successMessage, "success");
 }
 
 async function handleSingleEncrypt() {
+  if (state.singleEncryptBusy) {
+    return;
+  }
   const humanGate = Boolean(ui.singleHumanGate && ui.singleHumanGate.checked);
+  const passkeyGate = humanGate && Boolean(ui.singlePasskeyGate && ui.singlePasskeyGate.checked);
   if (humanGate && !state.activeCard) {
     setStatus(
       ui.singleStatus,
-      "Encryption failed: v4 Human Wall requires an active Prism Card. Generate or import one in the Human Wall panel first.",
+      "Encryption failed: v4/v5 Human Wall requires an active Prism Card. Generate or import one in the Human Wall panel first.",
       "danger"
     );
     return;
   }
-  setStatus(ui.singleStatus, humanGate ? "Encrypting v4 human-gate packet..." : "Encrypting v3 packet...", "");
+  const card = state.activeCard;
+  state.singleEncryptBusy = true;
+  if (ui.singleEncryptBtn) {
+    ui.singleEncryptBtn.disabled = true;
+  }
   try {
-    const packet = humanGate
-      ? await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
-        version: "v4",
-        cardCode: state.activeCard.code,
+    let packet;
+    let acquiredPasskey = null;
+    if (passkeyGate) {
+      setStatus(
+        ui.singleStatus,
+        "Waiting for WebAuthn passkey PRF user verification (create + get) for the v5 human gate...",
+        ""
+      );
+      acquiredPasskey = await createPasskeyPrf();
+      setStatus(ui.singleStatus, "Passkey PRF acquired; encrypting v5 Human Wall 2.0 packet...", "");
+      packet = await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
+        version: "v5",
+        cardCode: card.code,
         passphrase: getPassphrase(),
-        kdf: getKdf()
-      })
-      : await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
+        kdf: getKdf(),
+        passkey: acquiredPasskey
+      });
+    } else if (humanGate) {
+      setStatus(ui.singleStatus, "Encrypting v4 human-gate packet...", "");
+      packet = await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
+        version: "v4",
+        cardCode: card.code,
         passphrase: getPassphrase(),
         kdf: getKdf()
       });
+    } else {
+      setStatus(ui.singleStatus, "Encrypting v3 packet...", "");
+      packet = await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
+        passphrase: getPassphrase(),
+        kdf: getKdf()
+      });
+    }
     state.latestSinglePacket = packet;
     state.latestOutputKind = "single";
+    state.latestSinglePasskey =
+      packet.version === "tri-color-cipher/v5" && acquiredPasskey ? acquiredPasskey : null;
     ui.singlePacketOutput.value = JSON.stringify(packet, null, 2);
     ui.decryptInput.value = JSON.stringify(packet, null, 2);
-    if (packet.version === "tri-color-cipher/v4") {
+    refreshDecryptPasskeyState();
+    syncPasskeyDownloadButtons();
+    if (packet.version === "tri-color-cipher/v5") {
       const share = packet.gate.shares[0] || {};
       setStatus(
         ui.singleStatus,
-        "v4 Human Wall single-card packet generated (1 of 1 · Prism Card " + state.activeCard.id + " · " +
+        "v5 Human Wall 2.0 passkey packet generated (1 of 1 · Prism Card " + card.id + " · " +
+          describeKdf(share.kdf && share.kdf.name) + " · " +
+          (share.hasPassphrase ? "passphrase-protected" : "no passphrase") +
+          " · WebAuthn PRF passkey bound to rpId " + acquiredPasskey.rpId +
+          "). Decryption needs the three colors, the passphrase, the matching Prism Card, and the same passkey on the same origin; you can download the passkey JSON for CLI interop.",
+        "success"
+      );
+    } else if (packet.version === "tri-color-cipher/v4") {
+      const share = packet.gate.shares[0] || {};
+      setStatus(
+        ui.singleStatus,
+        "v4 Human Wall single-card packet generated (1 of 1 · Prism Card " + card.id + " · " +
           describeKdf(share.kdf && share.kdf.name) + " · " +
           (share.hasPassphrase ? "passphrase-protected" : "no passphrase") +
           "). The recipient also needs the three colors, the passphrase, and the matching Prism Card to decrypt.",
@@ -520,6 +909,11 @@ async function handleSingleEncrypt() {
     }
   } catch (error) {
     setStatus(ui.singleStatus, "Encryption failed: " + error.message, "danger");
+  } finally {
+    state.singleEncryptBusy = false;
+    if (ui.singleEncryptBtn) {
+      ui.singleEncryptBtn.disabled = false;
+    }
   }
 }
 
@@ -540,6 +934,7 @@ async function handleBatchEncrypt() {
     state.latestOutputKind = "batch";
     ui.batchPacketOutput.value = JSON.stringify(envelope, null, 2);
     ui.decryptInput.value = JSON.stringify(envelope, null, 2);
+    refreshDecryptPasskeyState();
     updateBatchSummary(envelope);
     const sample = envelope.packets[0] || {};
     setStatus(
@@ -570,9 +965,19 @@ async function handleFileEncrypt() {
       setStatus(ui.fileStatus, "Choose a file to encrypt first.", "danger");
       return;
     }
+    const humanGate = Boolean(ui.fileHumanGate && ui.fileHumanGate.checked);
+    const passkeyGate = humanGate && Boolean(ui.filePasskeyGate && ui.filePasskeyGate.checked);
+    if (humanGate && !state.activeCard) {
+      setStatus(
+        ui.fileStatus,
+        "File encryption failed: v5 human-gated files require an active Prism Card. Generate or import one in the Human Wall panel first.",
+        "danger"
+      );
+      return;
+    }
     const chunkSize = DEFAULT_FILE_CHUNK_SIZE;
     if (file.size > MAX_STREAM_FILE_BYTES) {
-      setStatus(ui.fileStatus, "File exceeds the v3 streaming limit of 16 GiB.", "danger");
+      setStatus(ui.fileStatus, "File exceeds the streaming file limit of 16 GiB.", "danger");
       return;
     }
     const chunkCount = Math.max(1, Math.ceil(file.size / chunkSize));
@@ -586,19 +991,43 @@ async function handleFileEncrypt() {
     }
 
     setFileBusy(true);
-    setStatus(
-      ui.fileStatus,
-      "Encrypting " + file.name + " with streaming v3 chunks (0 / " + chunkCount + ")...",
-      ""
-    );
-
     const kdf = getKdf();
     const passphrase = getPassphrase();
-    const encryptor = await createFileEncryptor(getKeyColors(), {
-      passphrase,
-      kdf,
-      chunkSize
-    });
+    const card = humanGate ? state.activeCard : null;
+    const version = humanGate ? "v5" : "v3";
+    let passkey = null;
+    if (passkeyGate) {
+      setStatus(
+        ui.fileStatus,
+        "Waiting for WebAuthn passkey PRF user verification (create + get) for the v5 human-gated file...",
+        ""
+      );
+      passkey = await createPasskeyPrf();
+      setStatus(
+        ui.fileStatus,
+        "Passkey PRF acquired; encrypting " + file.name + " with streaming v5 chunks (0 / " + chunkCount + ")...",
+        ""
+      );
+    } else {
+      setStatus(
+        ui.fileStatus,
+        "Encrypting " + file.name + " with streaming " + version + " chunks (0 / " + chunkCount + ")...",
+        ""
+      );
+    }
+    const encryptor = humanGate
+      ? await createFileEncryptorV5(getKeyColors(), {
+        cardCode: card.code,
+        passphrase,
+        kdf,
+        chunkSize,
+        ...(passkey ? { passkey } : {})
+      })
+      : await createFileEncryptor(getKeyColors(), {
+        passphrase,
+        kdf,
+        chunkSize
+      });
     const metadata = buildFileMetadata(file.name, file.type || "application/octet-stream", file.name);
     const metadataBytes = encodeFileMetadata(metadata);
     const parts = [
@@ -614,7 +1043,7 @@ async function handleFileEncrypt() {
       parts.push(await encryptor.encryptRecord("data", index, isFinal, plainBytes));
       setStatus(
         ui.fileStatus,
-        "Encrypting " + file.name + " with streaming v3 chunks (" + (index + 1) + " / " + chunkCount + ")...",
+        "Encrypting " + file.name + " with streaming " + version + " chunks (" + (index + 1) + " / " + chunkCount + ")...",
         ""
       );
       await yieldToUi();
@@ -622,10 +1051,18 @@ async function handleFileEncrypt() {
 
     const filename = sanitizeFilename(file.name, "prismseal-file") + ".pseal";
     triggerBlobDownload(filename, new Blob(parts, { type: "application/octet-stream" }));
+    state.latestFilePasskey = passkey;
+    syncPasskeyDownloadButtons();
     setStatus(
       ui.fileStatus,
       "Encrypted " + file.name + " (" + formatBytes(file.size) + ", " + chunkCount + " chunk(s)) → " + filename +
-        ". v3 streaming container · " + describeKdf(kdf) + (passphrase ? " + passphrase" : " · no passphrase") +
+        ". " + version + " streaming container · " +
+        (humanGate
+          ? "Prism Card " + card.id + " · " + describeKdf(kdf) + (passphrase ? " + passphrase" : " · no passphrase") +
+            (passkey
+              ? " · passkey PRF verified (rpId " + passkey.rpId + ")"
+              : " · no passkey")
+          : describeKdf(kdf) + (passphrase ? " + passphrase" : " · no passphrase")) +
         " · metadata encrypted.",
       "success"
     );
@@ -657,8 +1094,7 @@ async function decryptLegacyV2(file) {
   );
 }
 
-async function decryptStreamingV3(file, probe) {
-  const { header, headerLength } = parseFileHeaderV3(probe);
+function validateStreamingFileLayout(file, header, headerLength) {
   const maxContainerBytes = headerLength +
     (4 + MAX_FILE_METADATA_BYTES + 16) +
     MAX_FILE_CHUNKS * (4 + header.chunkSize + 16);
@@ -668,10 +1104,9 @@ async function decryptStreamingV3(file, probe) {
   if (file.size < headerLength + 4 + 16 + 4 + 16) {
     throw new Error("Invalid tri-color file container: missing metadata or data record.");
   }
+}
 
-  setStatus(ui.fileStatus, "Deriving the v3 file key from the header...", "");
-  await yieldToUi();
-  const decryptor = await createFileDecryptor(header, getKeyColors(), { passphrase: getPassphrase() });
+async function decryptStreamingRecords(file, header, headerLength, decryptor, version, suffix) {
   let offset = headerLength;
 
   const metaLengthBytes = new Uint8Array(await file.slice(offset, offset + 4).arrayBuffer());
@@ -701,7 +1136,7 @@ async function decryptStreamingV3(file, probe) {
   }
   const metadata = validateFileMetadata(parsedMetadata);
 
-  setStatus(ui.fileStatus, "Decrypting " + metadata.filename + " (v3 streaming, 0 chunks)...", "");
+  setStatus(ui.fileStatus, "Decrypting " + metadata.filename + " (" + version + " streaming, 0 chunks)...", "");
   await yieldToUi();
 
   const plainParts = [];
@@ -740,7 +1175,7 @@ async function decryptStreamingV3(file, probe) {
     }
     setStatus(
       ui.fileStatus,
-      "Decrypting " + metadata.filename + " (v3 streaming, " + index + " chunk(s), " +
+      "Decrypting " + metadata.filename + " (" + version + " streaming, " + index + " chunk(s), " +
         formatBytes(totalBytes) + ")...",
       ""
     );
@@ -763,9 +1198,50 @@ async function decryptStreamingV3(file, probe) {
   );
   setStatus(
     ui.fileStatus,
-    "Decrypted " + metadata.filename + " (" + formatBytes(totalBytes) + ") · v3 streaming · " +
-      index + " chunk(s) · packet " + header.packetId + ".",
+    "Decrypted " + metadata.filename + " (" + formatBytes(totalBytes) + ") · " + version + " streaming · " +
+      index + " chunk(s) · packet " + (header.packetId || header.fileId) + suffix + ".",
     "success"
+  );
+}
+
+async function decryptStreamingV3(file, probe) {
+  const { header, headerLength } = parseFileHeaderV3(probe);
+  validateStreamingFileLayout(file, header, headerLength);
+  setStatus(ui.fileStatus, "Deriving the v3 file key from the header...", "");
+  await yieldToUi();
+  const decryptor = await createFileDecryptor(header, getKeyColors(), { passphrase: getPassphrase() });
+  await decryptStreamingRecords(file, header, headerLength, decryptor, "v3", "");
+}
+
+async function decryptStreamingV5(file, probe) {
+  const { header, headerLength } = parseFileHeaderV5(probe);
+  validateStreamingFileLayout(file, header, headerLength);
+  const card = state.activeCard;
+  if (!card) {
+    throw new Error(
+      "A Prism Card is required to decrypt this v5 file. Generate or import one in the Human Wall panel first."
+    );
+  }
+  const share = header.gate.shares[0] || {};
+  let passkey = null;
+  if (share.passkey) {
+    setStatus(ui.fileStatus, "Waiting for WebAuthn passkey PRF user verification for this v5 file...", "");
+    passkey = await acquirePasskeyPrf(share.passkey);
+  }
+  setStatus(ui.fileStatus, "Deriving the v5 file key from the header...", "");
+  await yieldToUi();
+  const credentials = { cardCode: card.code, passphrase: getPassphrase() };
+  if (passkey) {
+    credentials.passkey = passkey;
+  }
+  const decryptor = await createFileDecryptorV5(header, getKeyColors(), credentials);
+  await decryptStreamingRecords(
+    file,
+    header,
+    headerLength,
+    decryptor,
+    "v5",
+    passkey ? " · passkey PRF verified" : " · no passkey"
   );
 }
 
@@ -785,7 +1261,9 @@ async function handleFileDecrypt() {
     const probe = new Uint8Array(
       await file.slice(0, Math.min(file.size, FILE_HEADER_PROBE_BYTES)).arrayBuffer()
     );
-    if (hasMagicPrefix(probe, FILE_MAGIC_V3_BYTES)) {
+    if (hasMagicPrefix(probe, FILE_MAGIC_V5_BYTES)) {
+      await decryptStreamingV5(file, probe);
+    } else if (hasMagicPrefix(probe, FILE_MAGIC_V3_BYTES)) {
       await decryptStreamingV3(file, probe);
     } else if (hasMagicPrefix(probe, FILE_MAGIC_V2_BYTES)) {
       await decryptLegacyV2(file);
@@ -807,7 +1285,21 @@ function handleSinglePageDownload() {
 
   const filename = sanitizeFilename(state.latestSinglePacket.title, "prismseal-single") + ".html";
   triggerDownload(filename, buildExportPage(state.latestSinglePacket), "text/html;charset=utf-8");
-  if (state.latestSinglePacket.version === "tri-color-cipher/v4") {
+  if (state.latestSinglePacket.version === "tri-color-cipher/v5") {
+    const share = state.latestSinglePacket.gate.shares[0] || {};
+    setStatus(
+      ui.singleStatus,
+      "Standalone v5 Human Wall HTML page exported. The recipient needs this file, the original three colors" +
+        (share.hasPassphrase ? ", its passphrase" : "") +
+        ", and the matching offline Prism Card code" +
+        (share.passkey
+          ? ", plus the passkey PRF output for credential " + share.passkey.credentialId +
+            " — the exported page cannot call WebAuthn directly because passkeys are origin-bound (rpId " +
+            share.passkey.rpId + "); open this workbench on that origin or paste a PRF output obtained there."
+          : " (this v5 packet does not require a passkey)."),
+      "success"
+    );
+  } else if (state.latestSinglePacket.version === "tri-color-cipher/v4") {
     const share = state.latestSinglePacket.gate.shares[0] || {};
     setStatus(
       ui.singleStatus,
@@ -881,11 +1373,150 @@ function handleBatchZipDownload() {
   );
 }
 
+function inspectDecryptValue(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) {
+    return { kind: "empty" };
+  }
+  let parsed;
+  try {
+    parsed = parseDecryptSource(trimmed);
+  } catch (_) {
+    return { kind: "unparsed" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { kind: "other" };
+  }
+  if (parsed.version === "tri-color-cipher/v5") {
+    const gate = parsed.gate && typeof parsed.gate === "object" ? parsed.gate : null;
+    if (!gate || !Array.isArray(gate.shares)) {
+      return { kind: "other" };
+    }
+    const total = Number.isInteger(gate.total) ? gate.total : gate.shares.length;
+    if (total > 1) {
+      return {
+        kind: "v5-quorum",
+        threshold: Number.isInteger(gate.threshold) ? gate.threshold : 1,
+        total,
+        passkeyShares: gate.shares.filter((share) => share && share.passkey)
+      };
+    }
+    const share = gate.shares[0] || {};
+    if (share.passkey && typeof share.passkey === "object") {
+      return { kind: "v5-single-passkey", descriptor: share.passkey };
+    }
+    return { kind: "v5-single-card" };
+  }
+  return { kind: "other" };
+}
+
+function describePasskeyDecryptState(info) {
+  if (info && info.kind === "v5-single-passkey") {
+    const descriptor = info.descriptor || {};
+    const rpId = typeof descriptor.rpId === "string" ? descriptor.rpId : "(unknown)";
+    const mismatch = rpId !== location.hostname;
+    const note = mismatch
+      ? "Origin mismatch: this v5 packet's passkey is bound to rpId \"" + rpId + "\", but this page origin is \"" +
+        location.hostname + "\". WebAuthn passkeys are origin-bound; open PrismSeal on the origin that created the " +
+        "passkey (https://" + rpId + "/), or use the CLI / exported v5 HTML page with a PRF output obtained on the matching origin."
+      : "v5 passkey packet detected (rpId " + rpId + "). Click「使用 Passkey 验证并解密」to run WebAuthn user verification; " +
+        "you also need the matching three colors, passphrase (if any) and active Prism Card. Passkeys are origin-bound: " +
+        "this button only works on " + rpId + ".";
+    return { showButton: true, note, noteDanger: mismatch };
+  }
+  if (info && info.kind === "v5-quorum") {
+    const passkeyCount = info.passkeyShares ? info.passkeyShares.length : 0;
+    const note =
+      "v5 multi-human quorum packet (" + info.threshold + " of " + info.total + " shares required" +
+      (passkeyCount > 0 ? ", " + passkeyCount + " passkey share(s)" : "") +
+      "). This page's quorum decrypt section only renders v4 share rows. Decrypt v5 quorum packets with the CLI " +
+      "(repeated --credential-file JSON files; put a passkey or passkeyFile inside each participant's credential " +
+      "object for passkey shares) or with the exported v5 HTML page (paste each share's PRF output manually).";
+    return { showButton: false, note, noteDanger: false };
+  }
+  return { showButton: false, note: "", noteDanger: false };
+}
+
+function refreshDecryptPasskeyState() {
+  const info = inspectDecryptValue(ui.decryptInput.value);
+  state.decryptPasskeyInfo = info;
+  const view = describePasskeyDecryptState(info);
+  if (ui.passkeyDecryptRow) {
+    ui.passkeyDecryptRow.classList.toggle("hidden", !view.showButton);
+  }
+  if (ui.passkeyDecryptNote) {
+    ui.passkeyDecryptNote.classList.toggle("hidden", !view.note);
+    ui.passkeyDecryptNote.classList.toggle("is-danger", Boolean(view.noteDanger));
+    ui.passkeyDecryptNote.textContent = view.note;
+  }
+  if (ui.passkeyDecryptBtn) {
+    ui.passkeyDecryptBtn.disabled = !view.showButton || state.decryptBusy;
+  }
+  return info;
+}
+
+function scheduleDecryptPasskeyProbe() {
+  if (state.decryptProbeTimer !== null) {
+    window.clearTimeout(state.decryptProbeTimer);
+  }
+  state.decryptProbeTimer = window.setTimeout(() => {
+    state.decryptProbeTimer = null;
+    refreshDecryptPasskeyState();
+  }, 150);
+}
+
+function setDecryptBusy(busy) {
+  state.decryptBusy = busy;
+  if (ui.decryptBtn) {
+    ui.decryptBtn.disabled = busy;
+  }
+  if (ui.passkeyDecryptBtn) {
+    ui.passkeyDecryptBtn.disabled =
+      busy || !(state.decryptPasskeyInfo && state.decryptPasskeyInfo.kind === "v5-single-passkey");
+  }
+}
+
+function updateDecryptResult(result, message, tone) {
+  ui.decryptOutput.classList.remove("hidden");
+  ui.decryptOutput.textContent = result.formatted;
+  setStatus(ui.decryptStatus, message, tone);
+}
+
 async function handleDecrypt() {
+  if (state.decryptBusy) {
+    return;
+  }
   ui.decryptOutput.classList.add("hidden");
   ui.decryptOutput.textContent = "";
-  setStatus(ui.decryptStatus, "Decrypting...", "");
+  const probe = refreshDecryptPasskeyState();
+  if (probe.kind === "v5-single-passkey") {
+    const descriptor = probe.descriptor || {};
+    const rpId = typeof descriptor.rpId === "string" ? descriptor.rpId : "(unknown)";
+    if (rpId !== location.hostname) {
+      setStatus(
+        ui.decryptStatus,
+        "Passkey origin mismatch: this v5 packet is bound to rpId \"" + rpId + "\", but the current page origin is \"" +
+          location.hostname + "\". WebAuthn passkeys are origin-bound; open PrismSeal on the origin that created the " +
+          "passkey (https://" + rpId + "/), or use the CLI / exported v5 HTML page with a PRF output obtained on the matching origin.",
+        "danger"
+      );
+    } else {
+      setStatus(
+        ui.decryptStatus,
+        "Passkey verification required: this v5 packet is bound to a WebAuthn PRF passkey (rpId " + rpId +
+          "). Click「使用 Passkey 验证并解密」to run user verification and decrypt. Nothing was decrypted by this click.",
+        ""
+      );
+    }
+    return;
+  }
+  if (probe.kind === "v5-quorum") {
+    setStatus(ui.decryptStatus, describePasskeyDecryptState(probe).note, "danger");
+    return;
+  }
 
+  setStatus(ui.decryptStatus, "Decrypting...", "");
+  setDecryptBusy(true);
   try {
     const source = parseDecryptSource(ui.decryptInput.value);
     if (
@@ -917,20 +1548,85 @@ async function handleDecrypt() {
       }
     );
 
-    ui.decryptOutput.classList.remove("hidden");
-    ui.decryptOutput.textContent = decryptResult.formatted;
+    let successMessage;
+    if (decryptResult.kind === "single") {
+      if (decryptResult.version === "tri-color-cipher/v4") {
+        successMessage = "v4 Human Wall single-card packet decrypted successfully (Prism Card " +
+          (state.activeCard ? state.activeCard.id : "unknown") + " · tri-color key set matched).";
+      } else if (decryptResult.version === "tri-color-cipher/v5") {
+        successMessage = "v5 Human Wall 2.0 packet decrypted successfully (Prism Card " +
+          (state.activeCard ? state.activeCard.id : "unknown") +
+          " · no passkey required for this v5 packet · tri-color key set matched).";
+      } else {
+        successMessage = "Single " + decryptResult.version + " packet decrypted successfully. The tri-color key set matched.";
+      }
+    } else {
+      successMessage = "Batch decrypt succeeded (" + decryptResult.version + ") and restored " +
+        decryptResult.results.length + " item(s).";
+    }
+    updateDecryptResult(decryptResult, successMessage, "success");
+  } catch (error) {
+    setStatus(ui.decryptStatus, "Decrypt failed: " + error.message, "danger");
+  } finally {
+    setDecryptBusy(false);
+    refreshDecryptPasskeyState();
+  }
+}
+
+async function handlePasskeyDecrypt() {
+  if (state.decryptBusy) {
+    return;
+  }
+  ui.decryptOutput.classList.add("hidden");
+  ui.decryptOutput.textContent = "";
+  const info = refreshDecryptPasskeyState();
+  if (info.kind !== "v5-single-passkey") {
     setStatus(
       ui.decryptStatus,
-      decryptResult.kind === "single"
-        ? (decryptResult.version === "tri-color-cipher/v4"
-          ? "v4 Human Wall single-card packet decrypted successfully (Prism Card " +
-            (state.activeCard ? state.activeCard.id : "unknown") + " · tri-color key set matched)."
-          : "Single " + decryptResult.version + " packet decrypted successfully. The tri-color key set matched.")
-        : "Batch decrypt succeeded (" + decryptResult.version + ") and restored " + decryptResult.results.length + " item(s).",
+      "Load a v5 packet with a passkey share first (ordinary packets use「执行解密」).",
+      "danger"
+    );
+    return;
+  }
+  if (!state.activeCard) {
+    setStatus(
+      ui.decryptStatus,
+      "Passkey decryption failed: a matching Prism Card is required for this v5 packet. Generate or import it in the Human Wall panel first.",
+      "danger"
+    );
+    return;
+  }
+  const card = state.activeCard;
+  setDecryptBusy(true);
+  try {
+    setStatus(
+      ui.decryptStatus,
+      "Waiting for WebAuthn passkey PRF user verification (rpId " + info.descriptor.rpId + ")...",
+      ""
+    );
+    const passkey = await acquirePasskeyPrf(info.descriptor);
+    setStatus(ui.decryptStatus, "Passkey PRF verified; decrypting v5 Human Wall 2.0 packet...", "");
+    const source = parseDecryptSource(ui.decryptInput.value);
+    const decryptResult = await decryptCollection(
+      source,
+      getKeyColors(),
+      {
+        passphrase: getPassphrase(),
+        cardCode: card.code,
+        passkey
+      }
+    );
+    updateDecryptResult(
+      decryptResult,
+      "v5 Human Wall 2.0 passkey packet decrypted successfully (WebAuthn PRF verified · Prism Card " + card.id +
+        " · tri-color key set matched).",
       "success"
     );
   } catch (error) {
-    setStatus(ui.decryptStatus, "Decrypt failed: " + error.message, "danger");
+    setStatus(ui.decryptStatus, "Passkey decryption failed: " + error.message, "danger");
+  } finally {
+    setDecryptBusy(false);
+    refreshDecryptPasskeyState();
   }
 }
 
@@ -1132,12 +1828,14 @@ async function handleRotateImport(file) {
 function loadLatestOutput() {
   if (state.latestOutputKind === "batch" && state.latestBatchEnvelope) {
     ui.decryptInput.value = JSON.stringify(state.latestBatchEnvelope, null, 2);
+    refreshDecryptPasskeyState();
     setStatus(ui.decryptStatus, "Loaded the most recent batch output.", "success");
     return;
   }
 
   if (state.latestSinglePacket) {
     ui.decryptInput.value = JSON.stringify(state.latestSinglePacket, null, 2);
+    refreshDecryptPasskeyState();
     setStatus(ui.decryptStatus, "Loaded the most recent single packet.", "success");
     return;
   }
@@ -1152,6 +1850,7 @@ function loadLatestSingle() {
   }
 
   ui.decryptInput.value = JSON.stringify(state.latestSinglePacket, null, 2);
+  refreshDecryptPasskeyState();
   setStatus(ui.decryptStatus, "Loaded the most recent single packet.", "success");
 }
 
@@ -1162,6 +1861,7 @@ function loadLatestBatch() {
   }
 
   ui.decryptInput.value = JSON.stringify(state.latestBatchEnvelope, null, 2);
+  refreshDecryptPasskeyState();
   setStatus(ui.decryptStatus, "Loaded the most recent batch envelope.", "success");
 }
 
@@ -1179,6 +1879,7 @@ async function handleImport(file) {
 
   if (embeddedJson) {
     ui.decryptInput.value = embeddedJson;
+    refreshDecryptPasskeyState();
     setStatus(ui.decryptStatus, "Extracted packet JSON from the exported HTML page.", "success");
     return;
   }
@@ -1186,6 +1887,7 @@ async function handleImport(file) {
   try {
     JSON.parse(text);
     ui.decryptInput.value = text.trim();
+    refreshDecryptPasskeyState();
     setStatus(ui.decryptStatus, "Imported JSON data.", "success");
   } catch (_) {
     setStatus(ui.decryptStatus, "Import failed: the file does not contain supported packet data.", "danger");
@@ -1257,7 +1959,11 @@ function setActiveCard(card, message, tone = "") {
   if (message !== undefined) {
     setStatus(ui.cardStatus, message, tone);
   }
-  if (state.activeMode === "human" || (ui.singleHumanGate && ui.singleHumanGate.checked)) {
+  if (
+    state.activeMode === "human" ||
+    (ui.singleHumanGate && ui.singleHumanGate.checked) ||
+    (ui.fileHumanGate && ui.fileHumanGate.checked)
+  ) {
     refreshPreview();
   }
 }
@@ -2010,8 +2716,34 @@ async function handleQuorumDecrypt() {
 
 function syncSingleHumanGateUi() {
   const enabled = Boolean(ui.singleHumanGate && ui.singleHumanGate.checked);
+  const passkeyEnabled = enabled && Boolean(ui.singlePasskeyGate && ui.singlePasskeyGate.checked);
+  if (ui.singlePasskeyFields) {
+    ui.singlePasskeyFields.classList.toggle("hidden", !enabled);
+  }
+  if (ui.singlePasskeyGate) {
+    if (!enabled) {
+      ui.singlePasskeyGate.checked = false;
+    }
+    ui.singlePasskeyGate.disabled = !enabled;
+  }
   if (ui.singleEncryptBtn) {
-    ui.singleEncryptBtn.textContent = enabled ? "生成 v4 人类气闸密文包" : "生成 v3 密文包";
+    ui.singleEncryptBtn.textContent = passkeyEnabled
+      ? "生成 v5 Passkey 密文包"
+      : (enabled ? "生成 v4 人类气闸密文包" : "生成 v3 密文包");
+  }
+  refreshPreview();
+}
+
+function syncFileHumanGateUi() {
+  const humanGate = Boolean(ui.fileHumanGate && ui.fileHumanGate.checked);
+  if (ui.filePasskeyGate) {
+    if (!humanGate) {
+      ui.filePasskeyGate.checked = false;
+    }
+    ui.filePasskeyGate.disabled = !humanGate;
+  }
+  if (ui.filePasskeyRow) {
+    ui.filePasskeyRow.classList.toggle("is-disabled", !humanGate);
   }
   refreshPreview();
 }
@@ -2027,6 +2759,9 @@ function initHumanPanel() {
   }
   refreshQuorumRowNumbers();
   syncSingleHumanGateUi();
+  syncFileHumanGateUi();
+  syncPasskeyDownloadButtons();
+  refreshDecryptPasskeyState();
 }
 
 function syncRotateNewKeyFields() {
@@ -2187,6 +2922,28 @@ function bindEvents() {
   });
 
   ui.singleHumanGate.addEventListener("change", syncSingleHumanGateUi);
+  if (ui.singlePasskeyGate) {
+    ui.singlePasskeyGate.addEventListener("change", syncSingleHumanGateUi);
+  }
+  if (ui.fileHumanGate) {
+    ui.fileHumanGate.addEventListener("change", syncFileHumanGateUi);
+  }
+  if (ui.filePasskeyGate) {
+    ui.filePasskeyGate.addEventListener("change", syncFileHumanGateUi);
+  }
+  if (ui.v5PasskeyDownloadBtn) {
+    ui.v5PasskeyDownloadBtn.addEventListener("click", handleSinglePasskeyDownload);
+  }
+  if (ui.filePasskeyDownloadBtn) {
+    ui.filePasskeyDownloadBtn.addEventListener("click", handleFilePasskeyDownload);
+  }
+  if (ui.passkeyDecryptBtn) {
+    ui.passkeyDecryptBtn.addEventListener("click", handlePasskeyDecrypt);
+  }
+  ui.decryptInput.addEventListener("input", scheduleDecryptPasskeyProbe);
+  ui.decryptInput.addEventListener("change", () => {
+    refreshDecryptPasskeyState();
+  });
 
   ui.cardGenerateBtn.addEventListener("click", handleCardGenerate);
   ui.cardImportBtn.addEventListener("click", handleCardImportCode);

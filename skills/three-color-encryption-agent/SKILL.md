@@ -1,6 +1,6 @@
 ---
 name: three-color-encryption-agent
-description: PrismSeal tri-color v3/v4 encryption, optional passphrase, Argon2id, streaming encrypted files, batch export, rotation, migration, Prism Card Human Wall single-card or k-of-n quorum packets, and decryption workflows through the repository CLI. Use when Codex needs to generate v3/v4 packets, batch envelopes, standalone HTML pages, ZIP bundles, .pseal files, Prism Cards, rotate keys or passphrases, migrate legacy v1/v2 artifacts, or decrypt existing artifacts inside this repository.
+description: PrismSeal tri-color v3/v5 encryption (v4 Human Wall packets remain compatible), optional passphrase, Argon2id, streaming encrypted files, batch export, rotation, migration, Prism Card Human Wall single-card or k-of-n quorum packets with optional per-share WebAuthn Passkey PRF, v5 single-share human-gated files, and decryption workflows through the repository CLI. Use when Codex needs to generate v3/v5 packets, v5 Human Wall packets/files, batch envelopes, standalone HTML pages, ZIP bundles, .pseal files, Prism Cards, passkey JSON workflows, rotate keys or passphrases, migrate legacy v1/v2 artifacts, or decrypt existing artifacts inside this repository.
 ---
 
 # Three Color Encryption Agent
@@ -23,7 +23,7 @@ This skill exists so Codex can operate the same shared cryptographic core that p
 
 ### Single encryption
 
-Use `node cli.js encrypt` when the user wants to protect one plaintext item. New packets are v3 by default: Argon2id (19,456 KiB, t=2, p=1) with an optional passphrase and AES-GCM-256.
+Use `node cli.js encrypt` when the user wants to protect one plaintext item. New ordinary packets are v3 by default: Argon2id (19,456 KiB, t=2, p=1) with an optional passphrase and AES-GCM-256. Use `--format v5` for a Human Wall 2.0 packet (Prism Card + optional per-share passkey PRF; see below).
 
 Use `--passphrase <text>` or `--passphrase-file <path>` (or `PRISMSEAL_PASSPHRASE`) to add a fourth secret. Use `--kdf pbkdf2 --iterations 600000` for the explicit PBKDF2-SHA256 fallback. Use `--out` to save packet JSON and `--html-out` to save a standalone HTML page. `--format v1`/`--format v2` are legacy compatibility only (`v1` prints a warning).
 
@@ -37,11 +37,11 @@ Use `--out` for batch JSON, `--pages-dir` for standalone HTML pages, and `--zip-
 
 Use `node cli.js decrypt` when the user provides any of:
 
-- a v3, v2, or legacy v1 single packet JSON object
+- a v3, v2, or legacy v1 single packet JSON object, or a v4/v5 Human Wall single/quorum packet
 - a v3, v2, or legacy v1 batch envelope JSON object
-- an exported HTML page from PrismSeal
+- an exported HTML page from PrismSeal (including v4/v5 Human Wall pages)
 
-Provide `--passphrase` if the artifact has one (missing/wrong passphrases fail). Prefer `--input-file` for file artifacts and `--stdin` for streamed content. Legacy v1/v2 input produces a migration reminder on stderr.
+Provide `--passphrase` if the artifact has one (missing/wrong passphrases fail). Prefer `--input-file` for file artifacts and `--stdin` for streamed content. Legacy v1/v2 input produces a migration reminder on stderr. For v4/v5 single packets provide `--card-code`/`--card-file` (v5 adds optional `--passkey-file`); for v5 quorum provide repeated `--credential-file` JSON with `passkey` or `passkeyFile` inside each credential file (v5 quorum passkey material is rejected at top level). Exported pages are accepted by CLI `decrypt` (as before); v4/v5 export pages are also self-contained in a browser, with v5 passkey shares requiring a pasted PRF in the page.
 
 ### Migration
 
@@ -53,22 +53,24 @@ Use `node cli.js rotate` for packets, batches, and pages and `node cli.js rotate
 
 ### File encryption
 
-Use `node cli.js encrypt-file` / `decrypt-file` for binary files. v3 containers stream up to 16 GiB in 1 MiB chunks (`--chunk-size` 65,536–4,194,304; at most 16,384 chunks); metadata is encrypted inside the container. `decrypt-file` auto-detects v2/v3 magic; legacy v2 `.pseal` files are limited to 64 MiB. `rotate-file` upgrades/rekeys containers to v3 and preserves the input chunk size for v3 input. All file commands refuse to overwrite an existing output unless `--force` is passed.
+Use `node cli.js encrypt-file` / `decrypt-file` for binary files. v3 containers stream up to 16 GiB in 1 MiB chunks (`--chunk-size` 65,536–4,194,304; at most 16,384 chunks); metadata is encrypted inside the container. `--format v5` creates a single-human-share Human Wall 2.0 container (`PRISMSEALFILEv5\n`) requiring `--card-code`/`--card-file` plus optional `--passphrase` and `--passkey-file`; v5 files are single share only (no quorum), not resumable, and up to 16 GiB / 16,384 chunks. `decrypt-file` auto-detects v2/v3/v5 magic; card/passkey options apply only to v5 containers; legacy v2 `.pseal` files are limited to 64 MiB. `rotate-file` upgrades/rekeys v3 containers and preserves the input chunk size for v3 input; it rejects v5 with a clear message (decrypt with `decrypt-file`, re-encrypt with `encrypt-file --format v5`). All file commands refuse to overwrite an existing output unless `--force` is passed.
 
-### Human Wall v4 / Prism Card
+### Human Wall v5 / v4 and Prism Cards
 
 Use `node cli.js card generate --out <card.html> [--json-out <card.json>] [--label <name>]` to create an offline **Prism Card** (160-bit bearer card code + QR + verification swatches). Treat the card HTML/JSON as an offline secret; stdout never prints the code.
 
-Use `node cli.js encrypt --format v4 --card-code <code>|--card-file <file>` for a single-card Human Wall packet (optional `--passphrase`, KDF flags, `--html-out`). Decrypt single-card v4 packets with the original colors + `--card-code|--card-file` + optional `--passphrase`.
+Use `node cli.js encrypt --format v5 --card-code <code>|--card-file <file> [--passkey-file <passkey.json>]` for a single-card Human Wall 2.0 packet (optional `--passphrase`, KDF flags, `--html-out`). Decrypt single-card v5 packets with the original colors + `--card-code|--card-file` + optional `--passphrase` + optional `--passkey-file`. v4 packets remain decryptable with the v4 flags (no passkey); v4 CLI behavior is unchanged.
 
-Use `node cli.js quorum-encrypt --threshold <k> --participant-file <json> ...` for a k-of-n quorum packet (2–16 participant files: `{label, colors, passphrase, cardCode|cardFile}`). Decrypt with repeated `--credential-file <json>` (`{colors, passphrase, shareIndex, cardCode|cardFile}`); top-level colors may be omitted when credential files supply them. Any k valid human shares recover the content key; fewer fail.
+`passkey.json` is `{credentialId, salt, rpId, prf}`: `credentialId` unpadded base64url (8–1366 chars; decoded 8–1024 bytes), `salt` 32-byte base64, `rpId` hostname, `prf` 32-byte standard base64. It is a secret factor file; the CLI cannot perform WebAuthn, so the PRF must be obtained from the browser/workbench or another WebAuthn tool. `--passkey-file` is rejected for non-v5 `encrypt`; v5 passkey shares may be mixed with non-passkey shares.
 
-v4 packets are single-packet/quorum artifacts: `batch`, `encrypt-file`, `decrypt-file`, `migrate`, and `rotate` reject v4. The Human Wall assumes the offline card is not copied/exfiltrated and that k distinct humans hold the cards; a single human holding k cards can satisfy k-of-n. It is not proof of biology or liveness, and no independent third-party audit exists.
+Use `node cli.js quorum-encrypt --threshold <k> --participant-file <json> ...` for a k-of-n quorum packet (2–16 participant files: `{label, colors, passphrase, cardCode|cardFile}`; v5 adds optional `passkey` inline or `passkeyFile`). v5 is auto-selected when any participant has `passkey`/`passkeyFile`; otherwise v4. Decrypt with repeated `--credential-file <json>` (`{colors, passphrase, shareIndex, cardCode|cardFile}`; v5 adds `passkey` or `passkeyFile`); top-level colors may be omitted when credential files supply them; top-level `--passkey-file` is rejected with `--credential-file`. Any k valid human shares recover the content key; fewer fail. A passkey-required share is needed only if it is among the k shares used.
+
+v4/v5 packets are single-packet/quorum artifacts: `batch`, `migrate`, and `rotate` reject v4/v5; `rotate-file` rejects v5 (v4 has no file format). v5 adds single-share `.pseal` files via `encrypt-file --format v5`; there are no v5 quorum files, v5 migration/rotation, or resumable files. The Human Wall assumes the offline card is not copied/exfiltrated and that k distinct humans hold the cards; a single human holding k cards/passkeys can satisfy k-of-n. v5 passkeys are optional per share, origin-bound in browsers, may be synced across devices by the platform, and provide user verification but no liveness/attestation/trust policy. A local agent can invoke WebAuthn and obtain user approval; a leaked PRF is a reusable factor. There is no independent third-party audit.
 
 ## Operating rules
 
 - Treat the original three colors (and any passphrase) as the real secret. Do not log them unnecessarily.
-- Prefer v3 for every new artifact; do not use `--format v1`/`--format v2` unless the user explicitly needs legacy compatibility.
+- Prefer v3 for ordinary new artifacts; use v5 only when a human-gate ceremony (Prism Card, optional passkey PRF, optional quorum) is intended; v4 remains for compatibility. Do not use `--format v1`/`--format v2` unless the user explicitly needs legacy compatibility.
 - When the user provides large multiline content, prefer `--text-file`, `--input-file`, or `--stdin` over long inline arguments.
 - When the user wants reusable artifacts, write them to explicit paths instead of leaving them only on stdout.
 - Argon2id defaults: m=19,456 KiB, t=2, p=1; bounds m 19,456–262,144 KiB, t 2–10, p 1–4. PBKDF2 fallback: 600,000–2,000,000 iterations. `--iterations` is `t` for Argon2id and the iteration count for PBKDF2; pass `--kdf pbkdf2` when using PBKDF2 numbers.
@@ -77,16 +79,17 @@ v4 packets are single-packet/quorum artifacts: `batch`, `encrypt-file`, `decrypt
 - Avoid passing secrets as command-line arguments when shell history/process lists are a concern; prefer `--passphrase-file` (single trailing newline stripped) or the `PRISMSEAL_*PASSPHRASE` environment variables. Streaming file outputs use temp files and clean them up on failure.
 - When the user asks to change cryptography behavior, edit `shared/tri-color-core.js` first. The web UI, CLI, and this skill must keep using the same implementation.
 - When the user asks how the skill works, explain that the skill is a CLI interface layered on top of the same shared core as the browser app.
-- For v4 Human Wall tasks, never log or echo Prism Card codes, card JSON/HTML contents, participant/credential files, or share secrets; treat cards as offline bearer credentials. Prefer `--card-file` over inline `--card-code` where shell history/process lists matter.
+- For v4/v5 Human Wall tasks, never log or echo Prism Card codes, card JSON/HTML contents, passkey JSON/PRF outputs, participant/credential files, or share secrets; treat cards and passkey/PRF files as offline secrets. Prefer `--card-file`/`--passkey-file` over inline secrets where shell history/process lists matter. v5 passkey JSON files and pasted PRFs are factors; never embed them in packets, export pages, chat, or logs.
+- v5 browser flow requirements: WebAuthn PRF extension, user gesture, user verification (`userVerification: "required"`), RP ID equal to the origin hostname; `127.0.0.1` fails WebAuthn RP ID validation (use `localhost` or HTTPS); non-PRF authenticators fail clearly. Exported v5 pages cannot call WebAuthn and accept a pasted 32-byte base64 PRF for passkey shares. Synced passkeys may replicate; no liveness/attestation/trust policy, no independent audit.
 
 ## Output expectations
 
-- `encrypt` prints a single v3 packet JSON object to stdout.
+- `encrypt` prints a single v3 packet JSON object to stdout by default (v4/v5 packet JSON when `--format v4|v5`).
 - `batch` prints a v3 batch envelope JSON object to stdout.
-- `decrypt` prints a JSON object containing decrypted `results`, `version`, `legacy`, and `formatted` text.
+- `decrypt` prints a JSON object containing decrypted `results`, `version`, `legacy`, and `formatted` text (v4/v5 supported with the appropriate card/passkey/credential flags).
 - `migrate` / `rotate` print the resulting v3 packet/envelope JSON (or an array when split) to stdout.
 - `encrypt-file` / `decrypt-file` / `rotate-file` print JSON summary objects to stdout (never binary file content).
 
 Use the stdout JSON directly when the user wants immediate results in-chat. Use file outputs when the user wants artifacts that can be stored, shared, or reused.
 
-Multi-part `migrate`/`rotate` outputs are JSON arrays of signed envelope parts (CLI also writes `.part-N` files). Those arrays can be passed back to `decrypt`, `migrate`, or `rotate`; avoid splitting them into bare packet arrays.
+Multi-part `migrate`/`rotate` outputs are JSON arrays of signed envelope parts (CLI also writes `.part-N` files). Those arrays can be passed back to `decrypt`, `migrate`, or `rotate`; avoid splitting them into bare packet arrays. v4/v5 packets are not accepted by batch/migrate/rotate; v5 files are not accepted by `rotate-file`.

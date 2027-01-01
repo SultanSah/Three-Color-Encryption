@@ -1,7 +1,7 @@
 {
   "name": "three-color-encryption",
-  "version": "4.0.0",
-  "description": "PrismSeal: a tri-color, order-free cipher workbench with a Human Wall mode, offline Prism Cards, k-of-n human quorum, Argon2id, streaming files, and verifiable releases.",
+  "version": "5.0.0",
+  "description": "PrismSeal: a tri-color, order-free cipher workbench with Human Wall 2.0 (offline Prism Cards + optional WebAuthn passkey PRF), k-of-n human quorum, streaming human-gate files, Argon2id, and verifiable releases.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -20,7 +20,7 @@
     "cli": "node cli.js",
     "dev": "node scripts/serve.mjs",
     "preview": "node scripts/serve.mjs",
-    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs tests/v3.test.mjs tests/v4.test.mjs tests/release.test.mjs",
+    "test": "node --test tests/core.test.mjs tests/export-page.test.mjs tests/zip.test.mjs tests/cli.test.mjs tests/v3.test.mjs tests/v4.test.mjs tests/v5.test.mjs tests/release.test.mjs",
     "validate": "node scripts/validate.mjs",
     "smoke:browser": "node scripts/smoke-browser.mjs",
     "build": "node scripts/build-pages.mjs",
@@ -40,6 +40,9 @@
     "key-rotation",
     "human-gate",
     "prism-card",
+    "webauthn",
+    "passkey",
+    "passkey-prf",
     "quorum-encryption",
     "file-encryption",
     "privacy",

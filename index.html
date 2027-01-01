@@ -6,17 +6,17 @@
   <title>PrismSeal 三原色密码工作台</title>
   <meta
     name="description"
-    content="利用三组原始颜色代码构造顺序无关的颜色密钥：v3 默认以 Argon2id 与可选口令生成密文包、独立页面、批量 ZIP、分块流式加密文件并支持迁移/轮换；v4 人类气闸以离线 Prism Card 与 k-of-n 人类份额保护单卡与阈值密文包。"
+    content="利用三组原始颜色代码构造顺序无关的颜色密钥：v3 默认以 Argon2id 与可选口令生成密文包、独立页面、批量 ZIP、分块流式加密文件并支持迁移/轮换；v4 人类气闸以离线 Prism Card 与 k-of-n 人类份额保护密文包；v5 Human Wall 2.0 增加可选 WebAuthn passkey PRF 因子与 v5 单份额流式文件。"
   >
   <meta name="theme-color" content="#08121f">
   <meta property="og:title" content="PrismSeal">
-  <meta property="og:description" content="Tri-color, order-free encryption workbench for v3 packets, streaming files, migration and rotation, plus the v4 Human Wall with offline Prism Cards and k-of-n human quorum.">
+  <meta property="og:description" content="Tri-color, order-free encryption workbench for v3 packets, streaming files, migration and rotation, plus the v4/v5 Human Wall with offline Prism Cards, k-of-n human quorum, and optional WebAuthn passkey PRF.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sultansah.github.io/Three-Color-Encryption/">
   <meta property="og:image" content="./assets/social-preview.svg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="PrismSeal">
-  <meta name="twitter:description" content="Tri-color, order-free v3 encryption workbench with streaming .pseal files and rotation, plus v4 Human Wall Prism Cards and k-of-n quorum.">
+  <meta name="twitter:description" content="Tri-color, order-free v3 encryption workbench with streaming .pseal files and rotation, plus v4/v5 Human Wall Prism Cards, k-of-n quorum, and WebAuthn passkey PRF.">
   <meta name="twitter:image" content="./assets/social-preview.svg">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -37,8 +37,8 @@
         </div>
       </div>
       <div class="topbar-note">
-        <span>v3 Suite + v4 Human Wall</span>
-        <span>Prism Card · k-of-n Quorum</span>
+        <span>v3 Suite + v4/v5 Human Wall</span>
+        <span>Prism Card · Passkey PRF</span>
         <span>Argon2id + PBKDF2</span>
         <span>Streaming &amp; Rotate</span>
       </div>
@@ -52,7 +52,8 @@
           PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架，默认经 Argon2id（19 MiB · 2 次迭代）
           派生为 AES-GCM 256 位密钥，并可叠加一道可选口令作为第四因子。v3 继续承担普通单条、批量、
           1 MiB 分块流式文件与迁移/轮换；v4 人类气闸在密文包之上再绑定一张离线 Prism Card 与多份人类份额
-          （单卡 1-of-1 或 k-of-n 阈值）。PBKDF2-SHA256（600,000 次迭代）仅作显式的兼容回退。
+          （单卡 1-of-1 或 k-of-n 阈值）；v5 Human Wall 2.0 在单卡之上再叠加可选的 WebAuthn passkey PRF
+          用户验证因子，并提供 v5 单份额流式文件。PBKDF2-SHA256（600,000 次迭代）仅作显式的兼容回退。
         </p>
         <div class="flow-grid">
           <div class="flow-card">
@@ -78,6 +79,14 @@
           <div class="flow-card">
             <strong>k-of-n 人类阈值</strong>
             <span>2–16 位参与者，任意 k 份人类份额（三色 + 可选口令 + 卡片）齐备才能解除气闸。</span>
+          </div>
+          <div class="flow-card">
+            <strong>v5 Passkey PRF</strong>
+            <span>WebAuthn 用户验证释放 32 字节 PRF，与 Prism Card、三色、口令共同绑定；凭据与来源域名绑定。</span>
+          </div>
+          <div class="flow-card">
+            <strong>v5 流式文件</strong>
+            <span>PRISMSEALFILEv5 单份额分块容器：Prism Card 必选、Passkey PRF 可选，v3 仍为默认。</span>
           </div>
         </div>
       </article>
@@ -121,7 +130,8 @@
           当前颜色组与可选口令作用于单条、批量、文件、解密和迁移/轮换。v3 默认使用 Argon2id
           （19 MiB 内存、2 次迭代、并行度 1）派生 AES-GCM 256 位密钥；口令是可选第四因子，留空则只依赖三色。
           v4 人类气闸把当前三色、可选口令、KDF 与一张离线 Prism Card 共同绑定；阈值加密中每位参与者使用自己的
-          三色、口令与卡片代码。普通单条、批量、文件与迁移/轮换仍默认使用 v3。
+          三色、口令与卡片代码。v5 人类气闸 2.0 在同一张 Prism Card 之上再叠加可选的 WebAuthn passkey PRF
+          因子（单条与文件面板可勾选），普通单条、批量、文件与迁移/轮换仍默认使用 v3。
           Argon2id 不可用或需要兼容时，可显式回退到 PBKDF2-SHA256 600,000 次迭代——它更通用，但抗 GPU
           暴力破解能力弱于 Argon2id。解密时颜色集合一致即可（顺序无关）；v1/v2 旧包仍可解密，并可在「迁移 / 轮换」中升级为 v3。
         </p>
@@ -204,8 +214,9 @@
             <h2>发布版控制台</h2>
             <p class="panel-copy">
               单条、批量、解密、文件、迁移/轮换与人类气闸六种工作流共用同一套三色密钥、可选共享口令与 KDF 选择。
-              v3 输出支持 JSON、独立 HTML 页面、批量 ZIP 与分块流式 .pseal 文件；v4 人类气闸支持单卡与 k-of-n 阈值密文包
-              及带份额输入行的独立 HTML 页面。v4 不支持批量、文件与迁移/轮换；v1/v2 旧包仍可解密并升级为 v3。
+               v3 输出支持 JSON、独立 HTML 页面、批量 ZIP 与分块流式 .pseal 文件；v4 人类气闸支持单卡与 k-of-n 阈值密文包
+              及带份额输入行的独立 HTML 页面；v5 Human Wall 2.0 在单卡上叠加可选 WebAuthn passkey PRF，并支持 v5 单份额
+              流式 .pseal 文件与独立页面（PRF 输出需在匹配来源手动提供）。v4/v5 不支持批量与迁移/轮换；v1/v2 旧包仍可解密并升级为 v3。
             </p>
           </div>
           <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
@@ -231,15 +242,30 @@
               </div>
               <label class="check-row" for="singleHumanGate">
                 <input id="singleHumanGate" type="checkbox">
-                <span>v4 人类气闸（需已载入 Prism Card）</span>
+                <span>人类气闸（v4 Prism Card / v5 Passkey PRF；需已载入 Prism Card）</span>
               </label>
               <p class="field-note single-human-note">
                 不勾选时默认输出 v3 密文包。勾选后使用当前三色、共享口令、KDF 与「人类气闸」中已载入的离线 Prism Card
-                生成 1-of-1 v4 密文包；未载入卡片会直接报错。
+                生成 1-of-1 v4 密文包；未载入卡片会直接报错。勾选下方 Passkey PRF 后改为生成 v5 密文包。
               </p>
+              <div class="passkey-gate-fields hidden" id="singlePasskeyFields">
+                <label class="check-row" for="singlePasskeyGate">
+                  <input id="singlePasskeyGate" type="checkbox" disabled>
+                  <span>v5 Passkey PRF 用户验证（WebAuthn PRF；需同时持有 Prism Card 与验证器）</span>
+                </label>
+                <p class="field-note passkey-note">
+                  勾选后输出 v5 密文包（gate schema <code>prism-seal-human-gate/v2</code>）：除当前三色、共享口令与
+                  Prism Card 外，还绑定一道 WebAuthn passkey PRF 因子。点击生成时会调用浏览器 WebAuthn（create + get），
+                  由验证器完成用户验证后释放 32 字节 PRF。该 passkey 与当前来源域名绑定（RP ID = 页面域名，例如
+                  <code>localhost</code>）：换域名、换浏览器或换验证器都无法复现，需使用同一来源与同一 passkey。
+                </p>
+              </div>
               <div class="button-row">
                 <button type="button" class="primary-button" id="singleEncryptBtn">生成 v3 密文包</button>
                 <button type="button" class="secondary-button" id="singleDownloadPageBtn">导出独立页面</button>
+              </div>
+              <div class="button-row single hidden" id="singlePasskeyActions">
+                <button type="button" class="secondary-button" id="v5PasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
               </div>
               <div class="button-row compact">
                 <button type="button" class="ghost-button" id="singleCopyPacketBtn">复制密文包</button>
@@ -249,10 +275,11 @@
             <div>
               <div class="field">
                 <label for="singlePacketOutput">单条密文包 JSON</label>
-                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条 v3 或 v4 密文包。"></textarea>
+                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条 v3、v4 或 v5 密文包。"></textarea>
               </div>
               <div class="status-box" id="singleStatus" aria-live="polite">
                 尚未生成单条密文包。默认使用 v3 + Argon2id；共享口令留空时仅依赖三色密钥。勾选 v4 人类气闸后需要已载入的 Prism Card。
+                勾选 v5 Passkey PRF 后会通过 WebAuthn 创建并从验证器取得 32 字节 PRF；下载的 Passkey JSON 包含 PRF 秘密，仅供离线 CLI 互操作。
               </div>
             </div>
           </div>
@@ -319,7 +346,7 @@
                 <label for="decryptInput">待解密数据</label>
                 <textarea
                   id="decryptInput"
-                  placeholder="支持 v1/v2/v3 单条密文包、批量容器、v4 单卡密文包（需在「人类气闸」中载入对应 Prism Card），或导出 HTML 源码。带口令的 v3/v4 数据请填写左侧共享口令；v4 多人类阈值包会自动转交「人类气闸」的阈值解密区。"
+                  placeholder="支持 v1/v2/v3 单条密文包、批量容器、v4/v5 单卡密文包（需在「人类气闸」中载入对应 Prism Card），或导出 HTML 源码。带口令的 v3/v4/v5 数据请填写左侧共享口令；v5 Passkey 密文包请点击「使用 Passkey 验证并解密」；v4 多人类阈值包会自动转交「人类气闸」的阈值解密区。"
                 ></textarea>
               </div>
               <div class="field">
@@ -330,6 +357,10 @@
                 <button type="button" class="primary-button" id="decryptBtn">执行解密</button>
                 <button type="button" class="secondary-button" id="loadLatestBtn">载入最近输出</button>
               </div>
+              <div class="button-row single hidden" id="passkeyDecryptRow">
+                <button type="button" class="secondary-button" id="passkeyDecryptBtn">使用 Passkey 验证并解密</button>
+              </div>
+              <p class="field-note passkey-note hidden" id="passkeyDecryptNote" aria-live="polite"></p>
               <div class="button-row compact">
                 <button type="button" class="ghost-button" id="loadLatestSingleBtn">载入最近单条</button>
                 <button type="button" class="ghost-button" id="loadLatestBatchBtn">载入最近批量</button>
@@ -338,7 +369,9 @@
             </div>
             <div>
               <div class="status-box" id="decryptStatus" aria-live="polite">
-                尚未解密。v1/v2/v3/v4 密文都按自身记录的算法与 KDF 解密；v4 单卡密文包还需要当前生效的 Prism Card。若三色集合、口令或卡片不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
+                尚未解密。v1/v2/v3/v4/v5 密文都按自身记录的算法与 KDF 解密；v4/v5 单卡密文包还需要当前生效的 Prism Card，
+                v5 Passkey 密文包还需要点击「使用 Passkey 验证并解密」触发 WebAuthn 用户验证。v5 多人类阈值包请在 CLI（--credential-file）或导出 v5 HTML 页面中解密。
+                若三色集合、口令、卡片或 passkey 不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
               </div>
               <div class="output-box hidden" id="decryptOutput"></div>
             </div>
@@ -352,11 +385,28 @@
                 <label for="filePlainInput">选择要加密的文件（v3 最大 16 GiB · 受浏览器内存限制；v2 旧容器 64 MiB）</label>
                 <input id="filePlainInput" type="file">
               </div>
+              <label class="check-row" for="fileHumanGate">
+                <input id="fileHumanGate" type="checkbox">
+                <span>v5 人类气闸（使用当前 Prism Card）</span>
+              </label>
+              <label class="check-row is-disabled" for="filePasskeyGate" id="filePasskeyRow">
+                <input id="filePasskeyGate" type="checkbox" disabled>
+                <span>Passkey PRF 用户验证（WebAuthn PRF；需先勾选 v5 人类气闸）</span>
+              </label>
+              <p class="field-note file-human-note">
+                不勾选 v5 人类气闸时，文件加解密继续使用 v3 流式容器（<code>PRISMSEALFILEv3</code>）。勾选后输出 v5 单份额
+                流式容器（<code>PRISMSEALFILEv5</code>，需当前生效的 Prism Card）；再勾选 Passkey PRF 会在写入时创建新的
+                passkey 并叠加 WebAuthn 用户验证因子。v5 文件只支持单份额，不支持 k-of-n 阈值；解密 v5 文件时会按文件头中的
+                passkey 描述符在当前来源发起验证（换域名/换验证器无法解密）。
+              </p>
               <div class="button-row single">
                 <button type="button" class="primary-button" id="fileEncryptBtn">分块加密并下载 .pseal</button>
               </div>
+              <div class="button-row single hidden" id="filePasskeyActions">
+                <button type="button" class="secondary-button" id="filePasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
+              </div>
               <div class="field">
-                <label for="fileCipherInput">选择 .pseal 文件解密（v3 流式；v2 旧容器 ≤ 64 MiB）</label>
+                <label for="fileCipherInput">选择 .pseal 文件解密（v3 / v5 流式；v2 旧容器 ≤ 64 MiB）</label>
                 <input id="fileCipherInput" type="file" accept=".pseal,application/octet-stream">
               </div>
               <div class="button-row single">
@@ -367,10 +417,10 @@
               <div class="status-box" id="fileStatus" aria-live="polite">
                 尚未选择文件。v3 .pseal 以 1 MiB 分块流式加解密（16 GiB 上限，浏览器仍需在内存中组装下载 Blob）；
                 文件名、MIME 类型、标题与内容均加密。v2 旧容器走内存路径（≤ 64 MiB），v1/v2 包可在「迁移 / 轮换」升级。
-                文件模式固定使用 v3 流式容器，不支持 v4 人类气闸。
+                勾选 v5 人类气闸后改用 v5 单份额流式容器（Prism Card 必选，Passkey PRF 可选）；v4 阈值份额不适用于文件模式。
               </div>
               <div class="mono-box">
-                File format: PRISMSEALFILEv3 · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB)
+                File format: PRISMSEALFILEv3 (default) / PRISMSEALFILEv5 (Prism Card + optional WebAuthn passkey PRF) · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB)
               </div>
             </div>
           </div>
@@ -474,17 +524,20 @@
 
         <section class="mode-panel" data-panel="human">
           <div class="human-intro">
-            <p class="eyebrow">v4 Human Wall / 人类气闸</p>
-            <h3>Prism Card 离线卡 · 单卡与 k-of-n 人类阈值</h3>
+            <p class="eyebrow">v4/v5 Human Wall / 人类气闸</p>
+            <h3>Prism Card 离线卡 · Passkey PRF · k-of-n 人类阈值</h3>
             <p>
               v4 人类气闸把离线 <strong>Prism Card</strong> 作为额外的人类持有因子：单卡模式需要当前三色、可选口令、KDF
               与已载入的卡片代码；多人类阈值（k-of-n）模式把内容密钥拆成 n 份，任何 k 份人类份额（各自的三色、口令与卡片）
-              齐备才能恢复。普通单条、批量、流式文件与迁移/轮换仍默认使用 v3，不受此处影响。
+              齐备才能恢复。v5 Human Wall 2.0 在单卡之上再叠加可选的 <strong>WebAuthn passkey PRF</strong> 因子：在「单条加密」
+              勾选 Passkey PRF 输出 v5 密文包，在「文件加解密」勾选 v5 人类气闸（可叠加 Passkey PRF）输出 v5 单份额流式文件。
+              普通单条、批量、文件与迁移/轮换未勾选人类气闸时仍默认使用 v3，不受此处影响。
             </p>
             <p>
               卡片代码与二维码是离线秘密，只在当前页面的内存中处理，不会写入 localStorage，也不会上传到任何服务器；
               刷新或关闭页面后需要重新生成、粘贴或导入卡片。浏览器气闸提高的是“必须同时持有实体卡片与多份人类份额”的成本，
-              并不是“AI 永远无法破解”的绝对保证：请仍使用强三色密钥、独立口令与安全的离线保管。
+              并不是“AI 永远无法破解”的绝对保证。Passkey PRF 因子通过 WebAuthn 用户验证释放 32 字节 PRF，凭据与来源域名绑定，
+              不写入 localStorage 或密文包；请仍使用强三色密钥、独立口令与安全的离线保管。
             </p>
           </div>
 
@@ -560,6 +613,7 @@
               </div>
               <div class="status-box" id="cardStatus" aria-live="polite">
                 尚未生成或导入 Prism Card。卡片只保存在当前页面内存中（不写入 localStorage）；请先生成或导入，然后在「单条加密」中勾选 v4 人类气闸，或在下方进行阈值加密。
+                v5 Passkey 密文包与 v5 流式文件同样需要这里生效的 Prism Card。
               </div>
             </article>
 
@@ -612,6 +666,7 @@
             <p class="field-note">
               粘贴 v4 多人类阈值密文包 JSON 或导出 HTML 源码，或导入文件。解析后会按份额渲染输入行；至少填写 k 份完整份额
               （三个颜色必填，其余按份额提示填写口令与卡片代码）。单卡 v4 密文包请在「解密验证」面板用当前 Prism Card 解密。
+              v5 多人类阈值包（含 Passkey 份额）目前请在 CLI 用 <code>--credential-file</code> 或导出 v5 HTML 页面手动填写 PRF 输出解密。
             </p>
             <div class="content-grid human-decrypt-grid">
               <div>
@@ -647,8 +702,10 @@
           </article>
 
           <p class="batch-hint human-scope-note">
-            <strong>范围说明：</strong>v4 仅支持单卡（1-of-1）与 k-of-n 阈值两种密文包及其独立 HTML 页面；批量处理、文件加解密与迁移/轮换继续使用 v3，
-            v4 密文包不能进入批量容器，也不受迁移/轮换支持（请先用人类份额解密，再重新生成 v4 密文包）。独立页面中的份额输入只在浏览器本地处理，
+            <strong>范围说明：</strong>v4 支持单卡（1-of-1）与 k-of-n 阈值两种密文包及其独立 HTML 页面；v5 支持单卡（可叠加 Passkey PRF）密文包、
+            v5 单份额流式文件与对应的独立 HTML 页面。批量处理与迁移/轮换继续使用 v3，v4/v5 密文包不能进入批量容器，也不受迁移/轮换支持
+            （请先解密，再重新生成）。v5 多人类阈值包目前通过 CLI（quorum-encrypt）或 core API 创建，通过 CLI、core API 或导出 v5 HTML 页面解密：
+            导出页面无法直接调用 WebAuthn（passkey 与来源绑定），需在匹配来源取得 PRF 输出后手动粘贴。独立页面中的份额输入只在浏览器本地处理，
             页面本身不包含 Prism Card 代码、口令或明文。
           </p>
         </section>
