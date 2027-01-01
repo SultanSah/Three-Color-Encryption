@@ -12,11 +12,12 @@ const cliPath = path.join(rootDir, "cli.js");
 const colors = ["#FF0033", "#00C853", "#2979FF"];
 const colorArgs = ["--color", colors[0], "--color", colors[1], "--color", colors[2]];
 
-function runCli(args) {
+function runCli(args, options = {}) {
   return spawnSync(process.execPath, [cliPath, ...args], {
     cwd: rootDir,
     encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024
+    maxBuffer: 32 * 1024 * 1024,
+    ...options
   });
 }
 
@@ -343,4 +344,77 @@ test("CLI rejects unknown options and options missing values", () => {
   const booleanValue = runCli(["encrypt", ...colorArgs, "--text", "x", "--force=maybe"]);
   assert.notEqual(booleanValue.status, 0);
   assert.match(booleanValue.stderr, /does not take a value/);
+});
+
+test("CLI stdin preserves UTF-8 characters crossing pipe chunk boundaries", () => {
+  const plaintext = "a".repeat(65535) + "你END";
+  const encrypted = runCli([
+    "encrypt", ...colorArgs,
+    "--title", "Stdin UTF8",
+    "--stdin"
+  ], { input: plaintext });
+  assert.equal(encrypted.status, 0, encrypted.stderr);
+  assert.equal(JSON.parse(encrypted.stdout).version, "tri-color-cipher/v2");
+
+  const decrypted = runCli([
+    "decrypt", ...colorArgs,
+    "--stdin"
+  ], { input: encrypted.stdout });
+  assert.equal(decrypted.status, 0, decrypted.stderr);
+  assert.equal(JSON.parse(decrypted.stdout).results[0].content, plaintext);
+});
+
+test("CLI batch refuses to overwrite existing outputs without --force", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-batch-force-"));
+  try {
+    const batchPath = path.join(temp, "batch.json");
+    const pagesDir = path.join(temp, "pages");
+    const zipPath = path.join(temp, "batch.zip");
+    const first = runCli([
+      "batch", ...colorArgs,
+      "--prefix", "Overwrite Guard",
+      "--text", "One | alpha\nTwo | beta",
+      "--out", batchPath,
+      "--pages-dir", pagesDir,
+      "--zip-out", zipPath
+    ]);
+    assert.equal(first.status, 0, first.stderr);
+    const firstBatch = fs.readFileSync(batchPath, "utf8");
+
+    const existingOut = runCli([
+      "batch", ...colorArgs,
+      "--text", "One | changed",
+      "--out", batchPath
+    ]);
+    assert.notEqual(existingOut.status, 0);
+    assert.match(existingOut.stderr, /already exists/);
+    assert.equal(fs.readFileSync(batchPath, "utf8"), firstBatch);
+
+    const pageFile = path.join(pagesDir, "Overwrite-Guard", "01-One.html");
+    assert.equal(fs.existsSync(pageFile), true);
+    fs.writeFileSync(pageFile, "OLD-MARKER", "utf8");
+    const existingPages = runCli([
+      "batch", ...colorArgs,
+      "--prefix", "Overwrite Guard",
+      "--text", "One | alpha",
+      "--pages-dir", pagesDir
+    ]);
+    assert.notEqual(existingPages.status, 0);
+    assert.match(existingPages.stderr, /already exists/);
+    assert.equal(fs.readFileSync(pageFile, "utf8"), "OLD-MARKER");
+
+    const forced = runCli([
+      "batch", ...colorArgs,
+      "--prefix", "Overwrite Guard",
+      "--text", "One | alpha\nTwo | beta",
+      "--out", batchPath,
+      "--pages-dir", pagesDir,
+      "--zip-out", zipPath,
+      "--force"
+    ]);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.notEqual(fs.readFileSync(pageFile, "utf8"), "OLD-MARKER");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

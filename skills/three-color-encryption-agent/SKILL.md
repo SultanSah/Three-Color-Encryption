@@ -58,6 +58,8 @@ Use `node cli.js encrypt-file` / `decrypt-file` for binary files up to 64 MiB. O
 - When the user provides large multiline content, prefer `--text-file`, `--input-file`, or `--stdin` over long inline arguments.
 - When the user wants reusable artifacts, write them to explicit paths instead of leaving them only on stdout.
 - `--iterations` only applies to v2 and must be 600000–2000000.
+- All output-writing commands need `--force` to overwrite existing files.
+- v2 batches are limited to 50 items / 32,000,000 combined PBKDF2 iterations; bare v2 packet arrays are rejected (legacy v1 arrays only). Legacy batches over 50 items migrate in `.part-N` chunks.
 - When the user asks to change cryptography behavior, edit `shared/tri-color-core.js` first. The web UI, CLI, and this skill must keep using the same implementation.
 - When the user asks how the skill works, explain that the skill is a CLI interface layered on top of the same shared core as the browser app.
 

@@ -27,7 +27,7 @@ Output options:
 
 ### Batch processing
 
-Use batch mode when one tri-color key set should protect multiple messages (up to 50 items and 32,000,000 combined PBKDF2 iterations, including the batch HMAC derivation).
+Use batch mode when one tri-color key set should protect multiple messages (up to 50 items and 32,000,000 combined PBKDF2 iterations, including the batch HMAC derivation). Legacy v1 batches retain separate 200-item / 50,000,000-iteration compatibility limits.
 
 Each non-empty line becomes one encrypted packet.
 
@@ -50,6 +50,7 @@ The decrypt panel accepts:
 - a v2 or legacy v1 single packet JSON object
 - a v2 or legacy v1 batch envelope JSON object
 - an exported HTML page file
+- legacy v1 packet arrays (bare v2 packet arrays are rejected to prevent batch-MAC bypass)
 - legacy items show a migration reminder
 
 Re-enter the original three colors and PrismSeal attempts decryption.
@@ -123,6 +124,7 @@ node cli.js migrate --color "#FF0033" --color "#00C853" --color "#2979FF" \
 - `--prefix <title>` overrides the batch title.
 - Existing outputs are not overwritten unless `--force` is passed.
 - v2 input is verified and reused unless `--force` is passed.
+- Legacy v1 batches over 50 items are split into multiple v2 envelope parts; `--out` / `--zip-out` file outputs use `.part-1`, `.part-2`, … suffixes and stdout becomes a JSON array of envelopes.
 
 ### Encrypt and decrypt files
 
@@ -172,3 +174,5 @@ The page does not include the original colors. For v1 exports a visible warning 
 - Source import limit: 100 MiB; text packet ciphertext limit: 64 MiB.
 - `.pseal` file limit: 64 MiB; metadata/header limit: 16 KiB.
 - Decryption failures use one generic message for wrong colors and tampered packets.
+- All commands that write files refuse to overwrite existing outputs unless `--force` is supplied.
+- Bare JSON arrays are accepted only for legacy v1 packets; v2 packets require a signed batch envelope with `batchMac`.

@@ -180,9 +180,9 @@ test("batch v2 envelopes round-trip and reject structure tampering", async () =>
     () => validateBatchEnvelope({ ...envelope, packets: [envelope.packets[0], { ...envelope.packets[1], title: "tampered" }] }),
     Error
   );
-  await assert.rejects(
-    decryptCollection([{ ...envelope.packets[0], title: "tampered" }], COLORS),
-    /Decryption failed/
+  assert.throws(
+    () => resolvePacketCollection([{ ...envelope.packets[0], title: "tampered" }]),
+    /v2 packet arrays are not accepted/
   );
   await assert.rejects(
     decryptCollection({ ...envelope, batchTitle: "Tampered title" }, COLORS),
@@ -225,6 +225,35 @@ test("legacy batch envelopes can be validated, decrypted, and migrated", async (
   assert.deepEqual(decrypted.results.map((item) => item.content), ["alpha", "beta"]);
 });
 
+test("legacy v1 batches keep 200-item compatibility and split when migrating", async () => {
+  const v1 = await encryptPacket("repeat legacy", "Repeat", COLORS, { version: "v1" });
+  const legacyEnvelope = await buildBatchEnvelope(
+    Array.from({ length: 51 }, () => ({ ...v1 })),
+    "Legacy 51",
+    COLORS
+  );
+  assert.equal(legacyEnvelope.version, TRI_COLOR_BATCH_VERSION_V1);
+  assert.equal(legacyEnvelope.itemCount, 51);
+  assert.equal(validateBatchEnvelope(legacyEnvelope).itemCount, 51);
+
+  const migrated = await migrateCollection(legacyEnvelope, COLORS);
+  assert.equal(migrated.kind, "batch");
+  assert.equal(migrated.migrated, true);
+  assert.equal(migrated.reencrypted, true);
+  assert.equal(migrated.parts, 2);
+  assert.equal(migrated.envelopes.length, 2);
+  assert.equal(migrated.envelopes[0].itemCount, 50);
+  assert.equal(migrated.envelopes[1].itemCount, 1);
+  assert.equal(migrated.envelopes[0].packets[0].version, TRI_COLOR_PACKET_VERSION);
+  assert.equal(migrated.envelopes[1].packets[0].version, TRI_COLOR_PACKET_VERSION);
+  assert.match(migrated.envelopes[0].batchTitle, /Part 1/);
+  assert.match(migrated.envelopes[1].batchTitle, /Part 2/);
+
+  assert.equal(await decryptPacket(migrated.envelopes[0].packets[0], COLORS), "repeat legacy");
+  const second = await decryptCollection(migrated.envelopes[1], shuffledColors());
+  assert.equal(second.results[0].content, "repeat legacy");
+});
+
 test("migrate converts single v1 packets and reuses v2 without force", async () => {
   const v1 = await encryptPacket("legacy single", "Legacy Single", COLORS, { version: "v1" });
   const migrated = await migrateCollection(v1, COLORS);
@@ -250,7 +279,9 @@ test("decrypt source parsing handles JSON, arrays, and HTML embedding", async ()
   const html = `<!doctype html><script id="tri-color-packet" type="application/json">${JSON.stringify(packet)}</script>`;
   assert.deepEqual(parseDecryptSource(html), packet);
   assert.equal(resolvePacketCollection(packet).kind, "single");
-  assert.equal(resolvePacketCollection([packet]).kind, "batch");
+  assert.throws(() => resolvePacketCollection([packet]), /v2 packet arrays are not accepted/);
+  const legacy = await encryptPacket("legacy array", "Legacy Array", COLORS, { version: "v1" });
+  assert.equal(resolvePacketCollection([legacy]).kind, "batch");
   assert.throws(() => parseDecryptSource("not json"), /Invalid packet JSON/);
   assert.throws(() => resolvePacketCollection({ version: "bad" }), /Unsupported decrypt input/);
   assert.throws(() => parseDecryptSource(" ".repeat(10)), /Provide packet JSON/);
@@ -350,7 +381,11 @@ test("source import limit can hold the base64 form of a maximum-size packet", ()
 test("batch item count and combined KDF work are bounded before decryption", async () => {
   const packet = await encryptPacket("budget", "Budget", COLORS);
   const tooMany = Array.from({ length: MAX_BATCH_ITEMS + 1 }, () => ({ ...packet }));
-  assert.throws(() => resolvePacketCollection(tooMany), /between 1 and 50/);
+  await assert.rejects(buildBatchEnvelope(tooMany, "Too many", COLORS), /item limit of 50/);
+  assert.throws(
+    () => resolvePacketCollection(Array.from({ length: 201 }, () => packet)),
+    /Legacy batch arrays must contain between 1 and 200/
+  );
 
   const envelope = await encryptBatchText("x | y", "Budget Batch", COLORS);
   const heavyEnvelope = {

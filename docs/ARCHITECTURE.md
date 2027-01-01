@@ -100,7 +100,7 @@ v1 packets use the original `TriColorCipher:v1` password material, 210,000 itera
 
 ### Batch envelopes
 
-Each batch item is an independent packet (own salt/IV/ciphertext). v2 envelopes contain `batchId` derived from packet IDs plus a color-derived HMAC-SHA256 (`batchSalt` + `batchMac`) authenticating title, timestamp, count, ordered packet IDs, and batchId; v1 envelopes retain their legacy fingerprint/mixed color fields. Batch size is limited to 50 items and a combined PBKDF2 budget of 32,000,000 iterations. Export entries use sanitized titles and a ZIP writer that sets the UTF-8 filename flag, rejects traversal paths, and guards the 4 GiB format limit.
+Each batch item is an independent packet (own salt/IV/ciphertext). v2 envelopes contain `batchId` derived from packet IDs plus a color-derived HMAC-SHA256 (`batchSalt` + `batchMac`) authenticating title, timestamp, count, ordered packet IDs, and batchId; v1 envelopes retain their legacy fingerprint/mixed color fields and separate compatibility limits (200 items / 50,000,000 iterations). v2 batches are limited to 50 items and a combined PBKDF2 budget of 32,000,000 iterations (including the batch MAC derivation). Bare v2 packet arrays are rejected to prevent MAC bypass; only legacy v1 arrays remain accepted. Export entries use sanitized titles and a ZIP writer that sets the UTF-8 filename flag, rejects traversal paths, and guards the 4 GiB format limit.
 
 ### File containers
 
@@ -108,7 +108,7 @@ Each batch item is an independent packet (own salt/IV/ciphertext). v2 envelopes 
 
 ### Migration
 
-`migrateCollection()` resolves single packets, batches, arrays, and exported HTML pages, decrypts with the original colors, and re-encrypts as v2 with fresh randomness. Already-v2 single artifacts are returned after verification unless forced. Legacy batch envelopes become v2 batch envelopes; titles and batch titles are preserved unless overridden.
+`migrateCollection()` resolves single packets, batches, legacy v1 arrays, and exported HTML pages, decrypts with the original colors, and re-encrypts as v2 with fresh randomness. Already-v2 single artifacts are returned after verification unless forced. Legacy batch envelopes become one or more signed v2 batch envelopes (legacy batches over 50 items are split into parts); titles and batch titles are preserved unless overridden.
 
 ## Why No Backend
 

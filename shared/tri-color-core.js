@@ -18,6 +18,8 @@ export const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
 export const MAX_BATCH_ITEMS = 50;
 export const MAX_BATCH_TOTAL_ITERATIONS = 32000000;
 export const BATCH_MAC_ITERATIONS = PBKDF2_ITERATIONS_V2;
+export const MAX_LEGACY_BATCH_ITEMS = 200;
+export const MAX_LEGACY_BATCH_TOTAL_ITERATIONS = 50000000;
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_FILE_CONTAINER_BYTES = MAX_FILE_BYTES + 64 * 1024;
 export const MAX_FILE_METADATA_BYTES = 16 * 1024;
@@ -532,11 +534,11 @@ async function deriveV2PacketId(saltBytes, ivBytes) {
   return bytesToHex(digest).slice(0, 16);
 }
 
-function assertBatchWorkBudget(packets, extraIterations = 0) {
+function assertBatchWorkBudget(packets, extraIterations = 0, maxTotal = MAX_BATCH_TOTAL_ITERATIONS) {
   const total = packets.reduce((sum, packet) => sum + packet.iterations, 0) + extraIterations;
-  if (!Number.isFinite(total) || total > MAX_BATCH_TOTAL_ITERATIONS) {
+  if (!Number.isFinite(total) || total > maxTotal) {
     throw new Error(
-      "Batch exceeds the combined PBKDF2 work budget of " + MAX_BATCH_TOTAL_ITERATIONS + " iterations."
+      "Batch exceeds the combined PBKDF2 work budget of " + maxTotal + " iterations."
     );
   }
 }
@@ -613,6 +615,9 @@ async function encryptPacketV1(plainText, title, colors) {
   const resolvedPlainText = String(plainText || "");
   if (!resolvedPlainText.trim()) {
     throw new Error("The plaintext content cannot be empty.");
+  }
+  if (TEXT_ENCODER.encode(resolvedPlainText).length > MAX_PACKET_BYTES - 16) {
+    throw new Error("The plaintext exceeds the packet size limit.");
   }
 
   const cryptoApi = getCryptoOrThrow();
@@ -756,18 +761,18 @@ export function validateBatchEnvelope(envelope) {
   requirePlainObject(envelope, "Batch envelope");
 
   if (envelope.version === TRI_COLOR_BATCH_VERSION_V1) {
-    if (!Array.isArray(envelope.packets) || envelope.packets.length === 0 || envelope.packets.length > MAX_BATCH_ITEMS) {
-      throw new Error("Batch envelope packets must be a non-empty array within the item limit.");
+    if (!Array.isArray(envelope.packets) || envelope.packets.length === 0 || envelope.packets.length > MAX_LEGACY_BATCH_ITEMS) {
+      throw new Error("Legacy batch envelope packets must be a non-empty array of at most " + MAX_LEGACY_BATCH_ITEMS + " items.");
     }
     const packets = envelope.packets.map(validatePacket);
     if (!packets.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1)) {
       throw new Error("Legacy batch envelopes may only contain legacy v1 packets.");
     }
-    const itemCount = requireIntegerInRange(envelope.itemCount, "Batch itemCount", 1, MAX_BATCH_ITEMS);
+    const itemCount = requireIntegerInRange(envelope.itemCount, "Batch itemCount", 1, MAX_LEGACY_BATCH_ITEMS);
     if (itemCount !== packets.length) {
       throw new Error("Batch itemCount does not match the packet count.");
     }
-    assertBatchWorkBudget(packets);
+    assertBatchWorkBudget(packets, 0, MAX_LEGACY_BATCH_TOTAL_ITERATIONS);
     return {
       version: envelope.version,
       batchTitle: requireString(envelope.batchTitle, "Batch batchTitle", MAX_LEGACY_TITLE_LENGTH),
@@ -824,9 +829,6 @@ export async function buildBatchEnvelope(packets, prefix, colors) {
   if (!list.length) {
     throw new Error("Batch input cannot be empty.");
   }
-  if (list.length > MAX_BATCH_ITEMS) {
-    throw new Error("Batch input exceeds the item limit of " + MAX_BATCH_ITEMS + ".");
-  }
 
   const normalized = list.map(validatePacket);
   const batchTitle = String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE;
@@ -834,7 +836,10 @@ export async function buildBatchEnvelope(packets, prefix, colors) {
   const createdAt = new Date().toISOString();
 
   if (normalized.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1)) {
-    assertBatchWorkBudget(normalized);
+    if (normalized.length > MAX_LEGACY_BATCH_ITEMS) {
+      throw new Error("Legacy batch exceeds the item limit of " + MAX_LEGACY_BATCH_ITEMS + ".");
+    }
+    assertBatchWorkBudget(normalized, 0, MAX_LEGACY_BATCH_TOTAL_ITERATIONS);
     return {
       version: TRI_COLOR_BATCH_VERSION_V1,
       batchTitle,
@@ -847,6 +852,9 @@ export async function buildBatchEnvelope(packets, prefix, colors) {
   }
 
   if (normalized.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION)) {
+    if (normalized.length > MAX_BATCH_ITEMS) {
+      throw new Error("Batch input exceeds the item limit of " + MAX_BATCH_ITEMS + ".");
+    }
     if (!colors) {
       throw new Error("Colors are required to build a v2 batch envelope.");
     }
@@ -888,13 +896,14 @@ export async function encryptBatchItems(items, prefix, colors, options = {}) {
   if (!normalizedItems.length) {
     throw new Error("Batch input cannot be empty.");
   }
-  if (normalizedItems.length > MAX_BATCH_ITEMS) {
-    throw new Error("Batch input exceeds the item limit of " + MAX_BATCH_ITEMS + ".");
-  }
   if (options.version && options.version !== "v1" && options.version !== "v2") {
     throw new Error("Unsupported encrypt format: " + options.version);
   }
   const format = options.version === "v1" ? "v1" : "v2";
+  const itemLimit = format === "v1" ? MAX_LEGACY_BATCH_ITEMS : MAX_BATCH_ITEMS;
+  if (normalizedItems.length > itemLimit) {
+    throw new Error("Batch input exceeds the item limit of " + itemLimit + ".");
+  }
   const packetIterations = format === "v1"
     ? PBKDF2_ITERATIONS_V1
     : (options.iterations === undefined ? PBKDF2_ITERATIONS_V2 : options.iterations);
@@ -904,9 +913,10 @@ export async function encryptBatchItems(items, prefix, colors, options = {}) {
     requireIntegerInRange(packetIterations, "PBKDF2 iterations", PBKDF2_ITERATIONS_V2, MAX_PBKDF2_ITERATIONS);
   }
   const batchWork = normalizedItems.length * packetIterations + (format === "v2" ? BATCH_MAC_ITERATIONS : 0);
-  if (batchWork > MAX_BATCH_TOTAL_ITERATIONS) {
+  const batchBudget = format === "v1" ? MAX_LEGACY_BATCH_TOTAL_ITERATIONS : MAX_BATCH_TOTAL_ITERATIONS;
+  if (batchWork > batchBudget) {
     throw new Error(
-      "Batch exceeds the combined PBKDF2 work budget of " + MAX_BATCH_TOTAL_ITERATIONS + " iterations."
+      "Batch exceeds the combined PBKDF2 work budget of " + batchBudget + " iterations."
     );
   }
 
@@ -962,11 +972,14 @@ export function parseDecryptSource(rawInput) {
 
 export function resolvePacketCollection(source) {
   if (Array.isArray(source)) {
-    if (source.length === 0 || source.length > MAX_BATCH_ITEMS) {
-      throw new Error("Batch arrays must contain between 1 and " + MAX_BATCH_ITEMS + " packets.");
+    if (source.length === 0 || source.length > MAX_LEGACY_BATCH_ITEMS) {
+      throw new Error("Legacy batch arrays must contain between 1 and " + MAX_LEGACY_BATCH_ITEMS + " packets.");
     }
     const packets = source.map(validatePacket);
-    assertBatchWorkBudget(packets);
+    if (packets.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION)) {
+      throw new Error("v2 packet arrays are not accepted. Use a signed v2 batch envelope with batchMac.");
+    }
+    assertBatchWorkBudget(packets, 0, MAX_LEGACY_BATCH_TOTAL_ITERATIONS);
     return {
       kind: "batch",
       packets
@@ -1077,11 +1090,6 @@ export async function migrateCollection(source, colors, options = {}) {
     !collection.envelope ||
     collection.envelope.version !== TRI_COLOR_BATCH_VERSION ||
     options.prefix !== undefined;
-  if (needsReencrypt && collection.packets.length * iterations + BATCH_MAC_ITERATIONS > MAX_BATCH_TOTAL_ITERATIONS) {
-    throw new Error(
-      "Batch exceeds the combined PBKDF2 work budget of " + MAX_BATCH_TOTAL_ITERATIONS + " iterations."
-    );
-  }
   const migratedPackets = [];
   let reencrypted = false;
 
@@ -1102,15 +1110,41 @@ export async function migrateCollection(source, colors, options = {}) {
   const legacyInput = fromVersion === TRI_COLOR_BATCH_VERSION_V1 ||
     collection.packets.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1);
   const envelope = needsNewEnvelope
-    ? await buildBatchEnvelope(migratedPackets, prefix, colors)
+    ? null
     : collection.envelope;
+  let envelopes = envelope ? [envelope] : [];
+  if (needsNewEnvelope) {
+    const rawPrefix = String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE;
+    requireString(rawPrefix, "Batch title", MAX_PACKET_TITLE_LENGTH);
+    const maxItemsPerPart = Math.max(
+      1,
+      Math.min(
+        MAX_BATCH_ITEMS,
+        Math.floor((MAX_BATCH_TOTAL_ITERATIONS - BATCH_MAC_ITERATIONS) / iterations)
+      )
+    );
+    const parts = Math.ceil(migratedPackets.length / maxItemsPerPart);
+    for (let partIndex = 0; partIndex < parts; partIndex += 1) {
+      const chunk = migratedPackets.slice(
+        partIndex * maxItemsPerPart,
+        (partIndex + 1) * maxItemsPerPart
+      );
+      const suffix = parts > 1 ? " · Part " + (partIndex + 1) : "";
+      const partTitle = suffix
+        ? rawPrefix.slice(0, MAX_PACKET_TITLE_LENGTH - suffix.length) + suffix
+        : rawPrefix;
+      envelopes.push(await buildBatchEnvelope(chunk, partTitle, colors));
+    }
+  }
   return {
     kind: "batch",
     migrated: reencrypted || legacyInput,
     reencrypted,
     envelopeRebuilt: needsNewEnvelope,
     fromVersion,
-    envelope
+    envelope: envelopes[0],
+    envelopes,
+    parts: envelopes.length
   };
 }
 

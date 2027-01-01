@@ -226,7 +226,7 @@ node cli.js encrypt-file --color "#FF0033" --color "#00C853" --color "#2979FF" -
 node cli.js decrypt-file --color "#FF0033" --color "#00C853" --color "#2979FF" --input-file "./secret.pdf.pseal" --out "./secret.restored.pdf"
 ```
 
-File commands accept files up to 64 MiB, refuse to overwrite existing outputs unless `--force` is passed, and encrypt file metadata inside the `.pseal` payload. `--iterations` accepts a v2 value between `600000` and `2000000`. v1 encryption remains available only through `--format v1` for compatibility testing and prints a warning.
+File commands accept files up to 64 MiB and encrypt file metadata inside the `.pseal` payload. All commands that write files refuse to overwrite existing outputs unless `--force` is passed. `--iterations` accepts a v2 value between `600000` and `2000000`. v1 encryption remains available only through `--format v1` for compatibility testing and prints a warning.
 
 ## Build for GitHub Pages
 
@@ -254,7 +254,9 @@ Release Note | Second message
 This third item has no custom title
 ```
 
-Batch input is limited to 50 items and a combined PBKDF2 work budget of 32,000,000 iterations (including the batch HMAC derivation). Each item receives its own random salt, IV, and ciphertext.
+Batch input is limited to 50 items and a combined PBKDF2 work budget of 32,000,000 iterations (including the batch HMAC derivation). Each item receives its own random salt, IV, and ciphertext. Legacy v1 batches retain their own 200-item / 50,000,000-iteration compatibility limits; migrating a legacy batch over 50 items splits it into multiple v2 envelope parts (CLI file outputs use `.part-N` suffixes).
+
+For decrypt/migrate input, bare JSON arrays are accepted only for legacy v1 packets. v2 packets must be supplied inside a signed v2 batch envelope with `batchMac`; bare v2 packet arrays are rejected to prevent MAC bypass.
 
 ## Security Model
 
@@ -275,6 +277,7 @@ Practical limits:
 - The tool does not protect against a compromised endpoint, malicious browser extension, keylogger, or clipboard malware
 - Batch envelopes and public packet metadata (title, timestamps) remain visible; only ciphertext and secrets are protected
 - `.pseal` files have a 64 MiB limit and load the file into memory
+- v2 batch metadata (title, timestamp, count, ordered packet IDs, batchId) is authenticated by a color-derived HMAC; legacy v1 batch metadata remains unprotected
 - There is no key rotation flow, account system, server-side policy, recovery, or escrow
 
 For production-grade usage, add audited key management, stronger passphrases/two-factor approval, release signing, and independent security review.

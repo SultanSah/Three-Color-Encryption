@@ -111,6 +111,7 @@ node cli.js migrate `
 - Use `--prefix` to override the batch title.
 - Existing outputs are not overwritten unless `--force` is supplied.
 - v2 input is verified and reused unless `--force` is supplied.
+- Legacy batches over 50 items are split into multiple v2 envelope parts; file outputs get `.part-N` suffixes and stdout is a JSON array of envelopes.
 
 <a id="file-encryption"></a>
 ## 6. File encryption

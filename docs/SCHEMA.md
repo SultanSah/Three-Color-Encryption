@@ -64,7 +64,7 @@ Readers must inspect `version` before interpreting fields. v2 encryption is the 
 - `version`: `tri-color-cipher-batch/v2`.
 - `batchTitle`: non-empty UTF-8 string, at most 512 characters; shown publicly and used as the export directory name after sanitization.
 - `createdAt`: ISO-8601 timestamp.
-- `itemCount`: integer equal to `packets.length`, from 1 to 50; combined PBKDF2 work (packet iterations + 600,000 for the batch MAC) must not exceed 32,000,000.
+- `itemCount`: integer equal to `packets.length`, from 1 to 50; combined PBKDF2 work (packet iterations + 600,000 for the batch MAC) must not exceed 32,000,000. Legacy v1 batches retain separate compatibility limits: 200 items and 50,000,000 combined iterations.
 - `batchId`: 16 lowercase hex characters derived from packet IDs; display identifier included in the MAC input.
 - `batchSalt`: standard padded base64 decoding to exactly 32 random bytes.
 - `batchMac`: 32-byte HMAC-SHA256 over `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[ordered packetIds]]`. The HMAC key is derived from the colors with domain-separated PBKDF2 (`PrismSeal:v2:batch-mac|...`, 600,000 iterations, `batchSalt`). This authenticates the batch title, timestamp, count, ordered packet list, and batchId; changing, adding, removing, or reordering packets invalidates the MAC.
@@ -100,6 +100,8 @@ The embedded JSON escapes `<`, `>`, `&`, and line separators. The page validates
 ```
 
 Legacy batches use `tri-color-cipher-batch/v1` with `batchTitle`, `createdAt`, `itemCount`, `triFingerprint`, `mixedColor`, and `packets`.
+
+Bare JSON arrays are accepted only for legacy v1 packets (up to 200 items / 50,000,000 iterations). Bare v2 packet arrays are rejected; v2 packets must be supplied inside a signed v2 batch envelope so `batchMac` cannot be bypassed.
 
 **v1 is legacy decrypt-only.** Its `triFingerprint` and `mixedColor` collapse the public key-search space to thousands of candidates in reproduced samples (see [CRYPTOGRAPHY.md](./CRYPTOGRAPHY.md#legacy-v1-weakness)). Do not create new secrets with v1. Re-encrypt with:
 
@@ -157,6 +159,7 @@ raw file bytes
 ## Compatibility and Migration Rules
 
 - Decryption supports v1 single packets, v1 batch envelopes, v2 single packets, v2 batch envelopes, exported pages containing any supported packet, and `.pseal` containers.
+- Legacy batches larger than 50 items remain decryptable but cannot fit in one v2 envelope; migration splits them into multiple v2 envelopes with `· Part N` titles (CLI file output paths get `.part-N` suffixes).
 - Encryption defaults to v2. `--format v1` is explicitly legacy and prints a warning.
 - `migrate` decrypts v1 artifacts with the original colors and re-encrypts them as v2. Already-v2 packets are verified and reused unless `--force` is supplied.
 - Migration preserves titles and batch prefix (unless `--prefix` is provided) and generates fresh salts, IVs, IDs, and timestamps.

@@ -105,7 +105,9 @@ A v2 batch envelope contains:
 
 `batchId` is the first 16 hex characters of `SHA-256("PrismSeal:v2:batch-id|" + packetIds.join("|"))`. It is included in an HMAC-SHA256, so it cannot be changed without detection. The HMAC key is derived from the colors with a domain-separated PBKDF2 invocation (`PrismSeal:v2:batch-mac|...`, 600,000 iterations, random 32-byte `batchSalt`), and `batchMac` signs `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[ordered packetIds]]`. This authenticates the batch title, timestamp, count, membership, and order; adding, removing, or reordering packets invalidates the MAC. Each packet still authenticates its own title and ciphertext.
 
-Batch limits: at most 50 items and a combined PBKDF2 budget of 32,000,000 iterations (packet iterations plus the 600,000-iteration batch MAC derivation). Inputs that exceed the budget are rejected before bulk derivation.
+Batch limits: at most 50 items and a combined PBKDF2 budget of 32,000,000 iterations (packet iterations plus the 600,000-iteration batch MAC derivation). Inputs that exceed the budget are rejected before bulk derivation. Legacy v1 batches retain separate compatibility limits of 200 items / 50,000,000 iterations; they have no HMAC. Bare JSON arrays are accepted only for legacy v1 packets. Bare v2 arrays are rejected because they would bypass `batchMac`; v2 packets must travel inside a signed v2 batch envelope.
+
+Migrating a legacy batch with more than 50 items splits it into multiple v2 envelopes of at most 50 items each (titles gain `· Part N`; CLI file outputs use `.part-N` suffixes). Each part is independently signed and budget-checked.
 
 ## File Containers (`.pseal`)
 

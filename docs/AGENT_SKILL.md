@@ -104,6 +104,8 @@ Optional file outputs:
 - v2 is the only recommended format for new secrets; `--format v1` is legacy compatibility only and prints a warning.
 - `--iterations` only applies to v2 and must be 600000–2000000.
 - Batch input is limited to 50 items and 32,000,000 combined PBKDF2 iterations; files are limited to 64 MiB.
-- `encrypt-file`, `decrypt-file`, and `migrate` require `--force` to overwrite existing output paths.
+- All commands that write files require `--force` to overwrite existing output paths.
+- v2 batch input is limited to 50 items / 32,000,000 combined PBKDF2 iterations; legacy v1 batches keep 200 items / 50,000,000 iterations and migrate in `.part-N` chunks over 50 items.
+- v2 packets must be inside a signed batch envelope; bare v2 packet arrays are rejected. Bare arrays remain accepted only for legacy v1 packets.
 - Never log the three colors or plaintext unnecessarily.
 - When changing cryptography, edit `shared/tri-color-core.js` first, then `cli.js`, `app.js`, docs, and tests.

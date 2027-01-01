@@ -22,7 +22,7 @@
 
 | 级别 | 本轮证据 |
 | --- | --- |
-| A | `npm run validate` / `npm run build` 基线通过；`node --test` 32 项通过；`node scripts/smoke-browser.mjs` 通过；独立 Node 探针输出 |
+| A | `npm run validate` / `npm run build` 基线通过；`node --test` 35 项通过；`node scripts/smoke-browser.mjs` 通过；独立 Node 探针输出 |
 | B | 仓库 README / PROJECT_WHITEPAPER / docs 原始声明（用于对照，不作为安全保证） |
 
 ## 3. 发现清单
@@ -35,7 +35,7 @@
 | F-04 | **Medium** | KDF 迭代与字段校验缺失 | 用 `deriveKey(..., iterations=1)` 自制的 v1 包可被 `decryptPacket` 成功解密；缺失 `salt` 只得到模糊的 WebCrypto 错误 | 严格校验：v1 100,000–2,000,000，v2 600,000–2,000,000；盐/IV/密文长度、base64、标题、日期、颜色、ID 全部校验；统一解密失败消息 |
 | F-05 | **Medium** | ZIP 未设置 UTF-8 文件名标志 | 含中文文件名 `批次/...` 时本地头与中央目录 flags 均为 `0x0000`（bit 11 未置位） | 写入 `0x0800` 标志（本地头与中央目录）；限制条目数量/名称长度/大小；拒绝对路径与 `..` |
 | F-06 | **High（功能）** | 网页端解密全部失败 | 浏览器冒烟测试首次运行报 `Decrypt failed: parseDecryptSource is not defined`；`app.js` 调用了核心函数但未导入 | 补齐导入 `parseDecryptSource`；新增 CDP 浏览器冒烟测试覆盖单条、批量、解密、文件四流程 |
-| F-07 | **Medium** | 无完整自动化测试 | 原 `validate.mjs` 只覆盖少量正向路径；无浏览器测试 | 新增 `tests/`（32 项 `node:test`）；新增 `scripts/smoke-browser.mjs`（零依赖 CDP，真实 Chrome/Edge） |
+| F-07 | **Medium** | 无完整自动化测试 | 原 `validate.mjs` 只覆盖少量正向路径；无浏览器测试 | 新增 `tests/`（35 项 `node:test`）；新增 `scripts/smoke-browser.mjs`（零依赖 CDP，真实 Chrome/Edge） |
 | F-08 | **Roadmap 缺口** | 无 schema 迁移、无文件加密、无截图 | README Roadmap 明列四项未完成 | 新增 `migrate`、`encrypt-file`/`decrypt-file`、`.pseal` 容器、UI 文件模式、`docs/assets` 截图与测试 |
 | F-09 | **Low/Medium** | 批量信封元数据未认证 | v1 `itemCount` 等不被校验；初版 v2 的 `batchTitle/createdAt/batchId` 与成员顺序/增删可被篡改 | v2 批量校验 `itemCount`、版本一致性、`batchId` 格式、包数量上限 50，并新增颜色派生 HMAC-SHA256（`batchSalt` + `batchMac`）认证标题、时间、数量、有序 packetId 与 batchId；v1 仅兼容路径 |
 | F-10 | **Maintenance** | 5 个 Dependabot PR 堆积、Actions 版本落后 | PR #1–#5 打开；工作流使用 checkout@v4、setup-node@v4、configure-pages@v5、upload-pages-artifact@v3、deploy-pages@v4 | 本次直接更新为 checkout@v6、setup-node@v6、configure-pages@v6、upload-pages-artifact@v4、deploy-pages@v5，CI 增加 test/smoke；合并后关闭被取代的 Dependabot PR |
@@ -45,6 +45,10 @@
 | F-14 | **Medium** | 批量 KDF 总工作量无上限（DoS） | 独立复核构造 200×2,000,000 迭代批次，Node 解密耗时 96,415 ms | 批量上限降为 50 条；新增 32,000,000 次迭代总预算（含 600,000 次批量 HMAC 派生），在解析/验证阶段先行拒绝；补结构反例 |
 | F-15 | **Medium** | v2 批量封套标题/成员顺序/增删可被篡改 | 独立复核修改 `batchTitle`/`createdAt`/`batchId`、删项与重排后可解密 | v2 批次新增随机 `batchSalt` 与 `batchMac`（域分离 PBKDF2 派生 HMAC-SHA256，覆盖 title/createdAt/itemCount/batchId/有序 packetId）；解密与迁移先验 MAC；新增篡改/重排/删项测试 |
 | F-16 | **Low** | CLI 缺值/未知选项静默、超限文件先整读、文件元数据危险名、ZIP 4GiB 溢出 | 独立复核：`--out` 无值退出 0；70MiB 文件读完后才报超限；文件名 `..`/`CON` 可通过核心；ZIP 累计偏移可溢出 | CLI 选项白名单/缺值报错；读文件前 `stat` 大小检查、stdin 增量限流；解密元数据文件名经 `sanitizeFilename`；ZIP 累计偏移与大小时限检查；相关测试 |
+| F-17 | **High** | 裸 v2 数组绕过批次 MAC | 第二轮复核：把合法封套的 packets 重排/删项后作为 JSON 数组交给 decrypt，退出码 0，`batchMac` 未参与校验 | `resolvePacketCollection` 拒绝任何包含 v2 包的裸数组，只允许 legacy v1 数组；v2 必须使用带 `batchMac` 的封套；新增 CLI/核心反例 |
+| F-18 | **Medium** | v1 旧批量兼容性回归 | 第二轮复核：初始 1.0.0 无批量条目上限，v1 51 项批次被新 50 项/32M 限制拒绝 | 为 legacy v1 保留独立的 200 项 / 50,000,000 次迭代上限；v1 51+ 项可验证/解密；迁移时按 v2 上限与迭代预算分片为多个带 MAC 的 v2 封套（`.part-N` 输出） |
+| F-19 | **Medium** | CLI stdin 多字节 UTF-8 跨块损坏 | 第二轮复核：65,535 ASCII + `你END` 经 `--stdin` 后明文多出替换字符 | `readStdin` 收集 Buffer，使用 `Buffer.concat(...).toString("utf8")` 统一解码；新增跨块多字节回归测试 |
+| F-20 | **Low** | `encrypt`/`batch` 忽略 `--force` 语义；v1 明文边界不一致 | 第二轮复核：batch 重复输出无提示覆盖；v1 明文 > MAX_PACKET_BYTES-16 可生成但无法通过自身校验 | `encrypt`/`batch` 输出统一遵循 `--force`（独占写）；v1 加密增加与 v2 相同的明文大小检查；测试覆盖 |
 
 ## 4. v2 设计决策
 
@@ -71,9 +75,10 @@
 
 ### 4.3 批量
 
-- 每个条目仍是独立 v2 包（独立盐、IV、密钥派生与密文）；批量上限 50 条，且全部包迭代数 + 600,000 次批量 HMAC 派生不得超过 32,000,000 次。
+- 每个条目仍是独立 v2 包（独立盐、IV、密钥派生与密文）；v2 批量上限 50 条，且全部包迭代数 + 600,000 次批量 HMAC 派生不得超过 32,000,000 次；legacy v1 保留 200 条 / 50,000,000 次上限，裸数组仅允许 v1。
 - v2 信封字段：`version,batchTitle,createdAt,itemCount,batchId,batchSalt,batchMac,packets`；`batchId` 由 packetId 列表哈希派生并被纳入 HMAC。
 - `batchMac` 使用域分离的 PBKDF2 密钥（`PrismSeal:v2:batch-mac|...`，600,000 次，随机 32 字节 `batchSalt`）对 `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[有序 packetId]]` 做 HMAC-SHA256；篡改标题/时间/数量、删项、加项、重排或换色都会在解密前被拒绝。
+- 裸 v2 数组一律拒绝（避免绕过 `batchMac`）；仅 legacy v1 数组兼容。
 - 导出目录和页面名经强化 `sanitizeFilename`，ZIP 再作路径/大小/数量校验。
 
 ### 4.4 `.pseal` 文件容器
@@ -88,6 +93,7 @@
 
 - `decrypt` / UI 自动识别 v1/v2 单包与批量；v1 导出页仍可运行并显示 legacy 警告。
 - `migrate` / `migrateCollection` 将 v1 单包/批量/HTML 解密后以 v2 重新加密；已为 v2 的单包/原始批量在验证（含批量 MAC）后复用；`--force` 强制用新盐/IV重新加密全部包并重建批量 MAC。批量迁移输出页/迁移 ZIP/JSON 覆盖已有文件需要 `--force`（独占写）。
+- legacy v1 批量超过 50 条时，迁移按每片 ≤50 条且满足 32M 预算分片为多个 v2 封套（标题加 `· Part N`；CLI 文件输出加 `.part-N`）。
 - 新导出的独立 HTML 页面使用共享运行时（同时支持 v1/v2 解密），不改写已存在的旧导出页。
 
 ### 4.6 不做清单
@@ -103,7 +109,7 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `npm test` | 32/32 通过（见 `tests/`） |
+| `npm test` | 35/35 通过（见 `tests/`） |
 | `npm run validate` | 通过（旧集成校验保留） |
 | `npm run build` | 通过（`dist/` 生成） |
 | `npm run smoke:browser` | 通过：单条 v2 加解密、批量 v2 加解密、文件 v2 加解密、无页面错误 |
@@ -111,7 +117,7 @@
 
 > 注：提交后 CI 与 GitHub Pages 的结果另见仓库 Actions 运行记录；本报告只记录本地可复现证据。
 
-> 独立复核（只读子代理）确认了 v2 核心/AAD/导出页无 Critical 密码学缺陷，并指出 F-12–F-16；上述修复已落盘并由本地测试、validate、build 与浏览器冒烟重新验证。
+> 独立复核（只读子代理）确认了 v2 核心/AAD/导出页无 Critical 密码学缺陷，并指出 F-12–F-16；第二轮复核指出 F-17–F-20。上述修复均已落盘并由本地测试、validate、build 与浏览器冒烟重新验证。
 
 ## 6. 后续待办（非阻塞）
 

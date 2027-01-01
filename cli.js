@@ -64,8 +64,8 @@ function printUsage() {
 Usage:
   node cli.js help
   node cli.js version
-  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2] [--iterations <n>] [--out <packet.json>] [--html-out <page.html>]
-  node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2] [--iterations <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>]
+  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2] [--iterations <n>] [--out <packet.json>] [--html-out <page.html>] [--force]
+  node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2] [--iterations <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
   node cli.js decrypt --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin)
   node cli.js migrate --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--prefix <title>] [--iterations <n>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
   node cli.js encrypt-file --color <hex> --color <hex> --color <hex> --input-file <file> --out <file.pseal> [--title <title>] [--mime <type>] [--iterations <n>] [--force]
@@ -76,9 +76,10 @@ Notes:
   - v2 is the default and recommended packet format. v1 is legacy decrypt-compatible only; use --format v1 only for deliberate compatibility tests.
   - --iterations applies to v2 only and must be between 600000 and 2000000 (default: 600000).
   - encrypt and batch write packet/batch JSON to stdout; decrypt writes structured JSON to stdout.
-  - migrate re-encrypts legacy v1 packets, batches, or exported pages as v2. v2 input is verified and reused unless --force is given.
+  - v2 batches are limited to 50 items and 32,000,000 combined PBKDF2 iterations (legacy v1: 200 items / 50,000,000 iterations).
+  - migrate re-encrypts legacy v1 packets, batches, or exported pages as v2. v2 input is verified and reused unless --force is given. Legacy batches over 50 items are split into multiple v2 envelope parts (file outputs use .part-N suffixes).
   - encrypt-file / decrypt-file accept files up to 64 MiB. File metadata is encrypted inside the .pseal payload.
-  - encrypt-file / decrypt-file / migrate refuse to overwrite existing outputs unless --force is supplied.
+  - All commands refuse to overwrite existing outputs unless --force is supplied.
   - Use --stdin to stream text input directly from a pipeline.
 `);
 }
@@ -267,13 +268,14 @@ async function readStdin(maxBytes) {
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of process.stdin) {
-    totalBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    totalBytes += buffer.length;
     if (totalBytes > maxBytes) {
       throw new Error("Standard input exceeds the size limit of " + maxBytes + " bytes.");
     }
-    chunks.push(chunk);
+    chunks.push(buffer);
   }
-  return chunks.join("");
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 async function readTextSource(options, spec, maxBytes = MAX_SOURCE_BYTES) {
@@ -307,9 +309,30 @@ function inferMimeType(filename) {
   return MIME_BY_EXTENSION[extension] || "application/octet-stream";
 }
 
-function writeBatchPages(pagesDir, envelope, { force = true } = {}) {
+function pathExists(targetPath) {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function partOutputPath(basePath, index, total) {
+  if (total <= 1) {
+    return basePath;
+  }
+  const parsed = path.parse(basePath);
+  return path.join(parsed.dir, parsed.name + ".part-" + (index + 1) + parsed.ext);
+}
+
+function writeBatchPages(pagesDir, envelopeOrEnvelopes, { force = true } = {}) {
   const resolvedDir = path.resolve(process.cwd(), String(pagesDir));
-  const entries = buildBatchExportEntries(envelope);
+  const envelopes = Array.isArray(envelopeOrEnvelopes) ? envelopeOrEnvelopes : [envelopeOrEnvelopes];
+  const entries = envelopes.flatMap((envelope) => buildBatchExportEntries(envelope));
   const targets = [];
 
   for (const entry of entries) {
@@ -321,7 +344,7 @@ function writeBatchPages(pagesDir, envelope, { force = true } = {}) {
   }
 
   if (!force) {
-    const existing = targets.find((target) => fs.existsSync(target.targetPath));
+    const existing = targets.find((target) => pathExists(target.targetPath));
     if (existing) {
       throw new Error("Output already exists: " + existing.targetPath + " (use --force to overwrite).");
     }
@@ -349,6 +372,7 @@ async function runEncrypt(options) {
   const colors = resolveColors(options);
   const format = resolveFormat(options);
   const iterations = parseIterationsOption(options);
+  const force = getBooleanOption(options, "force");
   if (format === "v1") {
     if (iterations !== undefined) {
       throw new Error("--iterations is only supported for v2 packets.");
@@ -365,12 +389,12 @@ async function runEncrypt(options) {
 
   const outPath = getOption(options, "out");
   if (typeof outPath === "string") {
-    writeTextFile(outPath, JSON.stringify(packet, null, 2) + "\n");
+    writeTextFile(outPath, JSON.stringify(packet, null, 2) + "\n", { force });
   }
 
   const htmlOutPath = getOption(options, "html-out");
   if (typeof htmlOutPath === "string") {
-    writeTextFile(htmlOutPath, buildExportPage(packet));
+    writeTextFile(htmlOutPath, buildExportPage(packet), { force });
   }
 
   process.stdout.write(JSON.stringify(packet, null, 2) + "\n");
@@ -380,6 +404,7 @@ async function runBatch(options) {
   const colors = resolveColors(options);
   const format = resolveFormat(options);
   const iterations = parseIterationsOption(options);
+  const force = getBooleanOption(options, "force");
   if (format === "v1") {
     if (iterations !== undefined) {
       throw new Error("--iterations is only supported for v2 packets.");
@@ -396,17 +421,17 @@ async function runBatch(options) {
 
   const outPath = getOption(options, "out");
   if (typeof outPath === "string") {
-    writeTextFile(outPath, JSON.stringify(envelope, null, 2) + "\n");
+    writeTextFile(outPath, JSON.stringify(envelope, null, 2) + "\n", { force });
   }
 
   const pagesDir = getOption(options, "pages-dir");
   if (typeof pagesDir === "string") {
-    writeBatchPages(pagesDir, envelope);
+    writeBatchPages(pagesDir, envelope, { force });
   }
 
   const zipOutPath = getOption(options, "zip-out");
   if (typeof zipOutPath === "string") {
-    writeBinaryFile(zipOutPath, buildBatchZipBytes(envelope));
+    writeBinaryFile(zipOutPath, buildBatchZipBytes(envelope), { force });
   }
 
   process.stdout.write(JSON.stringify(envelope, null, 2) + "\n");
@@ -442,11 +467,29 @@ async function runMigrate(options) {
     iterations,
     force
   });
-  const payload = migration.kind === "single" ? migration.packet : migration.envelope;
+  const envelopes = migration.kind === "batch"
+    ? (Array.isArray(migration.envelopes) && migration.envelopes.length > 0
+      ? migration.envelopes
+      : [migration.envelope])
+    : [];
+  const payload = migration.kind === "single"
+    ? migration.packet
+    : (envelopes.length === 1 ? envelopes[0] : envelopes);
 
   const outPath = getOption(options, "out");
   if (typeof outPath === "string") {
-    writeTextFile(outPath, JSON.stringify(payload, null, 2) + "\n", { force });
+    if (migration.kind === "single" || envelopes.length === 1) {
+      writeTextFile(outPath, JSON.stringify(payload, null, 2) + "\n", { force });
+    } else {
+      envelopes.forEach((envelope, index) => {
+        writeTextFile(
+          partOutputPath(outPath, index, envelopes.length),
+          JSON.stringify(envelope, null, 2) + "\n",
+          { force }
+        );
+      });
+      process.stderr.write("Large legacy batch split into " + envelopes.length + " v2 envelope parts.\n");
+    }
   }
 
   if (migration.kind === "single") {
@@ -457,11 +500,17 @@ async function runMigrate(options) {
   } else {
     const pagesDir = getOption(options, "pages-dir");
     if (typeof pagesDir === "string") {
-      writeBatchPages(pagesDir, migration.envelope, { force });
+      writeBatchPages(pagesDir, envelopes, { force });
     }
     const zipOutPath = getOption(options, "zip-out");
     if (typeof zipOutPath === "string") {
-      writeBinaryFile(zipOutPath, buildBatchZipBytes(migration.envelope), { force });
+      envelopes.forEach((envelope, index) => {
+        writeBinaryFile(
+          partOutputPath(zipOutPath, index, envelopes.length),
+          buildBatchZipBytes(envelope),
+          { force }
+        );
+      });
     }
   }
 
