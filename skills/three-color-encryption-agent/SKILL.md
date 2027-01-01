@@ -29,7 +29,7 @@ Use `--out` to save packet JSON and `--html-out` to save a standalone HTML page.
 
 ### Batch processing
 
-Use `node cli.js batch` when the user wants one tri-color key set to protect multiple items (up to 200).
+Use `node cli.js batch` when the user wants one tri-color key set to protect multiple items (up to 50, with a combined PBKDF2 budget).
 
 Use `--out` for batch JSON, `--pages-dir` for standalone HTML pages, and `--zip-out` for the ZIP bundle.
 

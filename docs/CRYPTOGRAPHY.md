@@ -97,11 +97,15 @@ A v2 batch envelope contains:
   "createdAt": "...",
   "itemCount": 2,
   "batchId": "<16 hex>",
+  "batchSalt": "<base64 of 32 bytes>",
+  "batchMac": "<base64 of 32 bytes>",
   "packets": []
 }
 ```
 
-`batchId` is the first 16 hex characters of `SHA-256("PrismSeal:v2:batch-id|" + packetIds.join("|"))`. It is an identifier, not an authenticator. Each packet authenticates its own title and ciphertext; the envelope's `itemCount` and packet versions are validated on load.
+`batchId` is the first 16 hex characters of `SHA-256("PrismSeal:v2:batch-id|" + packetIds.join("|"))`. It is included in an HMAC-SHA256, so it cannot be changed without detection. The HMAC key is derived from the colors with a domain-separated PBKDF2 invocation (`PrismSeal:v2:batch-mac|...`, 600,000 iterations, random 32-byte `batchSalt`), and `batchMac` signs `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[ordered packetIds]]`. This authenticates the batch title, timestamp, count, membership, and order; adding, removing, or reordering packets invalidates the MAC. Each packet still authenticates its own title and ciphertext.
+
+Batch limits: at most 50 items and a combined PBKDF2 budget of 32,000,000 iterations (packet iterations plus the 600,000-iteration batch MAC derivation). Inputs that exceed the budget are rejected before bulk derivation.
 
 ## File Containers (`.pseal`)
 

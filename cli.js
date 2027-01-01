@@ -6,6 +6,10 @@ import { webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
+  MAX_FILE_BYTES,
+  MAX_FILE_CONTAINER_BYTES,
+  MAX_PACKET_BYTES,
+  MAX_SOURCE_BYTES,
   TRI_COLOR_FILE_VERSION,
   buildBatchExportEntries,
   buildBatchZipBytes,
@@ -25,6 +29,11 @@ if (!globalThis.crypto) {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const BOOLEAN_OPTIONS = new Set(["help", "stdin", "force"]);
+const VALUE_OPTIONS = new Set([
+  "color", "colors", "text", "text-file", "title", "format", "iterations",
+  "out", "html-out", "input-file", "input", "prefix", "pages-dir", "zip-out", "mime"
+]);
 const packageJson = JSON.parse(
   fs.readFileSync(path.join(__dirname, "package.json"), "utf8")
 );
@@ -108,6 +117,22 @@ function parseArgv(argv) {
 
     pushOption(options, withoutPrefix, next);
     index += 1;
+  }
+
+  for (const [key, value] of Object.entries(options)) {
+    const values = Array.isArray(value) ? value : [value];
+    if (BOOLEAN_OPTIONS.has(key)) {
+      if (values.some((item) => item !== true && item !== "true" && item !== "false")) {
+        throw new Error("Option --" + key + " does not take a value.");
+      }
+      continue;
+    }
+    if (!VALUE_OPTIONS.has(key)) {
+      throw new Error("Unknown option: --" + key);
+    }
+    if (values.some((item) => typeof item !== "string")) {
+      throw new Error("Option --" + key + " requires a value.");
+    }
   }
 
   return {
@@ -200,52 +225,78 @@ function ensureParentDirectory(filePath) {
 
 function writeTextFile(targetPath, content, { force = true } = {}) {
   const resolvedPath = resolvePathFromCwd(targetPath);
-  if (!force && fs.existsSync(resolvedPath)) {
-    throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
-  }
   ensureParentDirectory(resolvedPath);
-  fs.writeFileSync(resolvedPath, content, "utf8");
+  try {
+    fs.writeFileSync(resolvedPath, content, { encoding: "utf8", flag: force ? "w" : "wx" });
+  } catch (error) {
+    if (error && error.code === "EEXIST") {
+      throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
+    }
+    throw error;
+  }
   return resolvedPath;
 }
 
 function writeBinaryFile(targetPath, content, { force = true } = {}) {
   const resolvedPath = resolvePathFromCwd(targetPath);
-  if (!force && fs.existsSync(resolvedPath)) {
-    throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
-  }
   ensureParentDirectory(resolvedPath);
-  fs.writeFileSync(resolvedPath, content);
+  try {
+    fs.writeFileSync(resolvedPath, content, { flag: force ? "w" : "wx" });
+  } catch (error) {
+    if (error && error.code === "EEXIST") {
+      throw new Error("Output already exists: " + resolvedPath + " (use --force to overwrite).");
+    }
+    throw error;
+  }
   return resolvedPath;
 }
 
-function readBinaryFile(targetPath, label) {
+function readBinaryFile(targetPath, label, maxBytes) {
   if (!targetPath || targetPath === true) {
     throw new Error("Provide " + label + ".");
   }
-  return fs.readFileSync(resolvePathFromCwd(targetPath));
+  const resolvedPath = resolvePathFromCwd(targetPath);
+  const size = fs.statSync(resolvedPath).size;
+  if (size > maxBytes) {
+    throw new Error(label + " exceeds the size limit of " + maxBytes + " bytes.");
+  }
+  return fs.readFileSync(resolvedPath);
 }
 
-async function readStdin() {
+async function readStdin(maxBytes) {
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of process.stdin) {
+    totalBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+    if (totalBytes > maxBytes) {
+      throw new Error("Standard input exceeds the size limit of " + maxBytes + " bytes.");
+    }
     chunks.push(chunk);
   }
   return chunks.join("");
 }
 
-async function readTextSource(options, spec) {
+async function readTextSource(options, spec, maxBytes = MAX_SOURCE_BYTES) {
   const inlineValue = getOption(options, spec.inlineKey);
   if (typeof inlineValue === "string") {
+    if (Buffer.byteLength(inlineValue, "utf8") > maxBytes) {
+      throw new Error("Inline input exceeds the size limit of " + maxBytes + " bytes.");
+    }
     return inlineValue;
   }
 
   const fileValue = getOption(options, spec.fileKey);
   if (typeof fileValue === "string") {
-    return fs.readFileSync(resolvePathFromCwd(fileValue), "utf8");
+    const resolvedPath = resolvePathFromCwd(fileValue);
+    const size = fs.statSync(resolvedPath).size;
+    if (size > maxBytes) {
+      throw new Error("Input file exceeds the size limit of " + maxBytes + " bytes.");
+    }
+    return fs.readFileSync(resolvedPath, "utf8");
   }
 
   if (getBooleanOption(options, "stdin")) {
-    return readStdin();
+    return readStdin(maxBytes);
   }
 
   throw new Error(spec.errorMessage);
@@ -256,17 +307,39 @@ function inferMimeType(filename) {
   return MIME_BY_EXTENSION[extension] || "application/octet-stream";
 }
 
-function writeBatchPages(pagesDir, envelope) {
+function writeBatchPages(pagesDir, envelope, { force = true } = {}) {
   const resolvedDir = path.resolve(process.cwd(), String(pagesDir));
   const entries = buildBatchExportEntries(envelope);
+  const targets = [];
 
   for (const entry of entries) {
     const targetPath = path.resolve(resolvedDir, entry.name);
     if (targetPath !== resolvedDir && !targetPath.startsWith(resolvedDir + path.sep)) {
       throw new Error("Refusing to write outside the pages directory: " + entry.name);
     }
-    ensureParentDirectory(targetPath);
-    fs.writeFileSync(targetPath, entry.content, "utf8");
+    targets.push({ targetPath, content: entry.content });
+  }
+
+  if (!force) {
+    const existing = targets.find((target) => fs.existsSync(target.targetPath));
+    if (existing) {
+      throw new Error("Output already exists: " + existing.targetPath + " (use --force to overwrite).");
+    }
+  }
+
+  for (const target of targets) {
+    ensureParentDirectory(target.targetPath);
+    try {
+      fs.writeFileSync(target.targetPath, target.content, {
+        encoding: "utf8",
+        flag: force ? "w" : "wx"
+      });
+    } catch (error) {
+      if (error && error.code === "EEXIST") {
+        throw new Error("Output already exists: " + target.targetPath + " (use --force to overwrite).");
+      }
+      throw error;
+    }
   }
 
   return resolvedDir;
@@ -286,7 +359,7 @@ async function runEncrypt(options) {
     inlineKey: "text",
     fileKey: "text-file",
     errorMessage: "Provide plaintext with --text, --text-file, or --stdin."
-  });
+  }, MAX_PACKET_BYTES);
   const title = getStringOption(options, "title") || "";
   const packet = await encryptPacket(plainText, title, colors, { version: format, iterations });
 
@@ -317,7 +390,7 @@ async function runBatch(options) {
     inlineKey: "text",
     fileKey: "input-file",
     errorMessage: "Provide batch input with --text, --input-file, or --stdin."
-  });
+  }, MAX_PACKET_BYTES);
   const prefix = getStringOption(options, "prefix") || "";
   const envelope = await encryptBatchText(rawBatchText, prefix, colors, { version: format, iterations });
 
@@ -345,7 +418,7 @@ async function runDecrypt(options) {
     inlineKey: "input",
     fileKey: "input-file",
     errorMessage: "Provide decrypt input with --input, --input-file, or --stdin."
-  });
+  }, MAX_SOURCE_BYTES);
   const decryptResult = await decryptCollection(parseDecryptSource(rawInput), colors);
   if (decryptResult.legacy) {
     process.stderr.write("Warning: legacy v1 input decrypted. Use `migrate` to re-encrypt it as v2.\n");
@@ -362,11 +435,12 @@ async function runMigrate(options) {
     inlineKey: "input",
     fileKey: "input-file",
     errorMessage: "Provide v1 packet, batch, or exported HTML with --input, --input-file, or --stdin."
-  });
+  }, MAX_SOURCE_BYTES);
   const source = parseDecryptSource(rawInput);
   const migration = await migrateCollection(source, colors, {
     prefix: getStringOption(options, "prefix"),
-    iterations
+    iterations,
+    force
   });
   const payload = migration.kind === "single" ? migration.packet : migration.envelope;
 
@@ -383,7 +457,7 @@ async function runMigrate(options) {
   } else {
     const pagesDir = getOption(options, "pages-dir");
     if (typeof pagesDir === "string") {
-      writeBatchPages(pagesDir, migration.envelope);
+      writeBatchPages(pagesDir, migration.envelope, { force });
     }
     const zipOutPath = getOption(options, "zip-out");
     if (typeof zipOutPath === "string") {
@@ -391,11 +465,15 @@ async function runMigrate(options) {
     }
   }
 
-  process.stderr.write(
-    migration.migrated
-      ? "Migrated " + migration.fromVersion + " to v2.\n"
-      : "Input already uses v2; verified and reused without re-encryption.\n"
-  );
+  if (migration.reencrypted && String(migration.fromVersion).endsWith("/v1")) {
+    process.stderr.write("Migrated " + migration.fromVersion + " to v2 with fresh randomness.\n");
+  } else if (migration.reencrypted) {
+    process.stderr.write("Re-encrypted " + migration.fromVersion + " with fresh randomness (--force).\n");
+  } else if (migration.envelopeRebuilt) {
+    process.stderr.write("v2 input verified; batch envelope rebuilt.\n");
+  } else {
+    process.stderr.write("Input already uses v2; verified and reused without re-encryption.\n");
+  }
   process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
 }
 
@@ -412,7 +490,7 @@ async function runEncryptFile(options) {
     throw new Error("Provide the output container path with --out.");
   }
 
-  const rawBytes = readBinaryFile(inputPath, "an input file");
+  const rawBytes = readBinaryFile(inputPath, "an input file", MAX_FILE_BYTES);
   const filename = path.basename(String(inputPath));
   const mimeType = getStringOption(options, "mime") || inferMimeType(filename);
   const container = await encryptFileBytes(rawBytes, filename, mimeType, colors, {
@@ -443,7 +521,7 @@ async function runDecryptFile(options) {
     throw new Error("Provide the output file path with --out.");
   }
 
-  const container = readBinaryFile(inputPath, "a .pseal input file");
+  const container = readBinaryFile(inputPath, "a .pseal input file", MAX_FILE_CONTAINER_BYTES);
   const result = await decryptFileBytes(container, colors);
   const writtenPath = writeBinaryFile(outPath, result.data, { force });
 

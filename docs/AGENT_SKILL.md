@@ -103,7 +103,7 @@ Optional file outputs:
 
 - v2 is the only recommended format for new secrets; `--format v1` is legacy compatibility only and prints a warning.
 - `--iterations` only applies to v2 and must be 600000–2000000.
-- Batch input is limited to 200 items; files are limited to 64 MiB.
+- Batch input is limited to 50 items and 32,000,000 combined PBKDF2 iterations; files are limited to 64 MiB.
 - `encrypt-file`, `decrypt-file`, and `migrate` require `--force` to overwrite existing output paths.
 - Never log the three colors or plaintext unnecessarily.
 - When changing cryptography, edit `shared/tri-color-core.js` first, then `cli.js`, `app.js`, docs, and tests.

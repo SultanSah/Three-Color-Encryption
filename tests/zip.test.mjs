@@ -74,7 +74,7 @@ test("batch entries never escape the batch directory even with hostile titles", 
     await encryptPacket("one", "../../outside", COLORS),
     await encryptPacket("two", "CON", COLORS)
   ];
-  const envelope = await buildBatchEnvelope(packets, "..");
+  const envelope = await buildBatchEnvelope(packets, "..", COLORS);
   const entries = buildBatchExportEntries(envelope);
 
   assert.ok(entries.length === 3);

@@ -51,6 +51,8 @@ Readers must inspect `version` before interpreting fields. v2 encryption is the 
   "createdAt": "2027-01-01T09:00:00.000Z",
   "itemCount": 2,
   "batchId": "0123456789abcdef",
+  "batchSalt": "<base64 of 32 random bytes>",
+  "batchMac": "<base64 of 32-byte HMAC-SHA256>",
   "packets": [
     { "...single v2 packet..." : "..." }
   ]
@@ -62,8 +64,10 @@ Readers must inspect `version` before interpreting fields. v2 encryption is the 
 - `version`: `tri-color-cipher-batch/v2`.
 - `batchTitle`: non-empty UTF-8 string, at most 512 characters; shown publicly and used as the export directory name after sanitization.
 - `createdAt`: ISO-8601 timestamp.
-- `itemCount`: integer equal to `packets.length`, from 1 to 200.
-- `batchId`: 16 lowercase hex characters derived from packet IDs; display identifier only.
+- `itemCount`: integer equal to `packets.length`, from 1 to 50; combined PBKDF2 work (packet iterations + 600,000 for the batch MAC) must not exceed 32,000,000.
+- `batchId`: 16 lowercase hex characters derived from packet IDs; display identifier included in the MAC input.
+- `batchSalt`: standard padded base64 decoding to exactly 32 random bytes.
+- `batchMac`: 32-byte HMAC-SHA256 over `["PrismSealBatchMAC","v2",batchTitle,createdAt,itemCount,batchId,[ordered packetIds]]`. The HMAC key is derived from the colors with domain-separated PBKDF2 (`PrismSeal:v2:batch-mac|...`, 600,000 iterations, `batchSalt`). This authenticates the batch title, timestamp, count, ordered packet list, and batchId; changing, adding, removing, or reordering packets invalidates the MAC.
 - `packets`: non-empty array of v2 single packets. Every packet must have the same version. Each packet authenticates its own title and ciphertext.
 - There is no top-level `triFingerprint` or `mixedColor` in v2 batch envelopes.
 

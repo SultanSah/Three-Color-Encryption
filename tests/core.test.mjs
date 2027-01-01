@@ -10,6 +10,7 @@ import {
   TRI_COLOR_PACKET_VERSION,
   TRI_COLOR_PACKET_VERSION_V1,
   MAX_FILE_BYTES,
+  MAX_BATCH_ITEMS,
   MAX_PACKET_BYTES,
   MAX_SOURCE_BYTES,
   buildBatchEnvelope,
@@ -160,6 +161,8 @@ test("batch v2 envelopes round-trip and reject structure tampering", async () =>
   assert.equal(envelope.version, TRI_COLOR_BATCH_VERSION);
   assert.equal(envelope.itemCount, 3);
   assert.match(envelope.batchId, /^[0-9a-f]{16}$/);
+  assert.equal(Buffer.from(envelope.batchSalt, "base64").length, 32);
+  assert.equal(Buffer.from(envelope.batchMac, "base64").length, 32);
   assert.equal("triFingerprint" in envelope, false);
   assert.equal("mixedColor" in envelope, false);
   assert.equal(envelope.packets[0].version, TRI_COLOR_PACKET_VERSION);
@@ -180,6 +183,30 @@ test("batch v2 envelopes round-trip and reject structure tampering", async () =>
   await assert.rejects(
     decryptCollection([{ ...envelope.packets[0], title: "tampered" }], COLORS),
     /Decryption failed/
+  );
+  await assert.rejects(
+    decryptCollection({ ...envelope, batchTitle: "Tampered title" }, COLORS),
+    /Batch decryption failed/
+  );
+  await assert.rejects(
+    decryptCollection({ ...envelope, createdAt: new Date(0).toISOString() }, COLORS),
+    /Batch decryption failed/
+  );
+  await assert.rejects(
+    decryptCollection({ ...envelope, batchId: "0000000000000000" }, COLORS),
+    /Batch decryption failed/
+  );
+  await assert.rejects(
+    decryptCollection({ ...envelope, packets: [...envelope.packets].reverse() }, COLORS),
+    /Batch decryption failed/
+  );
+  await assert.rejects(
+    decryptCollection({ ...envelope, itemCount: 2, packets: envelope.packets.slice(0, 2) }, COLORS),
+    /Batch decryption failed/
+  );
+  await assert.rejects(
+    decryptCollection(envelope, ["#FF0033", "#00C853", "#2979FE"]),
+    /Batch decryption failed/
   );
 });
 
@@ -208,10 +235,12 @@ test("migrate converts single v1 packets and reuses v2 without force", async () 
 
   const again = await migrateCollection(migrated.packet, COLORS);
   assert.equal(again.migrated, false);
+  assert.equal(again.reencrypted, false);
   assert.deepEqual(again.packet, migrated.packet);
 
   const forced = await migrateCollection(migrated.packet, COLORS, { force: true });
-  assert.equal(forced.migrated, false);
+  assert.equal(forced.migrated, true);
+  assert.equal(forced.reencrypted, true);
   assert.notEqual(forced.packet.salt, migrated.packet.salt);
   assert.equal(await decryptPacket(forced.packet, COLORS), "legacy single");
 });
@@ -308,11 +337,30 @@ test("deriveKey can derive both legacy and v2 AES keys", async () => {
 test("buildBatchEnvelope refuses mixed versions and enforces batch limits", async () => {
   const v1 = await encryptPacket("one", "One", COLORS, { version: "v1" });
   const v2 = await encryptPacket("two", "Two", COLORS);
-  await assert.rejects(buildBatchEnvelope([v1, v2], "Mixed"), /same packet version/);
-  await assert.rejects(buildBatchEnvelope([], "Empty"), /cannot be empty/);
+  await assert.rejects(buildBatchEnvelope([v1, v2], "Mixed", COLORS), /same packet version/);
+  await assert.rejects(buildBatchEnvelope([], "Empty", COLORS), /cannot be empty/);
+  await assert.rejects(buildBatchEnvelope([v2], "Missing colors"), /Colors are required/);
 });
 
 test("source import limit can hold the base64 form of a maximum-size packet", () => {
   const maxBase64Packet = Math.ceil(MAX_PACKET_BYTES / 3) * 4 + 4096;
   assert.ok(MAX_SOURCE_BYTES >= maxBase64Packet, `${MAX_SOURCE_BYTES} < ${maxBase64Packet}`);
+});
+
+test("batch item count and combined KDF work are bounded before decryption", async () => {
+  const packet = await encryptPacket("budget", "Budget", COLORS);
+  const tooMany = Array.from({ length: MAX_BATCH_ITEMS + 1 }, () => ({ ...packet }));
+  assert.throws(() => resolvePacketCollection(tooMany), /between 1 and 50/);
+
+  const envelope = await encryptBatchText("x | y", "Budget Batch", COLORS);
+  const heavyEnvelope = {
+    ...envelope,
+    itemCount: 16,
+    packets: Array.from({ length: 16 }, () => ({ ...packet, iterations: 2000000 }))
+  };
+  assert.throws(() => validateBatchEnvelope(heavyEnvelope), /combined PBKDF2 work budget/);
+  await assert.rejects(
+    migrateCollection(packet, COLORS, { iterations: 10 }),
+    /between 600000 and 2000000/
+  );
 });

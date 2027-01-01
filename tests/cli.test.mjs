@@ -225,3 +225,122 @@ test("CLI validates format and iteration options", () => {
   assert.notEqual(v1Iterations.status, 0);
   assert.match(v1Iterations.stderr, /only supported for v2/);
 });
+
+test("CLI migrate --force re-encrypts v2 input and --pages-dir protects existing pages", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "prismseal-cli-migrate-force-"));
+  try {
+    const v2Path = path.join(temp, "v2.json");
+    const encrypt = runCli([
+      "encrypt", ...colorArgs,
+      "--title", "Force Reencrypt",
+      "--text", "fresh randomness test",
+      "--out", v2Path
+    ]);
+    assert.equal(encrypt.status, 0, encrypt.stderr);
+    const original = JSON.parse(encrypt.stdout);
+
+    const reusedPath = path.join(temp, "reused.json");
+    const reused = runCli([
+      "migrate", ...colorArgs,
+      "--input-file", v2Path,
+      "--out", reusedPath
+    ]);
+    assert.equal(reused.status, 0, reused.stderr);
+    assert.match(reused.stderr, /reused without re-encryption/);
+    const reusedPacket = JSON.parse(reused.stdout);
+    assert.equal(reusedPacket.salt, original.salt);
+    assert.equal(reusedPacket.cipherText, original.cipherText);
+
+    const forcedPath = path.join(temp, "forced.json");
+    const forced = runCli([
+      "migrate", ...colorArgs,
+      "--input-file", v2Path,
+      "--out", forcedPath,
+      "--force"
+    ]);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.match(forced.stderr, /Re-encrypted .*\(--force\)/);
+    const forcedPacket = JSON.parse(forced.stdout);
+    assert.notEqual(forcedPacket.salt, original.salt);
+    assert.notEqual(forcedPacket.iv, original.iv);
+    assert.notEqual(forcedPacket.cipherText, original.cipherText);
+    const forcedDecrypt = runCli(["decrypt", ...colorArgs, "--input-file", forcedPath]);
+    assert.equal(forcedDecrypt.status, 0, forcedDecrypt.stderr);
+    assert.equal(JSON.parse(forcedDecrypt.stdout).results[0].content, "fresh randomness test");
+
+    const badIterations = runCli([
+      "migrate", ...colorArgs,
+      "--input-file", v2Path,
+      "--iterations", "10"
+    ]);
+    assert.notEqual(badIterations.status, 0);
+    assert.match(badIterations.stderr, /between 600000 and 2000000/);
+
+    const legacyBatchPath = path.join(temp, "legacy-batch.json");
+    const legacyBatch = runCli([
+      "batch", ...colorArgs,
+      "--format", "v1",
+      "--prefix", "Migrate Pages",
+      "--text", "One | alpha\nTwo | beta",
+      "--out", legacyBatchPath
+    ]);
+    assert.equal(legacyBatch.status, 0, legacyBatch.stderr);
+
+    const pagesDir = path.join(temp, "pages");
+    const migratePages = runCli([
+      "migrate", ...colorArgs,
+      "--input-file", legacyBatchPath,
+      "--pages-dir", pagesDir
+    ]);
+    assert.equal(migratePages.status, 0, migratePages.stderr);
+    const htmlFiles = [];
+    function collect(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) collect(full);
+        else if (entry.name.endsWith(".html")) htmlFiles.push(full);
+      }
+    }
+    collect(pagesDir);
+    assert.equal(htmlFiles.length, 2);
+    const targetPage = htmlFiles[0];
+    fs.writeFileSync(targetPage, "OLD-MARKER", "utf8");
+
+    const blocked = runCli([
+      "migrate", ...colorArgs,
+      "--input-file", legacyBatchPath,
+      "--pages-dir", pagesDir
+    ]);
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /already exists/);
+    assert.equal(fs.readFileSync(targetPage, "utf8"), "OLD-MARKER");
+
+    const forcedPages = runCli([
+      "migrate", ...colorArgs,
+      "--input-file", legacyBatchPath,
+      "--pages-dir", pagesDir,
+      "--force"
+    ]);
+    assert.equal(forcedPages.status, 0, forcedPages.stderr);
+    const restored = fs.readFileSync(targetPage, "utf8");
+    assert.notEqual(restored, "OLD-MARKER");
+    assert.match(restored, /PrismSeal Export Page/);
+    assert.equal(restored.includes("Legacy v1 packet"), false);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects unknown options and options missing values", () => {
+  const missingValue = runCli(["encrypt", ...colorArgs, "--text", "x", "--out"]);
+  assert.notEqual(missingValue.status, 0);
+  assert.match(missingValue.stderr, /requires a value/);
+
+  const unknown = runCli(["encrypt", ...colorArgs, "--text", "x", "--bogus", "value"]);
+  assert.notEqual(unknown.status, 0);
+  assert.match(unknown.stderr, /Unknown option: --bogus/);
+
+  const booleanValue = runCli(["encrypt", ...colorArgs, "--text", "x", "--force=maybe"]);
+  assert.notEqual(booleanValue.status, 0);
+  assert.match(booleanValue.stderr, /does not take a value/);
+});

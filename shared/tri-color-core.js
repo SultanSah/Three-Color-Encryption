@@ -15,8 +15,11 @@ export const MAX_PACKET_TITLE_LENGTH = 512;
 export const MAX_LEGACY_TITLE_LENGTH = 4096;
 export const MAX_PACKET_BYTES = 64 * 1024 * 1024;
 export const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
-export const MAX_BATCH_ITEMS = 200;
+export const MAX_BATCH_ITEMS = 50;
+export const MAX_BATCH_TOTAL_ITERATIONS = 32000000;
+export const BATCH_MAC_ITERATIONS = PBKDF2_ITERATIONS_V2;
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
+export const MAX_FILE_CONTAINER_BYTES = MAX_FILE_BYTES + 64 * 1024;
 export const MAX_FILE_METADATA_BYTES = 16 * 1024;
 export const DEFAULT_SINGLE_TITLE = "PrismSeal Secret";
 export const DEFAULT_BATCH_TITLE = "PrismSeal Batch";
@@ -529,6 +532,83 @@ async function deriveV2PacketId(saltBytes, ivBytes) {
   return bytesToHex(digest).slice(0, 16);
 }
 
+function assertBatchWorkBudget(packets, extraIterations = 0) {
+  const total = packets.reduce((sum, packet) => sum + packet.iterations, 0) + extraIterations;
+  if (!Number.isFinite(total) || total > MAX_BATCH_TOTAL_ITERATIONS) {
+    throw new Error(
+      "Batch exceeds the combined PBKDF2 work budget of " + MAX_BATCH_TOTAL_ITERATIONS + " iterations."
+    );
+  }
+}
+
+async function deriveBatchMacKey(colors, saltBytes) {
+  const cryptoApi = getCryptoOrThrow();
+  const canonical = canonicalizeColors(colors);
+  const triSkeleton = buildTriSkeleton(canonical);
+  const password = "PrismSeal:v2:batch-mac|" + canonical.join("|") + "|" + triSkeleton;
+  const baseKey = await cryptoApi.subtle.importKey(
+    "raw",
+    TEXT_ENCODER.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await cryptoApi.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: toUint8Array(saltBytes),
+      iterations: BATCH_MAC_ITERATIONS,
+      hash: "SHA-256"
+    },
+    baseKey,
+    256
+  );
+  return cryptoApi.subtle.importKey(
+    "raw",
+    bits,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+function buildBatchMacPayload(envelope) {
+  return TEXT_ENCODER.encode(JSON.stringify([
+    "PrismSealBatchMAC",
+    "v2",
+    envelope.batchTitle,
+    envelope.createdAt,
+    envelope.itemCount,
+    envelope.batchId,
+    envelope.packets.map((packet) => packet.packetId)
+  ]));
+}
+
+async function signBatchEnvelope(envelope, colors) {
+  const cryptoApi = getCryptoOrThrow();
+  const batchSalt = cryptoApi.getRandomValues(new Uint8Array(32));
+  const key = await deriveBatchMacKey(colors, batchSalt);
+  const signature = await cryptoApi.subtle.sign("HMAC", key, buildBatchMacPayload(envelope));
+  return {
+    batchSalt: bytesToBase64(batchSalt),
+    batchMac: bytesToBase64(new Uint8Array(signature))
+  };
+}
+
+async function verifyBatchEnvelopeMac(envelope, colors) {
+  try {
+    const key = await deriveBatchMacKey(colors, base64ToBytes(envelope.batchSalt));
+    return await getCryptoOrThrow().subtle.verify(
+      "HMAC",
+      key,
+      base64ToBytes(envelope.batchMac),
+      buildBatchMacPayload(envelope)
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 async function encryptPacketV1(plainText, title, colors) {
   const resolvedPlainText = String(plainText || "");
   if (!resolvedPlainText.trim()) {
@@ -687,6 +767,7 @@ export function validateBatchEnvelope(envelope) {
     if (itemCount !== packets.length) {
       throw new Error("Batch itemCount does not match the packet count.");
     }
+    assertBatchWorkBudget(packets);
     return {
       version: envelope.version,
       batchTitle: requireString(envelope.batchTitle, "Batch batchTitle", MAX_LEGACY_TITLE_LENGTH),
@@ -715,6 +796,9 @@ export function validateBatchEnvelope(envelope) {
     if (itemCount !== packets.length) {
       throw new Error("Batch itemCount does not match the packet count.");
     }
+    assertBatchWorkBudget(packets, BATCH_MAC_ITERATIONS);
+    const batchSalt = requireBase64Field(envelope.batchSalt, "Batch batchSalt", 32, 32);
+    const batchMac = requireBase64Field(envelope.batchMac, "Batch batchMac", 32, 32);
     return {
       version: envelope.version,
       batchTitle: requireString(envelope.batchTitle, "Batch batchTitle", MAX_PACKET_TITLE_LENGTH),
@@ -726,6 +810,8 @@ export function validateBatchEnvelope(envelope) {
         }
         return envelope.batchId;
       })(),
+      batchSalt,
+      batchMac,
       packets
     };
   }
@@ -733,7 +819,7 @@ export function validateBatchEnvelope(envelope) {
   throw new Error("Unsupported or invalid tri-color batch envelope.");
 }
 
-export async function buildBatchEnvelope(packets, prefix) {
+export async function buildBatchEnvelope(packets, prefix, colors) {
   const list = Array.isArray(packets) ? packets : [];
   if (!list.length) {
     throw new Error("Batch input cannot be empty.");
@@ -748,6 +834,7 @@ export async function buildBatchEnvelope(packets, prefix) {
   const createdAt = new Date().toISOString();
 
   if (normalized.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1)) {
+    assertBatchWorkBudget(normalized);
     return {
       version: TRI_COLOR_BATCH_VERSION_V1,
       batchTitle,
@@ -760,6 +847,10 @@ export async function buildBatchEnvelope(packets, prefix) {
   }
 
   if (normalized.every((packet) => packet.version === TRI_COLOR_PACKET_VERSION)) {
+    if (!colors) {
+      throw new Error("Colors are required to build a v2 batch envelope.");
+    }
+    assertBatchWorkBudget(normalized, BATCH_MAC_ITERATIONS);
     const digest = new Uint8Array(
       await getCryptoOrThrow().subtle.digest(
         "SHA-256",
@@ -768,12 +859,23 @@ export async function buildBatchEnvelope(packets, prefix) {
         )
       )
     );
-    return {
+    const baseEnvelope = {
       version: TRI_COLOR_BATCH_VERSION,
       batchTitle,
       createdAt,
       itemCount: normalized.length,
       batchId: bytesToHex(digest).slice(0, 16),
+      packets: normalized
+    };
+    const signature = await signBatchEnvelope(baseEnvelope, colors);
+    return {
+      version: TRI_COLOR_BATCH_VERSION,
+      batchTitle,
+      createdAt,
+      itemCount: normalized.length,
+      batchId: baseEnvelope.batchId,
+      batchSalt: signature.batchSalt,
+      batchMac: signature.batchMac,
       packets: normalized
     };
   }
@@ -791,6 +893,21 @@ export async function encryptBatchItems(items, prefix, colors, options = {}) {
   }
   if (options.version && options.version !== "v1" && options.version !== "v2") {
     throw new Error("Unsupported encrypt format: " + options.version);
+  }
+  const format = options.version === "v1" ? "v1" : "v2";
+  const packetIterations = format === "v1"
+    ? PBKDF2_ITERATIONS_V1
+    : (options.iterations === undefined ? PBKDF2_ITERATIONS_V2 : options.iterations);
+  if (format === "v1") {
+    requireIntegerInRange(packetIterations, "PBKDF2 iterations", MIN_PBKDF2_ITERATIONS_V1, MAX_PBKDF2_ITERATIONS);
+  } else {
+    requireIntegerInRange(packetIterations, "PBKDF2 iterations", PBKDF2_ITERATIONS_V2, MAX_PBKDF2_ITERATIONS);
+  }
+  const batchWork = normalizedItems.length * packetIterations + (format === "v2" ? BATCH_MAC_ITERATIONS : 0);
+  if (batchWork > MAX_BATCH_TOTAL_ITERATIONS) {
+    throw new Error(
+      "Batch exceeds the combined PBKDF2 work budget of " + MAX_BATCH_TOTAL_ITERATIONS + " iterations."
+    );
   }
 
   const resolvedPrefix = String(prefix || "").trim() || DEFAULT_BATCH_TITLE;
@@ -812,7 +929,7 @@ export async function encryptBatchItems(items, prefix, colors, options = {}) {
     }));
   }
 
-  return buildBatchEnvelope(packets, resolvedPrefix);
+  return buildBatchEnvelope(packets, resolvedPrefix, colors);
 }
 
 export async function encryptBatchText(rawText, prefix, colors, options = {}) {
@@ -848,9 +965,11 @@ export function resolvePacketCollection(source) {
     if (source.length === 0 || source.length > MAX_BATCH_ITEMS) {
       throw new Error("Batch arrays must contain between 1 and " + MAX_BATCH_ITEMS + " packets.");
     }
+    const packets = source.map(validatePacket);
+    assertBatchWorkBudget(packets);
     return {
       kind: "batch",
-      packets: source.map(validatePacket)
+      packets
     };
   }
 
@@ -881,6 +1000,16 @@ export async function decryptCollection(source, colors) {
   const results = [];
   const versions = new Set();
 
+  if (
+    collection.kind === "batch" &&
+    collection.envelope &&
+    collection.envelope.version === TRI_COLOR_BATCH_VERSION
+  ) {
+    if (!(await verifyBatchEnvelopeMac(collection.envelope, colors))) {
+      throw new Error("Batch decryption failed. Check that the three colors match and the envelope has not been modified.");
+    }
+  }
+
   for (const packet of collection.packets) {
     results.push({
       title: packet.title,
@@ -903,14 +1032,17 @@ export async function decryptCollection(source, colors) {
 export async function migrateCollection(source, colors, options = {}) {
   const collection = resolvePacketCollection(source);
   const iterations = options.iterations === undefined ? PBKDF2_ITERATIONS_V2 : options.iterations;
+  requireIntegerInRange(iterations, "PBKDF2 iterations", PBKDF2_ITERATIONS_V2, MAX_PBKDF2_ITERATIONS);
+  const force = Boolean(options.force);
 
   if (collection.kind === "single") {
     const original = collection.packets[0];
     const plainText = await decryptPacket(original, colors);
-    if (original.version === TRI_COLOR_PACKET_VERSION && !options.force) {
+    if (original.version === TRI_COLOR_PACKET_VERSION && !force) {
       return {
         kind: "single",
         migrated: false,
+        reencrypted: false,
         fromVersion: original.version,
         packet: original
       };
@@ -923,22 +1055,39 @@ export async function migrateCollection(source, colors, options = {}) {
     );
     return {
       kind: "single",
-      migrated: original.version !== TRI_COLOR_PACKET_VERSION,
+      migrated: true,
+      reencrypted: true,
       fromVersion: original.version,
       packet: migratedPacket
     };
+  }
+
+  if (collection.envelope && collection.envelope.version === TRI_COLOR_BATCH_VERSION) {
+    if (!(await verifyBatchEnvelopeMac(collection.envelope, colors))) {
+      throw new Error("Batch decryption failed. Check that the three colors match and the envelope has not been modified.");
+    }
   }
 
   const prefix = options.prefix !== undefined
     ? options.prefix
     : (collection.envelope ? collection.envelope.batchTitle : DEFAULT_BATCH_TITLE);
   requireString(String(prefix ?? "").trim() || DEFAULT_BATCH_TITLE, "Batch title", MAX_PACKET_TITLE_LENGTH);
+  const needsReencrypt = force || collection.packets.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1);
+  const needsNewEnvelope = needsReencrypt ||
+    !collection.envelope ||
+    collection.envelope.version !== TRI_COLOR_BATCH_VERSION ||
+    options.prefix !== undefined;
+  if (needsReencrypt && collection.packets.length * iterations + BATCH_MAC_ITERATIONS > MAX_BATCH_TOTAL_ITERATIONS) {
+    throw new Error(
+      "Batch exceeds the combined PBKDF2 work budget of " + MAX_BATCH_TOTAL_ITERATIONS + " iterations."
+    );
+  }
   const migratedPackets = [];
-  let migrated = false;
+  let reencrypted = false;
 
   for (const original of collection.packets) {
     const plainText = await decryptPacket(original, colors);
-    if (original.version === TRI_COLOR_PACKET_VERSION && !options.force) {
+    if (original.version === TRI_COLOR_PACKET_VERSION && !force) {
       migratedPackets.push(original);
       continue;
     }
@@ -946,14 +1095,21 @@ export async function migrateCollection(source, colors, options = {}) {
       version: "v2",
       iterations
     }));
-    migrated = true;
+    reencrypted = true;
   }
 
-  const envelope = await buildBatchEnvelope(migratedPackets, prefix);
+  const fromVersion = collection.envelope ? collection.envelope.version : collection.packets[0].version;
+  const legacyInput = fromVersion === TRI_COLOR_BATCH_VERSION_V1 ||
+    collection.packets.some((packet) => packet.version === TRI_COLOR_PACKET_VERSION_V1);
+  const envelope = needsNewEnvelope
+    ? await buildBatchEnvelope(migratedPackets, prefix, colors)
+    : collection.envelope;
   return {
     kind: "batch",
-    migrated: migrated || (collection.envelope && collection.envelope.version === TRI_COLOR_BATCH_VERSION_V1),
-    fromVersion: collection.envelope ? collection.envelope.version : collection.packets[0].version,
+    migrated: reencrypted || legacyInput,
+    reencrypted,
+    envelopeRebuilt: needsNewEnvelope,
+    fromVersion,
     envelope
   };
 }
@@ -1102,6 +1258,7 @@ export function createZipBytes(entries) {
   const localChunks = [];
   const centralChunks = [];
   let localOffset = 0;
+  let centralSize = 0;
 
   for (const entry of entries) {
     const fileNameBytes = encodeFileName(entry.name);
@@ -1133,14 +1290,25 @@ export function createZipBytes(entries) {
       localOffset,
       ZIP_UTF8_FLAG
     );
+    const localChunkSize = localHeader.length + contentBytes.length;
+    if (localOffset + localChunkSize > 0xFFFFFFFF - 22) {
+      throw new Error("ZIP archive exceeds the 4 GiB limit.");
+    }
+    if (centralSize + centralHeader.length > 0xFFFFFFFF - 22) {
+      throw new Error("ZIP archive exceeds the 4 GiB limit.");
+    }
 
     localChunks.push(localHeader, contentBytes);
     centralChunks.push(centralHeader);
-    localOffset += localHeader.length + contentBytes.length;
+    localOffset += localChunkSize;
+    centralSize += centralHeader.length;
   }
 
   const centralDirectory = concatUint8Arrays(centralChunks);
   const localData = concatUint8Arrays(localChunks);
+  if (localData.length + centralDirectory.length + 22 > 0xFFFFFFFF) {
+    throw new Error("ZIP archive exceeds the 4 GiB limit.");
+  }
   const endRecord = makeEndOfCentralDirectory(entries.length, centralDirectory.length, localData.length);
 
   return concatUint8Arrays([localData, centralDirectory, endRecord]);
@@ -1550,7 +1718,7 @@ function validateFileMetadata(metadata) {
 
   return {
     title: requireString(metadata.title, "File metadata title", MAX_PACKET_TITLE_LENGTH),
-    filename,
+    filename: sanitizeFilename(filename, "file.bin"),
     mimeType,
     createdAt: requireIsoDate(metadata.createdAt, "File metadata createdAt")
   };

@@ -9,12 +9,12 @@ The format is based on Keep a Changelog and the project follows Semantic Version
 ### Added
 
 - v2 packet format (`tri-color-cipher/v2`): PBKDF2-HMAC-SHA256 with 600,000 default iterations, 32-byte salt, AES-GCM-256, structured JSON AAD, key-derived public surface, public packet ID.
-- v2 batch envelope (`tri-color-cipher-batch/v2`) with deterministic `batchId` and per-packet encryption.
+- v2 batch envelope (`tri-color-cipher-batch/v2`) with deterministic `batchId`, per-packet encryption, 50-item limit, 32,000,000 combined PBKDF2 budget, and color-derived HMAC-SHA256 (`batchSalt` + `batchMac`) over title, timestamp, count, batchId, and ordered packet IDs.
 - `migrate` CLI command and `migrateCollection()` core helper for re-encrypting legacy v1 packets, batches, and exported HTML pages as v2.
 - `encrypt-file` / `decrypt-file` CLI commands and `.pseal` binary container (`tri-color-file/v2`) with encrypted filename/MIME/title/metadata and 64 MiB limit.
 - Browser UI “文件加解密” file mode plus file-size guards and v2 copy/status updates.
 - Strict packet/batch/file validation: versions, KDF bounds, lengths, base64, colors, IDs, dates; unified decryption error.
-- New `tests/` suite with 26 `node:test` cases (core, export page, ZIP, file containers, CLI).
+- New `tests/` suite with 32 `node:test` cases (core, export page, ZIP, file containers, CLI, migration guards, batch MAC/budget, option validation).
 - Zero-dependency Chrome DevTools Protocol browser smoke test (`npm run smoke:browser`).
 - Threat model, deep audit report, screenshot, and expanded documentation.
 
@@ -22,7 +22,7 @@ The format is based on Keep a Changelog and the project follows Semantic Version
 
 - New encryptions default to v2; v1 is decrypt/import compatibility only. `--format v1` remains for explicit legacy tests and prints a warning.
 - v2 AAD binds title, timestamp, surface, packet ID, and iterations; v2 no longer publishes `triFingerprint`.
-- Batch envelopes v2 no longer carry key-derived `triFingerprint`/`mixedColor`; `batchId` is public-random-derived.
+- Batch envelopes v2 no longer carry key-derived `triFingerprint`/`mixedColor`; `batchId` is public-random-derived and authenticated by `batchMac`.
 - CLI help, skill instructions, user manual references, FAQ, architecture, schema, cryptography, and README updated for v2/file/migration flows.
 - CI/Pages workflows updated to checkout@v6, setup-node@v6, configure-pages@v6, upload-pages-artifact@v4, deploy-pages@v5; CI now runs tests and browser smoke.
 - `scripts/serve.mjs` now binds 127.0.0.1 by default, supports ephemeral `PORT=0`, GET/HEAD only, and safer path containment.
@@ -36,10 +36,11 @@ The format is based on Keep a Changelog and the project follows Semantic Version
 - Fixed missing `parseDecryptSource` import in `app.js` that broke browser decryption in 1.0.0.
 - Added iteration floors/ceilings (v2 600,000–2,000,000; legacy v1 100,000–2,000,000) and strict base64/byte-length validation.
 - File and migration outputs refuse overwrite without `--force`; decrypted file metadata rejects path separators/control characters.
+- Independent review follow-ups: `migrate --pages-dir` honors `--force` with exclusive-create writes; `--force` is propagated to the core and v2 input is re-encrypted with fresh salt/IV when forced; batch KDF work is bounded; v2 batch metadata/membership/order is MAC-authenticated; CLI rejects unknown options and missing values; file reads are size-checked before loading; decrypted filename metadata is sanitized; ZIP cumulative size is guarded against 4 GiB overflow.
 
 ### Tests
 
-- `npm test` — 29 tests passing locally.
+- `npm test` — 32 tests passing locally.
 - `npm run validate` — legacy integration validation still passes.
 - `npm run build` — Pages artifact builds.
 - `npm run smoke:browser` — headless Chrome/Edge passes single, batch, decrypt, and file flows with no page errors.

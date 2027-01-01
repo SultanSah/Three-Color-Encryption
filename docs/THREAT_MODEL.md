@@ -60,7 +60,7 @@ Colors are normalized and sorted into a canonical set before key derivation. Dif
 
 - KDF iterations validated before derivation: v2 range 600,000–2,000,000; v1 range 100,000–2,000,000.
 - Salt/IV/ciphertext lengths are strictly validated; base64 must be canonical padded base64.
-- Text packet ciphertext limit 64 MiB; source parse limit 100 MiB; batch limit 200 items; file limit 64 MiB; header/metadata limit 16 KiB.
+- Text packet ciphertext limit 64 MiB; source parse limit 100 MiB; batch limit 50 items and 32,000,000 combined PBKDF2 iterations; file limit 64 MiB; header/metadata limit 16 KiB. CLI file reads are size-checked before loading.
 - Unknown versions are rejected. v1 is not accepted for encryption by default.
 - UI file import enforces size limits; CLI reports clear errors.
 
@@ -78,12 +78,13 @@ Colors are normalized and sorted into a canonical set before key derivation. Dif
 | Local endpoint compromise / XSS on origin / malicious extensions | Out of scope | No client-side cipher can protect a compromised endpoint or key input. |
 | Lost colors / recovery | Not supported by design | No escrow, recovery, or key rotation flow. |
 | v1 tampering/batch metadata | Legacy limitation | v1 remains decrypt-only; migrate and rotate. |
-| Denial via unauthenticated envelope metadata | Partially mitigated | v2 batchId is display-only; packet contents authenticate individually. Envelope `batchTitle` is not authenticated in v2. |
+| Batch metadata tampering / add/remove/reorder | Mitigated in v2 | `batchMac` HMAC authenticates title, timestamp, count, ordered packet IDs, and batchId; wrong colors or tampering fail before packet decryption. v1 batches remain legacy. |
+| Denial via many expensive KDF runs | Limited | Batch item count ≤ 50 and combined PBKDF2 work ≤ 32,000,000 iterations; source/input sizes pre-checked in CLI and bounded in core. |
 | Formal proof / side-channel resistance | Not claimed | Uses WebCrypto primitives; no formal proof or constant-time JS audit. |
 
 ## Validation Evidence
 
-- `npm test` — core, export page, ZIP, file container, and CLI tests (29 tests at the time of the audit; see CI for the latest count).
+- `npm test` — core, export page, ZIP, file container, and CLI tests (32 tests at the time of the audit; see CI for the latest count).
 - `npm run validate` — legacy integration validation.
 - `npm run smoke:browser` — headless browser flow for single, batch, decrypt, and file modes.
 - Manual/exploratory probes recorded in [ANALYSIS-2027-01.md](./ANALYSIS-2027-01.md): v1 preimage enumeration, path traversal, export-page injection, KDF downgrade acceptance, ZIP UTF-8 flags, missing UI import.

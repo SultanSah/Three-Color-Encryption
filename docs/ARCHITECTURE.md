@@ -100,7 +100,7 @@ v1 packets use the original `TriColorCipher:v1` password material, 210,000 itera
 
 ### Batch envelopes
 
-Each batch item is an independent packet (own salt/IV/ciphertext). v2 envelopes contain `batchId` derived from packet IDs; v1 envelopes retain their legacy fingerprint/mixed color fields. Batch size is limited to 200 items. Export entries use sanitized titles and a ZIP writer that sets the UTF-8 filename flag and rejects traversal paths.
+Each batch item is an independent packet (own salt/IV/ciphertext). v2 envelopes contain `batchId` derived from packet IDs plus a color-derived HMAC-SHA256 (`batchSalt` + `batchMac`) authenticating title, timestamp, count, ordered packet IDs, and batchId; v1 envelopes retain their legacy fingerprint/mixed color fields. Batch size is limited to 50 items and a combined PBKDF2 budget of 32,000,000 iterations. Export entries use sanitized titles and a ZIP writer that sets the UTF-8 filename flag, rejects traversal paths, and guards the 4 GiB format limit.
 
 ### File containers
 

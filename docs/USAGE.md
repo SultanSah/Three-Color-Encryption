@@ -27,7 +27,7 @@ Output options:
 
 ### Batch processing
 
-Use batch mode when one tri-color key set should protect multiple messages (up to 200 items).
+Use batch mode when one tri-color key set should protect multiple messages (up to 50 items and 32,000,000 combined PBKDF2 iterations, including the batch HMAC derivation).
 
 Each non-empty line becomes one encrypted packet.
 
@@ -168,7 +168,7 @@ The page does not include the original colors. For v1 exports a visible warning 
 
 - `encrypt`/`batch`: default v2; `--format v1` is legacy and warns.
 - `--iterations` only applies to v2; minimum 600,000, maximum 2,000,000.
-- Batch limit: 200 items.
+- Batch limit: 50 items; combined PBKDF2 work budget: 32,000,000 iterations.
 - Source import limit: 100 MiB; text packet ciphertext limit: 64 MiB.
 - `.pseal` file limit: 64 MiB; metadata/header limit: 16 KiB.
 - Decryption failures use one generic message for wrong colors and tampered packets.

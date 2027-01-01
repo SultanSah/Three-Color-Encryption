@@ -80,7 +80,7 @@ node cli.js batch `
   --zip-out ".\\outputs\\release-batch.zip"
 ```
 
-Accepted batch line formats: `Title | Content`, `Title :: Content`, `Content only`. Maximum 200 items. Stdout prints the batch envelope JSON.
+Accepted batch line formats: `Title | Content`, `Title :: Content`, `Content only`. Maximum 50 items and a combined PBKDF2 work budget of 32,000,000 iterations. Stdout prints the batch envelope JSON.
 
 <a id="decryption"></a>
 ## 4. Decryption

@@ -82,7 +82,7 @@ v2 removes `triFingerprint` from packets and decouples the public surface from a
 - AAD: JSON-structured, unambiguous array binding version, title, timestamp, surface, packet ID, and iteration count
 - Public `mixedColor`: derived from a SHA-256 digest over the PBKDF2 output plus salt/IV, so testing a candidate requires paying the full PBKDF2 cost
 - Public `packetId`: random-material-derived identifier, not a key verifier
-- Batch envelopes: `batchId` derived from packet IDs; no shared key fingerprint or mixed color
+- Batch envelopes: `batchId` derived from packet IDs plus a color-derived HMAC-SHA256 (`batchSalt` + `batchMac`) authenticating title, timestamp, ordered packet IDs, count, and batchId; no shared key fingerprint or mixed color
 - `.pseal` files: title, filename, MIME type, and content live inside the AES-GCM payload
 
 See [Cryptography Notes](./docs/CRYPTOGRAPHY.md) and [Threat Model](./docs/THREAT_MODEL.md) for the full design and limitations.
@@ -254,7 +254,7 @@ Release Note | Second message
 This third item has no custom title
 ```
 
-Batch input is limited to 200 items. Each item receives its own random salt, IV, and ciphertext.
+Batch input is limited to 50 items and a combined PBKDF2 work budget of 32,000,000 iterations (including the batch HMAC derivation). Each item receives its own random salt, IV, and ciphertext.
 
 ## Security Model
 
