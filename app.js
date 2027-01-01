@@ -22,6 +22,7 @@ import {
   encodeFileMetadata,
   encryptBatchText,
   encryptPacket,
+  encryptQuorumPacket,
   extractPacketJsonFromHtml,
   formatTriSkeleton,
   normalizeHex,
@@ -31,8 +32,17 @@ import {
   resolveTheme,
   rotateCollection,
   sanitizeFilename,
+  validatePacket,
   validateFileMetadata
 } from "./shared/tri-color-core.js";
+import {
+  buildPrismCardPage,
+  derivePrismCardId,
+  derivePrismCardSwatches,
+  generatePrismCard,
+  normalizePrismCardCode,
+  parsePrismCardCode
+} from "./shared/prism-card.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -50,8 +60,25 @@ const state = {
   latestRotate: null,
   activeMode: "single",
   fileBusy: false,
-  rotateBusy: false
+  rotateBusy: false,
+  activeCard: null,
+  cardGenerating: false,
+  latestQuorumPacket: null,
+  quorumEncryptBusy: false,
+  quorumDecryptPacket: null,
+  quorumDecryptPacketId: "",
+  quorumDecryptBusy: false,
+  quorumDecryptParseTimer: null,
+  cardStream: null,
+  cardScanTimer: null,
+  cardScanning: false,
+  cardScanRequestId: 0
 };
+
+const PRISM_CARD_SCHEMA = "prism-card/v1";
+const QUORUM_MAX_PARTICIPANTS = 16;
+const QUORUM_DEFAULT_PARTICIPANTS = 2;
+const MAX_CARD_FILE_BYTES = 2 * 1024 * 1024;
 
 const keyBindings = [
   { picker: $("keyColorA"), text: $("keyHexA") },
@@ -115,7 +142,47 @@ const ui = {
   rotateVersionLabel: $("rotateVersionLabel"),
   rotateDetailLabel: $("rotateDetailLabel"),
   rotateOutput: $("rotateOutput"),
-  rotateStatus: $("rotateStatus")
+  rotateStatus: $("rotateStatus"),
+  cardLabel: $("cardLabel"),
+  cardGenerateBtn: $("cardGenerateBtn"),
+  cardDownloadHtmlBtn: $("cardDownloadHtmlBtn"),
+  cardDownloadJsonBtn: $("cardDownloadJsonBtn"),
+  cardActiveInfo: $("cardActiveInfo"),
+  cardPreview: $("cardPreview"),
+  cardPreviewLabel: $("cardPreviewLabel"),
+  cardPreviewId: $("cardPreviewId"),
+  cardPreviewCode: $("cardPreviewCode"),
+  cardPreviewSwatches: $("cardPreviewSwatches"),
+  cardCodeInput: $("cardCodeInput"),
+  cardImportBtn: $("cardImportBtn"),
+  cardFileInput: $("cardFileInput"),
+  cardVideo: $("cardVideo"),
+  cardCanvas: $("cardCanvas"),
+  cardScanBtn: $("cardScanBtn"),
+  cardScanStopBtn: $("cardScanStopBtn"),
+  cardScanStatus: $("cardScanStatus"),
+  cardClearBtn: $("cardClearBtn"),
+  cardStatus: $("cardStatus"),
+  singleHumanGate: $("singleHumanGate"),
+  singleEncryptBtn: $("singleEncryptBtn"),
+  quorumParticipants: $("quorumParticipants"),
+  quorumAddParticipantBtn: $("quorumAddParticipantBtn"),
+  quorumThreshold: $("quorumThreshold"),
+  quorumTitle: $("quorumTitle"),
+  quorumPlain: $("quorumPlain"),
+  quorumRunBtn: $("quorumRunBtn"),
+  quorumStatus: $("quorumStatus"),
+  quorumOutput: $("quorumOutput"),
+  quorumDownloadJsonBtn: $("quorumDownloadJsonBtn"),
+  quorumDownloadHtmlBtn: $("quorumDownloadHtmlBtn"),
+  quorumDecryptSource: $("quorumDecryptSource"),
+  quorumDecryptFile: $("quorumDecryptFile"),
+  quorumParseBtn: $("quorumParseBtn"),
+  quorumDecryptMeta: $("quorumDecryptMeta"),
+  quorumDecryptRows: $("quorumDecryptRows"),
+  quorumDecryptBtn: $("quorumDecryptBtn"),
+  quorumDecryptStatus: $("quorumDecryptStatus"),
+  quorumDecryptOutput: $("quorumDecryptOutput")
 };
 
 function getPassphrase() {
@@ -263,8 +330,8 @@ function getActiveModeText() {
       badge: "v3 Batch Run",
       title: prefix,
       summary: count > 0
-        ? "Batch mode has detected " + count + " item(s). Every v3 packet and the batch MAC share the same tri-color key set, passphrase mode, and KDF."
-        : "Batch mode treats each non-empty line as one item. v3 envelopes hold up to 20 packets with a shared KDF and passphrase mode."
+        ? "Batch mode has detected " + count + " item(s). Batch stays on v3: every packet and the batch MAC share the same tri-color key set, passphrase mode, and KDF. v4 human-gate packets cannot enter batch envelopes."
+        : "Batch mode treats each non-empty line as one item. v3 envelopes hold up to 20 packets with a shared KDF and passphrase mode; v4 human-gate packets stay single artifacts."
     };
   }
 
@@ -272,7 +339,7 @@ function getActiveModeText() {
     return {
       badge: "Decrypt Check",
       title: "Restore with the original tri-color key",
-      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, and exported HTML pages. Protected v3 data also needs the shared passphrase; the packet's own KDF is used automatically."
+      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, and v4 single-card packets. v4 single-card decryption also needs the active Prism Card and passphrase; v4 quorum packets are routed to the Human Wall panel."
     };
   }
 
@@ -288,13 +355,34 @@ function getActiveModeText() {
     return {
       badge: "Migrate / Rotate",
       title: "Upgrade old packets or rotate the tri-color key",
-      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed."
+      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed. v4 human-gate packets are not supported by migrate/rotate."
+    };
+  }
+
+  if (state.activeMode === "human") {
+    return {
+      badge: "v4 Human Wall",
+      title: "Prism Card · k-of-n Quorum",
+      summary: state.activeCard
+        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4 single-card packets bind this offline card; a k-of-n quorum needs any k complete human share rows. Card codes stay in page memory only."
+        : "Generate or import an offline Prism Card to seal a v4 single-card packet, or build a k-of-n human quorum. Ordinary single, batch, file and rotate flows keep using v3."
     };
   }
 
   const singleTitle = ui.singleTitle.value.trim() || DEFAULT_SINGLE_TITLE;
   const singlePlain = ui.singlePlain.value.trim();
   const passphraseNote = getPassphrase() ? " plus the optional shared passphrase" : "";
+  if (ui.singleHumanGate && ui.singleHumanGate.checked) {
+    return {
+      badge: "v4 Human Wall Single",
+      title: singleTitle,
+      summary: state.activeCard
+        ? (singlePlain
+          ? singlePlain.slice(0, 46) + (singlePlain.length > 46 ? "..." : "") + " · v4 human gate with Prism Card " + state.activeCard.id
+          : "v4 single-card packet: the AES-GCM key is bound to the three colors, optional passphrase, KDF, and offline Prism Card " + state.activeCard.id + ".")
+        : "v4 human gate is selected but no Prism Card is loaded. Generate or import a Prism Card in the Human Wall panel before encrypting."
+    };
+  }
   return {
     badge: "Single Packet",
     title: singleTitle,
@@ -308,6 +396,10 @@ function refreshPreview() {
   try {
     const theme = updateTheme(getKeyColors());
     const modeText = getActiveModeText();
+    const humanNote = (state.activeMode === "human" || (ui.singleHumanGate && ui.singleHumanGate.checked))
+      ? " v4 Human Wall also binds the offline Prism Card" +
+        (state.activeCard ? " (" + state.activeCard.id + ")" : " (none loaded yet)") + "."
+      : "";
 
     ui.previewModeBadge.textContent = modeText.badge;
     ui.previewTitle.textContent = modeText.title;
@@ -316,7 +408,7 @@ function refreshPreview() {
       ui.globalStatus,
       "Theme refreshed. The active mixed color is " + theme.mixedColor + ". New v3 output uses " +
         describeKdf(getKdf()) + (getPassphrase() ? " with the shared passphrase" : " without a passphrase") +
-        "; each encryption run adds a fresh salt and IV."
+        "; each encryption run adds a fresh salt and IV." + humanNote
     );
   } catch (error) {
     setStatus(ui.globalStatus, error.message, "danger");
@@ -324,6 +416,9 @@ function refreshPreview() {
 }
 
 function activateMode(mode) {
+  if (mode !== "human" && state.cardScanning) {
+    stopCardScan("", "Camera scan stopped.");
+  }
   state.activeMode = mode;
   document.querySelectorAll(".mode-tab").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.mode === mode);
@@ -378,23 +473,51 @@ async function copyText(text, successNode, successMessage) {
 }
 
 async function handleSingleEncrypt() {
-  setStatus(ui.singleStatus, "Encrypting v3 packet...", "");
+  const humanGate = Boolean(ui.singleHumanGate && ui.singleHumanGate.checked);
+  if (humanGate && !state.activeCard) {
+    setStatus(
+      ui.singleStatus,
+      "Encryption failed: v4 Human Wall requires an active Prism Card. Generate or import one in the Human Wall panel first.",
+      "danger"
+    );
+    return;
+  }
+  setStatus(ui.singleStatus, humanGate ? "Encrypting v4 human-gate packet..." : "Encrypting v3 packet...", "");
   try {
-    const packet = await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
-      passphrase: getPassphrase(),
-      kdf: getKdf()
-    });
+    const packet = humanGate
+      ? await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
+        version: "v4",
+        cardCode: state.activeCard.code,
+        passphrase: getPassphrase(),
+        kdf: getKdf()
+      })
+      : await encryptPacket(ui.singlePlain.value, ui.singleTitle.value, getKeyColors(), {
+        passphrase: getPassphrase(),
+        kdf: getKdf()
+      });
     state.latestSinglePacket = packet;
     state.latestOutputKind = "single";
     ui.singlePacketOutput.value = JSON.stringify(packet, null, 2);
     ui.decryptInput.value = JSON.stringify(packet, null, 2);
-    setStatus(
-      ui.singleStatus,
-      "Single v3 packet generated (" + describeKdf(packet.kdf && packet.kdf.name) + " · " +
-        (packet.hasPassphrase ? "passphrase-protected" : "no passphrase") +
-        "). You can now copy the JSON or export a standalone HTML page.",
-      "success"
-    );
+    if (packet.version === "tri-color-cipher/v4") {
+      const share = packet.gate.shares[0] || {};
+      setStatus(
+        ui.singleStatus,
+        "v4 Human Wall single-card packet generated (1 of 1 · Prism Card " + state.activeCard.id + " · " +
+          describeKdf(share.kdf && share.kdf.name) + " · " +
+          (share.hasPassphrase ? "passphrase-protected" : "no passphrase") +
+          "). The recipient also needs the three colors, the passphrase, and the matching Prism Card to decrypt.",
+        "success"
+      );
+    } else {
+      setStatus(
+        ui.singleStatus,
+        "Single v3 packet generated (" + describeKdf(packet.kdf && packet.kdf.name) + " · " +
+          (packet.hasPassphrase ? "passphrase-protected" : "no passphrase") +
+          "). You can now copy the JSON or export a standalone HTML page.",
+        "success"
+      );
+    }
   } catch (error) {
     setStatus(ui.singleStatus, "Encryption failed: " + error.message, "danger");
   }
@@ -684,12 +807,23 @@ function handleSinglePageDownload() {
 
   const filename = sanitizeFilename(state.latestSinglePacket.title, "prismseal-single") + ".html";
   triggerDownload(filename, buildExportPage(state.latestSinglePacket), "text/html;charset=utf-8");
-  setStatus(
-    ui.singleStatus,
-    "Standalone HTML page exported. The recipient needs this file, the original three colors" +
-      (state.latestSinglePacket.hasPassphrase ? ", and its passphrase." : "."),
-    "success"
-  );
+  if (state.latestSinglePacket.version === "tri-color-cipher/v4") {
+    const share = state.latestSinglePacket.gate.shares[0] || {};
+    setStatus(
+      ui.singleStatus,
+      "Standalone v4 Human Wall HTML page exported. The recipient needs this file, the original three colors" +
+        (share.hasPassphrase ? ", its passphrase" : "") +
+        ", and the matching offline Prism Card code to clear the human gate.",
+      "success"
+    );
+  } else {
+    setStatus(
+      ui.singleStatus,
+      "Standalone HTML page exported. The recipient needs this file, the original three colors" +
+        (state.latestSinglePacket.hasPassphrase ? ", and its passphrase." : "."),
+      "success"
+    );
+  }
 }
 
 function handleBatchJsonDownload() {
@@ -753,10 +887,34 @@ async function handleDecrypt() {
   setStatus(ui.decryptStatus, "Decrypting...", "");
 
   try {
+    const source = parseDecryptSource(ui.decryptInput.value);
+    if (
+      source &&
+      !Array.isArray(source) &&
+      typeof source === "object" &&
+      source.version === "tri-color-cipher/v4"
+    ) {
+      const safePacket = validatePacket(source);
+      if (safePacket.gate.total > 1) {
+        setQuorumDecryptSource(ui.decryptInput.value);
+        setStatus(
+          ui.decryptStatus,
+          "This is a v4 multi-human quorum packet (" + safePacket.gate.threshold + " of " + safePacket.gate.total +
+            " shares required). It was loaded into the Human Wall panel's quorum decrypt section; fill at least " +
+            safePacket.gate.threshold + " complete share rows there to clear the gate.",
+          "danger"
+        );
+        return;
+      }
+    }
+
     const decryptResult = await decryptCollection(
-      parseDecryptSource(ui.decryptInput.value),
+      source,
       getKeyColors(),
-      { passphrase: getPassphrase() }
+      {
+        passphrase: getPassphrase(),
+        cardCode: state.activeCard ? state.activeCard.code : undefined
+      }
     );
 
     ui.decryptOutput.classList.remove("hidden");
@@ -764,7 +922,10 @@ async function handleDecrypt() {
     setStatus(
       ui.decryptStatus,
       decryptResult.kind === "single"
-        ? "Single " + decryptResult.version + " packet decrypted successfully. The tri-color key set matched."
+        ? (decryptResult.version === "tri-color-cipher/v4"
+          ? "v4 Human Wall single-card packet decrypted successfully (Prism Card " +
+            (state.activeCard ? state.activeCard.id : "unknown") + " · tri-color key set matched)."
+          : "Single " + decryptResult.version + " packet decrypted successfully. The tri-color key set matched.")
         : "Batch decrypt succeeded (" + decryptResult.version + ") and restored " + decryptResult.results.length + " item(s).",
       "success"
     );
@@ -1031,6 +1192,843 @@ async function handleImport(file) {
   }
 }
 
+function escapeHtmlText(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/* ---------- v4 Human Wall: Prism Card ---------- */
+
+function renderCardPreview(card) {
+  if (!card) {
+    ui.cardPreview.classList.add("hidden");
+    ui.cardPreviewLabel.textContent = "-";
+    ui.cardPreviewId.textContent = "-";
+    ui.cardPreviewCode.textContent = "-";
+    ui.cardPreviewSwatches.innerHTML = "";
+    return;
+  }
+  ui.cardPreviewLabel.textContent = card.label || "Prism Card";
+  ui.cardPreviewId.textContent = card.id;
+  ui.cardPreviewCode.textContent = card.code;
+  ui.cardPreviewSwatches.innerHTML = card.swatches.map((swatch) => `
+    <div class="card-swatch" data-hex="${escapeHtmlText(swatch.hex)}" title="${escapeHtmlText(swatch.glyph + " " + swatch.hex)}">
+      <div class="card-swatch-color" style="background:${escapeHtmlText(swatch.hex)}"></div>
+      <span class="card-swatch-glyph">${escapeHtmlText(swatch.glyph)}</span>
+      <span class="card-swatch-hex">${escapeHtmlText(swatch.hex)}</span>
+    </div>`).join("");
+  ui.cardPreview.classList.remove("hidden");
+}
+
+function renderActiveCardInfo(card) {
+  if (!card) {
+    ui.cardActiveInfo.innerHTML =
+      '<span class="active-card-empty">尚未载入 Prism Card。生成或导入后仅保存在当前页面内存中（不写入 localStorage）。</span>';
+    return;
+  }
+  ui.cardActiveInfo.innerHTML = `
+    <div class="active-card-main">
+      <span class="active-card-badge">ACTIVE</span>
+      <strong>${escapeHtmlText(card.id)}</strong>
+      <span>${escapeHtmlText(card.label || "Prism Card")}</span>
+    </div>
+    <div class="active-card-swatches" aria-label="Prism Card 12 色块与符号预览">
+      ${card.swatches.map((swatch, index) => `
+        <span class="mini-swatch" style="background:${escapeHtmlText(swatch.hex)}" title="${escapeHtmlText(String(index + 1).padStart(2, "0") + " " + swatch.glyph + " " + swatch.hex)}">${escapeHtmlText(swatch.glyph)}</span>`).join("")}
+    </div>`;
+}
+
+function syncCardButtons() {
+  const hasCard = Boolean(state.activeCard);
+  ui.cardDownloadHtmlBtn.disabled = !hasCard;
+  ui.cardDownloadJsonBtn.disabled = !hasCard;
+  ui.cardClearBtn.disabled = !hasCard;
+}
+
+function setActiveCard(card, message, tone = "") {
+  state.activeCard = card;
+  renderCardPreview(card);
+  renderActiveCardInfo(card);
+  syncCardButtons();
+  if (message !== undefined) {
+    setStatus(ui.cardStatus, message, tone);
+  }
+  if (state.activeMode === "human" || (ui.singleHumanGate && ui.singleHumanGate.checked)) {
+    refreshPreview();
+  }
+}
+
+async function loadCardFromText(text) {
+  const raw = String(text ?? "").trim();
+  if (!raw) {
+    throw new Error("Paste a Prism Card code or import a card JSON/HTML file.");
+  }
+  let parsedJson = null;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch (_) {
+    parsedJson = null;
+  }
+  let candidate = "";
+  let jsonLabel = "";
+  let jsonCreatedAt = "";
+  if (parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
+    const codeField = parsedJson.code !== undefined ? parsedJson.code : parsedJson.cardCode;
+    if (typeof codeField === "string" && codeField.trim()) {
+      candidate = codeField.trim();
+      if (typeof parsedJson.label === "string") {
+        jsonLabel = parsedJson.label.trim().slice(0, 80);
+      }
+      if (typeof parsedJson.createdAt === "string" && /^\d{4}-\d{2}-\d{2}T/.test(parsedJson.createdAt)) {
+        jsonCreatedAt = parsedJson.createdAt;
+      }
+    }
+  }
+  if (!candidate) {
+    const match = raw.match(/PSPC1(?:-[0-9A-Za-z]{4}){9}/i);
+    candidate = match ? match[0] : raw;
+  }
+  const canonical = normalizePrismCardCode(candidate);
+  parsePrismCardCode(canonical);
+  const [id, swatches] = await Promise.all([
+    derivePrismCardId(canonical),
+    derivePrismCardSwatches(canonical)
+  ]);
+  const card = {
+    schema: PRISM_CARD_SCHEMA,
+    id,
+    label: jsonLabel || "Imported Prism Card",
+    code: canonical,
+    swatches,
+    createdAt: jsonCreatedAt || new Date().toISOString()
+  };
+  setActiveCard(card);
+  if (ui.cardCodeInput) {
+    ui.cardCodeInput.value = canonical;
+  }
+  return card;
+}
+
+async function handleCardGenerate() {
+  if (state.cardGenerating) {
+    return;
+  }
+  state.cardGenerating = true;
+  ui.cardGenerateBtn.disabled = true;
+  setStatus(ui.cardStatus, "Generating a Prism Card locally (160-bit secret, never leaves the browser)...", "");
+  try {
+    const card = await generatePrismCard({ label: ui.cardLabel.value });
+    setActiveCard(
+      card,
+      "Prism Card generated in memory: " + card.id + " · " + card.label +
+        ". Download the printable HTML or JSON and store it offline — the card code is the offline secret and cannot be recovered later.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.cardStatus, "Generation failed: " + error.message, "danger");
+  } finally {
+    state.cardGenerating = false;
+    ui.cardGenerateBtn.disabled = false;
+  }
+}
+
+async function handleCardImportCode() {
+  setStatus(ui.cardStatus, "Importing Prism Card code...", "");
+  try {
+    const card = await loadCardFromText(ui.cardCodeInput.value);
+    setStatus(
+      ui.cardStatus,
+      "Prism Card imported: " + card.id + " · " + card.label +
+        ". Verify the 12 color/glyph swatches against the physical card before use.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.cardStatus, "Import failed: " + error.message, "danger");
+  }
+}
+
+async function handleCardFileImport(event) {
+  const [file] = event.target.files || [];
+  if (!file) {
+    return;
+  }
+  try {
+    if (file.size > MAX_CARD_FILE_BYTES) {
+      throw new Error("Card file is too large (maximum 2 MiB).");
+    }
+    setStatus(ui.cardStatus, "Reading card file " + file.name + "...", "");
+    const card = await loadCardFromText(await file.text());
+    setStatus(
+      ui.cardStatus,
+      "Imported Prism Card " + card.id + " · " + card.label + " from " + file.name +
+        ". Verify the 12 color/glyph swatches against the physical card.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.cardStatus, "Import failed: " + error.message, "danger");
+  } finally {
+    event.target.value = "";
+  }
+}
+
+async function handleCardDownloadHtml() {
+  if (!state.activeCard) {
+    setStatus(ui.cardStatus, "Generate or import a Prism Card before downloading.", "danger");
+    return;
+  }
+  setStatus(ui.cardStatus, "Building printable Prism Card page...", "");
+  try {
+    const html = await buildPrismCardPage(state.activeCard);
+    const filename = sanitizeFilename("prism-card-" + state.activeCard.id, "prism-card") + ".html";
+    triggerDownload(filename, html, "text/html;charset=utf-8");
+    setStatus(
+      ui.cardStatus,
+      "Printable Prism Card page downloaded (" + filename + "). It contains the secret card code and QR; keep it offline.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.cardStatus, "Download failed: " + error.message, "danger");
+  }
+}
+
+function handleCardDownloadJson() {
+  if (!state.activeCard) {
+    setStatus(ui.cardStatus, "Generate or import a Prism Card before downloading.", "danger");
+    return;
+  }
+  const filename = sanitizeFilename("prism-card-" + state.activeCard.id, "prism-card") + ".json";
+  triggerDownload(filename, JSON.stringify(state.activeCard, null, 2), "application/json;charset=utf-8");
+  setStatus(
+    ui.cardStatus,
+    "Prism Card JSON downloaded (" + filename + "). Warning: it contains the secret card code — store it offline, never upload it.",
+    "success"
+  );
+}
+
+function stopCardStream() {
+  // Invalidate any getUserMedia request still waiting for permission.
+  state.cardScanRequestId += 1;
+  if (state.cardScanTimer !== null) {
+    window.clearTimeout(state.cardScanTimer);
+    state.cardScanTimer = null;
+  }
+  state.cardScanning = false;
+  const stream = state.cardStream;
+  state.cardStream = null;
+  if (stream && typeof stream.getTracks === "function") {
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch (_) {}
+    });
+  }
+  if (ui.cardVideo) {
+    try {
+      ui.cardVideo.pause();
+    } catch (_) {}
+    ui.cardVideo.srcObject = null;
+    ui.cardVideo.classList.add("hidden");
+  }
+  ui.cardScanBtn.disabled = false;
+  ui.cardScanStopBtn.disabled = true;
+}
+
+function stopCardScan(tone = "", message = "") {
+  stopCardStream();
+  if (message) {
+    setStatus(ui.cardScanStatus, message, tone);
+  }
+}
+
+function scheduleCardScan() {
+  if (!state.cardScanning) {
+    return;
+  }
+  state.cardScanTimer = window.setTimeout(async () => {
+    state.cardScanTimer = null;
+    try {
+      await scanCardFrame();
+    } catch (error) {
+      stopCardScan("danger", "Camera scan failed: " + error.message + ". Use manual code entry or import a card file instead.");
+      return;
+    }
+    if (state.cardScanning) {
+      scheduleCardScan();
+    }
+  }, 250);
+}
+
+async function scanCardFrame() {
+  if (!state.cardScanning) {
+    return;
+  }
+  const video = ui.cardVideo;
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    return;
+  }
+  if (typeof jsQR !== "function") {
+    throw new Error("jsQR is not loaded");
+  }
+  const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.max(1, Math.round(video.videoWidth * scale));
+  const height = Math.max(1, Math.round(video.videoHeight * scale));
+  const canvas = ui.cardCanvas;
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) {
+    throw new Error("Canvas 2D is unavailable");
+  }
+  context.drawImage(video, 0, 0, width, height);
+  const imageData = context.getImageData(0, 0, width, height);
+  let decoded = null;
+  try {
+    decoded = jsQR(imageData.data, width, height, { inversionAttempts: "dontInvert" });
+  } catch (_) {
+    decoded = null;
+  }
+  if (!decoded || typeof decoded.data !== "string") {
+    return;
+  }
+  const text = decoded.data.trim();
+  stopCardStream();
+  setStatus(ui.cardScanStatus, "QR code detected; importing Prism Card...", "");
+  try {
+    const card = await loadCardFromText(text);
+    setStatus(
+      ui.cardScanStatus,
+      "QR code recognized. Active Prism Card: " + card.id + " · " + card.label + " (kept in page memory only).",
+      "success"
+    );
+    setStatus(
+      ui.cardStatus,
+      "Prism Card imported from camera QR: " + card.id + " · " + card.label +
+        ". Verify the 12 color/glyph swatches against the physical card.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.cardScanStatus, "QR code recognized but the card code is invalid: " + error.message, "danger");
+    setStatus(ui.cardStatus, "Camera QR import failed: " + error.message, "danger");
+  }
+}
+
+async function startCardScan() {
+  if (state.cardScanning) {
+    return;
+  }
+  if (typeof jsQR !== "function") {
+    setStatus(
+      ui.cardScanStatus,
+      "jsQR is not loaded in this page; use manual code entry or import a card JSON/HTML file instead.",
+      "danger"
+    );
+    return;
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    setStatus(
+      ui.cardScanStatus,
+      "Camera access is not supported in this browser/context (HTTPS or localhost is required). Use manual code entry or import a card file instead.",
+      "danger"
+    );
+    return;
+  }
+  setStatus(ui.cardScanStatus, "Requesting camera permission...", "");
+  ui.cardScanBtn.disabled = true;
+  const requestId = state.cardScanRequestId + 1;
+  state.cardScanRequestId = requestId;
+  // Mark the request as active immediately so switching tabs or pressing stop
+  // cancels it even while the browser permission prompt is still open.
+  state.cardScanning = true;
+  ui.cardScanStopBtn.disabled = false;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment" },
+      audio: false
+    });
+    if (requestId !== state.cardScanRequestId || !state.cardScanning) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch (_) {}
+      });
+      return;
+    }
+    if (!ui.cardVideo) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch (_) {}
+      });
+      throw new Error("video element is missing");
+    }
+    state.cardStream = stream;
+    ui.cardVideo.srcObject = stream;
+    ui.cardVideo.classList.remove("hidden");
+    ui.cardScanStopBtn.disabled = false;
+    try {
+      await ui.cardVideo.play();
+    } catch (_) {}
+    setStatus(
+      ui.cardScanStatus,
+      "Camera started (local QR decoding only; frames never leave the browser). Point the Prism Card QR code at the camera...",
+      ""
+    );
+    scheduleCardScan();
+  } catch (error) {
+    if (requestId !== state.cardScanRequestId || !state.cardScanning) {
+      return;
+    }
+    stopCardStream();
+    const reason = error && error.message ? error.message : "permission denied or no camera found";
+    setStatus(
+      ui.cardScanStatus,
+      "Camera unavailable: " + reason + ". Use manual code entry or import a card JSON/HTML file instead.",
+      "danger"
+    );
+  }
+}
+
+function handleCardClear() {
+  stopCardScan("", state.cardScanning ? "Camera scan stopped." : "");
+  if (ui.cardCodeInput) {
+    ui.cardCodeInput.value = "";
+  }
+  document.querySelectorAll(".quorum-card-code, .quorum-share-card").forEach((input) => {
+    input.value = "";
+  });
+  setActiveCard(
+    null,
+    "Active Prism Card cleared from page memory and card-code form fields cleared. Offline card files are unchanged.",
+    ""
+  );
+}
+
+/* ---------- v4 Human Wall: k-of-n quorum encrypt ---------- */
+
+function createQuorumParticipantRow() {
+  const row = document.createElement("section");
+  row.className = "share-row quorum-participant-row";
+  row.innerHTML = `
+    <div class="share-head">
+      <strong>参与者 <span class="participant-index"></span></strong>
+      <button type="button" class="ghost-button quorum-remove-participant">移除</button>
+    </div>
+    <div class="share-pair">
+      <div class="field">
+        <label>标签</label>
+        <input type="text" class="quorum-label" maxlength="64" placeholder="例如：Alice" aria-label="参与者标签" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>口令（可选）</label>
+        <input type="password" class="quorum-passphrase" placeholder="该份额的口令" aria-label="参与者口令" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="share-color-grid">
+      <div class="field"><label>颜色 A</label><input type="text" class="quorum-color" placeholder="#RRGGBB" aria-label="参与者颜色 A" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label>颜色 B</label><input type="text" class="quorum-color" placeholder="#RRGGBB" aria-label="参与者颜色 B" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label>颜色 C</label><input type="text" class="quorum-color" placeholder="#RRGGBB" aria-label="参与者颜色 C" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <div class="field">
+      <label>Prism Card 代码</label>
+      <input type="text" class="quorum-card-code" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="参与者 Prism Card 代码" autocomplete="off" spellcheck="false">
+    </div>`;
+  row.querySelector(".quorum-remove-participant").addEventListener("click", () => {
+    row.remove();
+    refreshQuorumRowNumbers();
+  });
+  return row;
+}
+
+function refreshQuorumRowNumbers() {
+  const rows = [...ui.quorumParticipants.querySelectorAll(".quorum-participant-row")];
+  rows.forEach((row, index) => {
+    const label = row.querySelector(".participant-index");
+    if (label) {
+      label.textContent = String(index + 1);
+    }
+  });
+  const count = Math.max(1, rows.length);
+  ui.quorumThreshold.max = String(count);
+  let value = Number(ui.quorumThreshold.value);
+  if (!Number.isInteger(value)) {
+    value = Math.min(QUORUM_DEFAULT_PARTICIPANTS, count);
+  }
+  value = Math.max(1, Math.min(count, value));
+  ui.quorumThreshold.value = String(value);
+  ui.quorumAddParticipantBtn.disabled = rows.length >= QUORUM_MAX_PARTICIPANTS;
+}
+
+function handleQuorumAddParticipant() {
+  const rows = ui.quorumParticipants.querySelectorAll(".quorum-participant-row");
+  if (rows.length >= QUORUM_MAX_PARTICIPANTS) {
+    setStatus(ui.quorumStatus, "Quorum supports at most " + QUORUM_MAX_PARTICIPANTS + " participants.", "danger");
+    return;
+  }
+  ui.quorumParticipants.appendChild(createQuorumParticipantRow());
+  refreshQuorumRowNumbers();
+  setStatus(ui.quorumStatus, "Participant " + (rows.length + 1) + " added (" + QUORUM_MAX_PARTICIPANTS + " maximum).", "");
+}
+
+function collectQuorumParticipants() {
+  const rows = [...ui.quorumParticipants.querySelectorAll(".quorum-participant-row")];
+  const participants = [];
+  for (const [index, row] of rows.entries()) {
+    const label = row.querySelector(".quorum-label").value.trim();
+    const colors = [...row.querySelectorAll(".quorum-color")].map((input) => input.value.trim());
+    const passphrase = row.querySelector(".quorum-passphrase").value;
+    const cardCode = row.querySelector(".quorum-card-code").value.trim();
+    const isEmpty = !label && colors.every((value) => !value) && !passphrase && !cardCode;
+    if (isEmpty) {
+      continue;
+    }
+    if (!colors.every(Boolean)) {
+      throw new Error(
+        "Participant " + (index + 1) + " is missing colors. Fill color A, B and C (or clear the whole row)."
+      );
+    }
+    if (!cardCode) {
+      throw new Error("Participant " + (index + 1) + " is missing its Prism Card code.");
+    }
+    participants.push({
+      label: label || undefined,
+      colors,
+      passphrase,
+      cardCode
+    });
+  }
+  return participants;
+}
+
+async function handleQuorumEncrypt() {
+  if (state.quorumEncryptBusy) {
+    return;
+  }
+  setStatus(ui.quorumStatus, "Encrypting v4 k-of-n quorum packet...", "");
+  try {
+    const participants = collectQuorumParticipants();
+    if (participants.length < 2) {
+      throw new Error(
+        "Quorum encryption needs at least 2 complete participants (three colors + Prism Card code each)."
+      );
+    }
+    const threshold = Number(ui.quorumThreshold.value);
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > participants.length) {
+      throw new Error(
+        "Threshold must be an integer between 1 and " + participants.length +
+          " (complete participants: " + participants.length + ")."
+      );
+    }
+    state.quorumEncryptBusy = true;
+    ui.quorumRunBtn.disabled = true;
+    const packet = await encryptQuorumPacket(
+      ui.quorumPlain.value,
+      ui.quorumTitle.value,
+      participants,
+      { threshold, kdf: getKdf() }
+    );
+    state.latestQuorumPacket = packet;
+    const jsonText = JSON.stringify(packet, null, 2);
+    ui.quorumOutput.value = jsonText;
+    setQuorumDecryptSource(jsonText);
+    ui.quorumDownloadJsonBtn.disabled = false;
+    ui.quorumDownloadHtmlBtn.disabled = false;
+    const gate = packet.gate;
+    const labels = gate.shares.map((share) => share.label).join(", ");
+    const sampleKdf = gate.shares[0] && gate.shares[0].kdf ? gate.shares[0].kdf.name : "";
+    setStatus(
+      ui.quorumStatus,
+      "v4 human-wall quorum packet generated: " + gate.threshold + " of " + gate.total +
+        " shares required · labels: " + labels + " · " + describeKdf(sampleKdf) +
+        ". Any " + gate.threshold + " complete human share rows can clear the gate.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.quorumStatus, "Quorum encryption failed: " + error.message, "danger");
+  } finally {
+    state.quorumEncryptBusy = false;
+    ui.quorumRunBtn.disabled = false;
+  }
+}
+
+function handleQuorumDownloadJson() {
+  if (!state.latestQuorumPacket) {
+    setStatus(ui.quorumStatus, "Generate a quorum packet before downloading the JSON.", "danger");
+    return;
+  }
+  const filename = sanitizeFilename(state.latestQuorumPacket.title, "prismseal-quorum") + ".json";
+  triggerDownload(
+    filename,
+    JSON.stringify(state.latestQuorumPacket, null, 2),
+    "application/json;charset=utf-8"
+  );
+  setStatus(ui.quorumStatus, "Quorum packet JSON downloaded (" + filename + ").", "success");
+}
+
+function handleQuorumDownloadHtml() {
+  if (!state.latestQuorumPacket) {
+    setStatus(ui.quorumStatus, "Generate a quorum packet before downloading the HTML page.", "danger");
+    return;
+  }
+  try {
+    const html = buildExportPage(state.latestQuorumPacket);
+    const filename = sanitizeFilename(state.latestQuorumPacket.title, "prismseal-quorum") + ".html";
+    triggerDownload(filename, html, "text/html;charset=utf-8");
+    setStatus(
+      ui.quorumStatus,
+      "Standalone v4 Human Wall HTML page exported (" + filename +
+        "). It renders one share row per human; share colors, passphrases and Prism Card codes are never embedded in the page.",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.quorumStatus, "HTML export failed: " + error.message, "danger");
+  }
+}
+
+/* ---------- v4 Human Wall: k-of-n quorum decrypt ---------- */
+
+function clearQuorumDecryptRows(message, tone = "") {
+  ui.quorumDecryptRows.innerHTML = "";
+  state.quorumDecryptPacket = null;
+  state.quorumDecryptPacketId = "";
+  ui.quorumDecryptBtn.disabled = true;
+  if (message !== undefined) {
+    setStatus(ui.quorumDecryptMeta, message, tone);
+  }
+}
+
+function renderQuorumDecryptRows(packet) {
+  const gate = packet.gate;
+  ui.quorumDecryptRows.innerHTML = "";
+  for (const share of gate.shares) {
+    const row = document.createElement("section");
+    row.className = "share-row quorum-decrypt-row";
+    row.dataset.shareIndex = String(share.index);
+    row.innerHTML = `
+      <div class="share-head">
+        <div>
+          <strong>${escapeHtmlText(share.label)}</strong>
+          <span class="share-head-meta">份额 ${escapeHtmlText(String(share.index))} / ${escapeHtmlText(String(gate.total))} · ${share.hasPassphrase ? "需要口令" : "无需口令"}</span>
+        </div>
+        <button type="button" class="ghost-button quorum-fill-current-card">填入当前卡</button>
+      </div>
+      <div class="share-color-grid">
+        <div class="field"><label>颜色 A</label><input type="text" class="quorum-share-color" data-color-index="1" placeholder="#RRGGBB" aria-label="份额 ${escapeHtmlText(String(share.index))} 颜色 A" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><label>颜色 B</label><input type="text" class="quorum-share-color" data-color-index="2" placeholder="#RRGGBB" aria-label="份额 ${escapeHtmlText(String(share.index))} 颜色 B" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><label>颜色 C</label><input type="text" class="quorum-share-color" data-color-index="3" placeholder="#RRGGBB" aria-label="份额 ${escapeHtmlText(String(share.index))} 颜色 C" autocomplete="off" spellcheck="false"></div>
+      </div>
+      <div class="field">
+        <label>份额口令${share.hasPassphrase ? "（必填）" : "（可选）"}</label>
+        <input type="password" class="quorum-share-passphrase" aria-label="份额 ${escapeHtmlText(String(share.index))} 口令" autocomplete="off" spellcheck="false" placeholder="${share.hasPassphrase ? "该份额已启用口令" : "该份额未设置口令，可留空"}">
+      </div>
+      <div class="field">
+        <label>Prism Card 代码</label>
+        <input type="text" class="quorum-share-card" aria-label="份额 ${escapeHtmlText(String(share.index))} Prism Card 代码" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+      </div>`;
+    row.querySelector(".quorum-fill-current-card").addEventListener("click", () => {
+      if (!state.activeCard) {
+        setStatus(
+          ui.quorumDecryptStatus,
+          "No active Prism Card. Generate or import one in the Prism Card section first.",
+          "danger"
+        );
+        return;
+      }
+      row.querySelector(".quorum-share-card").value = state.activeCard.code;
+      setStatus(
+        ui.quorumDecryptStatus,
+        "Filled share " + share.index + " with the active Prism Card (" + state.activeCard.id + ").",
+        ""
+      );
+    });
+    ui.quorumDecryptRows.appendChild(row);
+  }
+}
+
+function prepareQuorumDecryptSource(rawText, options = {}) {
+  const raw = String(rawText ?? "").trim();
+  if (!raw) {
+    clearQuorumDecryptRows("Waiting for a v4 multi-human quorum packet (JSON or exported HTML).", "");
+    return false;
+  }
+  let parsed;
+  try {
+    parsed = parseDecryptSource(raw);
+  } catch (error) {
+    clearQuorumDecryptRows("Parse failed: " + error.message, "danger");
+    return false;
+  }
+  if (
+    Array.isArray(parsed) ||
+    (parsed && typeof parsed === "object" && typeof parsed.version === "string" &&
+      parsed.version.indexOf("tri-color-cipher-batch") === 0)
+  ) {
+    clearQuorumDecryptRows(
+      "This block only decrypts v4 k-of-n quorum packets. Batch/single v1-v3 packets belong in the Decrypt panel.",
+      "danger"
+    );
+    return false;
+  }
+  if (!parsed || typeof parsed !== "object" || parsed.version !== "tri-color-cipher/v4") {
+    const versionText = parsed && typeof parsed === "object" && parsed.version
+      ? String(parsed.version)
+      : "unknown format";
+    clearQuorumDecryptRows(
+      "This block only decrypts v4 k-of-n quorum packets (got " + versionText +
+        "). Use the Decrypt panel for v1/v2/v3 packets.",
+      "danger"
+    );
+    return false;
+  }
+  let safePacket;
+  try {
+    safePacket = validatePacket(parsed);
+  } catch (error) {
+    clearQuorumDecryptRows("Packet validation failed: " + error.message, "danger");
+    return false;
+  }
+  const gate = safePacket.gate;
+  if (gate.total <= 1) {
+    clearQuorumDecryptRows(
+      "This is a v4 single-card (1-of-1) packet. Decrypt it in the Decrypt panel with its Prism Card loaded above.",
+      ""
+    );
+    return false;
+  }
+  const samePacket = state.quorumDecryptPacketId === safePacket.packetId &&
+    ui.quorumDecryptRows.children.length === gate.total;
+  state.quorumDecryptPacket = safePacket;
+  state.quorumDecryptPacketId = safePacket.packetId;
+  if (!samePacket) {
+    renderQuorumDecryptRows(safePacket);
+  }
+  ui.quorumDecryptBtn.disabled = false;
+  const labels = gate.shares.map((share) => share.label).join(", ");
+  setStatus(
+    ui.quorumDecryptMeta,
+    "Parsed v4 human-wall packet: " + gate.threshold + " of " + gate.total +
+      " shares required · title: " + safePacket.title + " · labels: " + labels +
+      ". Fill at least " + gate.threshold + " complete share row(s) below.",
+    "success"
+  );
+  if (!options.silent) {
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Packet parsed. Enter at least " + gate.threshold + " complete share rows and click the decrypt button.",
+      ""
+    );
+  }
+  return true;
+}
+
+function setQuorumDecryptSource(text) {
+  if (state.quorumDecryptParseTimer !== null) {
+    window.clearTimeout(state.quorumDecryptParseTimer);
+    state.quorumDecryptParseTimer = null;
+  }
+  ui.quorumDecryptSource.value = text;
+  return prepareQuorumDecryptSource(text, { silent: true });
+}
+
+function handleQuorumParse() {
+  if (state.quorumDecryptParseTimer !== null) {
+    window.clearTimeout(state.quorumDecryptParseTimer);
+    state.quorumDecryptParseTimer = null;
+  }
+  prepareQuorumDecryptSource(ui.quorumDecryptSource.value);
+}
+
+async function handleQuorumDecryptFile(event) {
+  const [file] = event.target.files || [];
+  if (!file) {
+    return;
+  }
+  try {
+    if (file.size > MAX_SOURCE_BYTES) {
+      throw new Error("File exceeds the supported source size limit.");
+    }
+    const text = await file.text();
+    setQuorumDecryptSource(text);
+  } catch (error) {
+    setStatus(ui.quorumDecryptMeta, "Import failed: " + error.message, "danger");
+  } finally {
+    event.target.value = "";
+  }
+}
+
+async function handleQuorumDecrypt() {
+  if (state.quorumDecryptBusy) {
+    return;
+  }
+  ui.quorumDecryptOutput.value = "";
+  setStatus(ui.quorumDecryptStatus, "Verifying human shares and clearing the human gate...", "");
+  try {
+    const packet = state.quorumDecryptPacket;
+    if (!packet || packet.version !== "tri-color-cipher/v4" || !packet.gate || packet.gate.total <= 1) {
+      throw new Error("Paste or import a v4 multi-human quorum packet first.");
+    }
+    const rows = [...ui.quorumDecryptRows.querySelectorAll("[data-share-index]")];
+    const credentials = [];
+    for (const row of rows) {
+      const shareIndex = Number(row.dataset.shareIndex);
+      const colors = [...row.querySelectorAll(".quorum-share-color")].map((input) => input.value.trim());
+      if (!colors.every(Boolean)) {
+        continue;
+      }
+      credentials.push({
+        colors,
+        passphrase: row.querySelector(".quorum-share-passphrase").value,
+        cardCode: row.querySelector(".quorum-share-card").value.trim(),
+        shareIndex
+      });
+    }
+    if (credentials.length === 0) {
+      throw new Error(
+        "Enter all three colors for at least one human share row (passphrase and Prism Card code are also required when the share uses them)."
+      );
+    }
+    state.quorumDecryptBusy = true;
+    ui.quorumDecryptBtn.disabled = true;
+    const result = await decryptCollection(packet, null, { credentials });
+    ui.quorumDecryptOutput.value = result.formatted;
+    setStatus(
+      ui.quorumDecryptStatus,
+      "Human gate cleared. v4 quorum packet decrypted (" + packet.gate.threshold + " of " +
+        packet.gate.total + " required; " + credentials.length + " share row(s) submitted).",
+      "success"
+    );
+  } catch (error) {
+    setStatus(ui.quorumDecryptStatus, "Decrypt failed: " + error.message, "danger");
+  } finally {
+    state.quorumDecryptBusy = false;
+    ui.quorumDecryptBtn.disabled = !state.quorumDecryptPacket;
+  }
+}
+
+function syncSingleHumanGateUi() {
+  const enabled = Boolean(ui.singleHumanGate && ui.singleHumanGate.checked);
+  if (ui.singleEncryptBtn) {
+    ui.singleEncryptBtn.textContent = enabled ? "生成 v4 人类气闸密文包" : "生成 v3 密文包";
+  }
+  refreshPreview();
+}
+
+function initHumanPanel() {
+  renderCardPreview(null);
+  renderActiveCardInfo(null);
+  syncCardButtons();
+  if (ui.quorumParticipants && !ui.quorumParticipants.children.length) {
+    for (let index = 0; index < QUORUM_DEFAULT_PARTICIPANTS; index += 1) {
+      ui.quorumParticipants.appendChild(createQuorumParticipantRow());
+    }
+  }
+  refreshQuorumRowNumbers();
+  syncSingleHumanGateUi();
+}
+
 function syncRotateNewKeyFields() {
   const enabled = Boolean(ui.rotateChangeKey.checked);
   ui.rotateNewKeyFields.classList.toggle("hidden", !enabled);
@@ -1187,12 +2185,57 @@ function bindEvents() {
       event.target.value = "";
     }
   });
+
+  ui.singleHumanGate.addEventListener("change", syncSingleHumanGateUi);
+
+  ui.cardGenerateBtn.addEventListener("click", handleCardGenerate);
+  ui.cardImportBtn.addEventListener("click", handleCardImportCode);
+  ui.cardCodeInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      handleCardImportCode();
+    }
+  });
+  ui.cardFileInput.addEventListener("change", handleCardFileImport);
+  ui.cardDownloadHtmlBtn.addEventListener("click", handleCardDownloadHtml);
+  ui.cardDownloadJsonBtn.addEventListener("click", handleCardDownloadJson);
+  ui.cardClearBtn.addEventListener("click", handleCardClear);
+  ui.cardScanBtn.addEventListener("click", () => {
+    startCardScan().catch((error) => {
+      stopCardScan("danger", "Camera scan failed: " + error.message);
+    });
+  });
+  ui.cardScanStopBtn.addEventListener("click", () => {
+    stopCardScan("", "Camera scan stopped.");
+  });
+
+  ui.quorumAddParticipantBtn.addEventListener("click", handleQuorumAddParticipant);
+  ui.quorumRunBtn.addEventListener("click", handleQuorumEncrypt);
+  ui.quorumDownloadJsonBtn.addEventListener("click", handleQuorumDownloadJson);
+  ui.quorumDownloadHtmlBtn.addEventListener("click", handleQuorumDownloadHtml);
+  ui.quorumParseBtn.addEventListener("click", handleQuorumParse);
+  ui.quorumDecryptSource.addEventListener("input", () => {
+    if (state.quorumDecryptParseTimer !== null) {
+      window.clearTimeout(state.quorumDecryptParseTimer);
+    }
+    state.quorumDecryptParseTimer = window.setTimeout(() => {
+      state.quorumDecryptParseTimer = null;
+      prepareQuorumDecryptSource(ui.quorumDecryptSource.value, { silent: true });
+    }, 250);
+  });
+  ui.quorumDecryptFile.addEventListener("change", handleQuorumDecryptFile);
+  ui.quorumDecryptBtn.addEventListener("click", handleQuorumDecrypt);
+
+  window.addEventListener("pagehide", () => {
+    stopCardStream();
+  });
 }
 
 function init() {
   initSamples();
   bindEvents();
   assignPreset(["#FF0033", "#00C853", "#2979FF"]);
+  initHumanPanel();
   try {
     const current = getKeyColors();
     current.forEach((hex, index) => {

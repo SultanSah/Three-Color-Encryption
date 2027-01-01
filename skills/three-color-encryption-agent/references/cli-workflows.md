@@ -9,8 +9,9 @@
 5. [Migration](#migration)
 6. [Rotation](#rotation)
 7. [File encryption](#file-encryption)
-8. [Output conventions](#output-conventions)
-9. [Operational guidance](#operational-guidance)
+8. [Human Wall v4 and Prism Cards](#human-wall)
+9. [Output conventions](#output-conventions)
+10. [Operational guidance](#operational-guidance)
 
 <a id="execution-model"></a>
 ## 1. Execution model
@@ -31,6 +32,8 @@ Available commands:
 - `encrypt-file`
 - `decrypt-file`
 - `rotate-file`
+- `card`
+- `quorum-encrypt`
 - `help`
 - `version`
 
@@ -60,7 +63,7 @@ node cli.js encrypt `
   --html-out ".\\outputs\\launch-note.html"
 ```
 
-KDF flags (v3 only): `--kdf argon2id|pbkdf2`; Argon2id `--iterations` (t, 2–10, default 2), `--memory-kib` (m, 19,456–262,144, default 19,456), `--parallelism` (p, 1–4, default 1); PBKDF2 `--iterations` 600,000–2,000,000 (default 600,000). Passphrase: `--passphrase`, `--passphrase-file`, or `PRISMSEAL_PASSPHRASE`. `--format v1`/`--format v2` are legacy-only and reject passphrase/KDF flags (`v1` prints a warning). Stdout prints the packet JSON.
+KDF flags (v3/v4; rejected for v1/v2): `--kdf argon2id|pbkdf2`; Argon2id `--iterations` (t, 2–10, default 2), `--memory-kib` (m, 19,456–262,144, default 19,456), `--parallelism` (p, 1–4, default 1); PBKDF2 `--iterations` 600,000–2,000,000 (default 600,000). Passphrase: `--passphrase`, `--passphrase-file`, or `PRISMSEAL_PASSPHRASE` (applies to v3/v4). `--format v1`/`--format v2` are legacy-only and reject passphrase/KDF flags (`v1` prints a warning). Stdout prints the packet JSON.
 
 <a id="batch-encryption"></a>
 ## 3. Batch encryption
@@ -174,13 +177,52 @@ node cli.js rotate-file `
 
 `encrypt-file` streams v3 files up to 16 GiB (default 1 MiB chunks; `--chunk-size` 65,536–4,194,304; at most 16,384 chunks; effective max `min(16 GiB, 16,384 × chunkSize)`). Optional `--title`, `--mime`, KDF flags; `--format v2` writes the legacy in-memory container (64 MiB limit). `decrypt-file` auto-detects v2/v3 magic. `rotate-file` preserves the input chunk size for v3 input; v2 input is upgraded to v3. All file commands refuse to overwrite existing outputs without `--force`; failed streaming operations leave no partial output.
 
+<a id="human-wall"></a>
+## 8. Human Wall v4 and Prism Cards
+
+```powershell
+node cli.js card generate --label "Alice" --out ".\\outputs\\alice-card.html" --json-out ".\\outputs\\alice-card.json"
+
+node cli.js encrypt `
+  --color "#FF0033" --color "#00C853" --color "#2979FF" `
+  --format v4 --card-file ".\\outputs\\alice-card.json" `
+  --passphrase "fourth secret" --title "Human-only note" `
+  --text-file ".\\inputs\\note.txt" `
+  --out ".\\outputs\\note.v4.json" --html-out ".\\outputs\\note.v4.html"
+
+node cli.js decrypt `
+  --color "#FF0033" --color "#00C853" --color "#2979FF" `
+  --card-file ".\\outputs\\alice-card.json" --passphrase "fourth secret" `
+  --input-file ".\\outputs\\note.v4.json"
+```
+
+Quorum (2-of-3 example): participant JSON files `{label, colors:[3], passphrase, cardCode|cardFile}`; credential JSON files for decrypt `{colors, passphrase, shareIndex, cardCode|cardFile}`.
+
+```powershell
+node cli.js quorum-encrypt --threshold 2 `
+  --participant-file ".\\outputs\\p1.json" `
+  --participant-file ".\\outputs\\p2.json" `
+  --participant-file ".\\outputs\\p3.json" `
+  --title "Board memo" --text-file ".\\inputs\\memo.txt" `
+  --out ".\\outputs\\memo.v4.json"
+
+node cli.js decrypt `
+  --credential-file ".\\outputs\\c1.json" `
+  --credential-file ".\\outputs\\c3.json" `
+  --input-file ".\\outputs\\memo.v4.json"
+```
+
+- v4 is single-card or k-of-n quorum only; `batch`/`encrypt-file`/`decrypt-file`/`migrate`/`rotate` reject v4.
+- Card HTML/JSON contain a secret bearer card code; keep offline, never print/log/exfiltrate. Stdout summary of `card generate` omits the code.
+- Quorum: 1–16 shares, `--threshold` required and must be ≤ participant count; each human has own colors/passphrase/card; any k valid shares decrypt; a single human holding k cards can satisfy k-of-n.
+
 <a id="output-conventions"></a>
-## 8. Output conventions
+## 9. Output conventions
 
 Use stdout when the user wants an immediate JSON result in chat. Use file outputs when the user wants reusable artifacts (JSON, HTML, ZIP, `.pseal`). File commands never print raw file bytes to stdout.
 
 <a id="operational-guidance"></a>
-## 9. Operational guidance
+## 10. Operational guidance
 
 - Prefer repeated `--color` flags for reliability.
 - Prefer `--input-file` or `--text-file` for multiline content.
@@ -188,3 +230,4 @@ Use stdout when the user wants an immediate JSON result in chat. Use file output
 - Use v3 for every new artifact; do not use `--format v1`/`--format v2` unless explicitly asked for legacy compatibility.
 - Keep generated artifacts inside the requested workspace unless the user explicitly asks for another path.
 - If the user requests a behavior change, update `shared/tri-color-core.js` first and then adjust CLI, UI, docs, and tests.
+- For v4, never expose Prism Card codes or credential files in chat/logs; remind the user that the Human Wall is a possession/quorum barrier, not an absolute proof of humanity, and no independent third-party audit exists.

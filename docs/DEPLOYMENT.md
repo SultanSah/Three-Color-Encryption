@@ -34,6 +34,7 @@ The build creates:
 - `dist/app.js`
 - `dist/shared/tri-color-core.js`
 - `dist/shared/argon2-runtime.js` and `dist/vendor/noble-hashes/` (Argon2id runtime for v3 export pages)
+- `dist/shared/prism-card.js`, `dist/vendor/qrcode-generator/`, and `dist/vendor/jsqr/` (v4 Prism Cards, QR generation, and local camera scanning)
 - copied static assets and metadata files
 - `dist/version.json`
 
@@ -82,6 +83,7 @@ You can deploy `dist/` to:
 - all encryption and decryption run in the browser
 - `dist/` must include `shared/tri-color-core.js` alongside `app.js` (the build script copies it)
 - `dist/` must include `shared/argon2-runtime.js` and `vendor/noble-hashes/` (the build script copies both; v3 export pages and Argon2id depend on them)
+- `dist/` must include `shared/prism-card.js`, `vendor/qrcode-generator/`, and `vendor/jsqr/` (the build script copies them; v4 Human Wall pages/workbench depend on them)
 - `index.html` references only relative assets; keep them together when deploying
 
 ## Recommended Release Flow

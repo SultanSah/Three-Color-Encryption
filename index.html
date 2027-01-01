@@ -6,17 +6,17 @@
   <title>PrismSeal 三原色密码工作台</title>
   <meta
     name="description"
-    content="利用三组原始颜色代码构造顺序无关的颜色密钥，默认以 Argon2id 与可选口令生成 v3 密文包、独立页面、批量 ZIP、v3 分块流式加密文件，并支持 v1/v2 迁移与三色轮换。"
+    content="利用三组原始颜色代码构造顺序无关的颜色密钥：v3 默认以 Argon2id 与可选口令生成密文包、独立页面、批量 ZIP、分块流式加密文件并支持迁移/轮换；v4 人类气闸以离线 Prism Card 与 k-of-n 人类份额保护单卡与阈值密文包。"
   >
   <meta name="theme-color" content="#08121f">
   <meta property="og:title" content="PrismSeal">
-  <meta property="og:description" content="Tri-color, order-free encryption workbench for v3 packets, streaming files, passphrase support, migration and rotation.">
+  <meta property="og:description" content="Tri-color, order-free encryption workbench for v3 packets, streaming files, migration and rotation, plus the v4 Human Wall with offline Prism Cards and k-of-n human quorum.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sultansah.github.io/Three-Color-Encryption/">
   <meta property="og:image" content="./assets/social-preview.svg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="PrismSeal">
-  <meta name="twitter:description" content="Tri-color, order-free v3 encryption workbench with streaming .pseal files, migration and key rotation.">
+  <meta name="twitter:description" content="Tri-color, order-free v3 encryption workbench with streaming .pseal files and rotation, plus v4 Human Wall Prism Cards and k-of-n quorum.">
   <meta name="twitter:image" content="./assets/social-preview.svg">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -37,7 +37,8 @@
         </div>
       </div>
       <div class="topbar-note">
-        <span>v3 Cipher Suite</span>
+        <span>v3 Suite + v4 Human Wall</span>
+        <span>Prism Card · k-of-n Quorum</span>
         <span>Argon2id + PBKDF2</span>
         <span>Streaming &amp; Rotate</span>
       </div>
@@ -49,8 +50,9 @@
         <h1>把三组原始颜色代码，升级成可发布的视觉密钥系统</h1>
         <p class="hero-text">
           PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架，默认经 Argon2id（19 MiB · 2 次迭代）
-          派生为 AES-GCM 256 位密钥，并可叠加一道可选口令作为第四因子。PBKDF2-SHA256（600,000 次迭代）
-          仅作显式的兼容回退；v3 文件以 1 MiB 分块流式加解密，最高支持 16 GiB（仍受浏览器内存限制）。
+          派生为 AES-GCM 256 位密钥，并可叠加一道可选口令作为第四因子。v3 继续承担普通单条、批量、
+          1 MiB 分块流式文件与迁移/轮换；v4 人类气闸在密文包之上再绑定一张离线 Prism Card 与多份人类份额
+          （单卡 1-of-1 或 k-of-n 阈值）。PBKDF2-SHA256（600,000 次迭代）仅作显式的兼容回退。
         </p>
         <div class="flow-grid">
           <div class="flow-card">
@@ -68,6 +70,14 @@
           <div class="flow-card">
             <strong>迁移、轮换与流式文件</strong>
             <span>v1/v2 升级 v3、三色与口令轮换、1 MiB 分块 .pseal 文件。</span>
+          </div>
+          <div class="flow-card">
+            <strong>v4 人类气闸 · Prism Card</strong>
+            <span>离线 Prism Card 作为额外的人类持有因子；卡片代码只在本机内存中处理。</span>
+          </div>
+          <div class="flow-card">
+            <strong>k-of-n 人类阈值</strong>
+            <span>2–16 位参与者，任意 k 份人类份额（三色 + 可选口令 + 卡片）齐备才能解除气闸。</span>
           </div>
         </div>
       </article>
@@ -110,6 +120,8 @@
         <p class="panel-copy">
           当前颜色组与可选口令作用于单条、批量、文件、解密和迁移/轮换。v3 默认使用 Argon2id
           （19 MiB 内存、2 次迭代、并行度 1）派生 AES-GCM 256 位密钥；口令是可选第四因子，留空则只依赖三色。
+          v4 人类气闸把当前三色、可选口令、KDF 与一张离线 Prism Card 共同绑定；阈值加密中每位参与者使用自己的
+          三色、口令与卡片代码。普通单条、批量、文件与迁移/轮换仍默认使用 v3。
           Argon2id 不可用或需要兼容时，可显式回退到 PBKDF2-SHA256 600,000 次迭代——它更通用，但抗 GPU
           暴力破解能力弱于 Argon2id。解密时颜色集合一致即可（顺序无关）；v1/v2 旧包仍可解密，并可在「迁移 / 轮换」中升级为 v3。
         </p>
@@ -191,8 +203,9 @@
             <p class="eyebrow">Console</p>
             <h2>发布版控制台</h2>
             <p class="panel-copy">
-              单条、批量、解密、文件和迁移/轮换五种工作流共用同一套三色密钥、可选共享口令与 KDF 选择。
-              v3 输出支持 JSON、独立 HTML 页面、批量 ZIP 与分块流式 .pseal 文件；v1/v2 旧包可解密并在迁移/轮换中升级为 v3。
+              单条、批量、解密、文件、迁移/轮换与人类气闸六种工作流共用同一套三色密钥、可选共享口令与 KDF 选择。
+              v3 输出支持 JSON、独立 HTML 页面、批量 ZIP 与分块流式 .pseal 文件；v4 人类气闸支持单卡与 k-of-n 阈值密文包
+              及带份额输入行的独立 HTML 页面。v4 不支持批量、文件与迁移/轮换；v1/v2 旧包仍可解密并升级为 v3。
             </p>
           </div>
           <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
@@ -201,6 +214,7 @@
             <button type="button" class="mode-tab" data-mode="decrypt">解密验证</button>
             <button type="button" class="mode-tab" data-mode="file">文件加解密</button>
             <button type="button" class="mode-tab" data-mode="rotate">迁移 / 轮换</button>
+            <button type="button" class="mode-tab" data-mode="human">人类气闸</button>
           </div>
         </div>
 
@@ -215,6 +229,14 @@
                 <label for="singlePlain">待加密内容</label>
                 <textarea id="singlePlain" placeholder="输入你想封装进混色页面里的明文内容。"></textarea>
               </div>
+              <label class="check-row" for="singleHumanGate">
+                <input id="singleHumanGate" type="checkbox">
+                <span>v4 人类气闸（需已载入 Prism Card）</span>
+              </label>
+              <p class="field-note single-human-note">
+                不勾选时默认输出 v3 密文包。勾选后使用当前三色、共享口令、KDF 与「人类气闸」中已载入的离线 Prism Card
+                生成 1-of-1 v4 密文包；未载入卡片会直接报错。
+              </p>
               <div class="button-row">
                 <button type="button" class="primary-button" id="singleEncryptBtn">生成 v3 密文包</button>
                 <button type="button" class="secondary-button" id="singleDownloadPageBtn">导出独立页面</button>
@@ -227,10 +249,10 @@
             <div>
               <div class="field">
                 <label for="singlePacketOutput">单条密文包 JSON</label>
-                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条 v3 密文包。"></textarea>
+                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条 v3 或 v4 密文包。"></textarea>
               </div>
               <div class="status-box" id="singleStatus" aria-live="polite">
-                尚未生成单条密文包。默认使用 v3 + Argon2id；共享口令留空时仅依赖三色密钥。
+                尚未生成单条密文包。默认使用 v3 + Argon2id；共享口令留空时仅依赖三色密钥。勾选 v4 人类气闸后需要已载入的 Prism Card。
               </div>
             </div>
           </div>
@@ -252,7 +274,7 @@
               </div>
               <div class="batch-hint">
                 批量模式约定：每一行代表一个待加密项。若使用 <code>标题 | 内容</code> 形式，会优先采用左侧标题。
-                v3 单容器最多 20 项，共用同一 KDF 参数、口令模式与三色密钥。
+                v3 单容器最多 20 项，共用同一 KDF 参数、口令模式与三色密钥。批量始终输出 v3；v4 人类气闸密文包不能放入批量容器。
               </div>
               <div class="button-row">
                 <button type="button" class="primary-button" id="batchEncryptBtn">批量生成 v3 密文包</button>
@@ -297,7 +319,7 @@
                 <label for="decryptInput">待解密数据</label>
                 <textarea
                   id="decryptInput"
-                  placeholder="支持三种输入：单条密文包、批量容器、或从导出 HTML 中提取的密文数据。带口令的 v3 数据请在左侧填写共享口令。"
+                  placeholder="支持 v1/v2/v3 单条密文包、批量容器、v4 单卡密文包（需在「人类气闸」中载入对应 Prism Card），或导出 HTML 源码。带口令的 v3/v4 数据请填写左侧共享口令；v4 多人类阈值包会自动转交「人类气闸」的阈值解密区。"
                 ></textarea>
               </div>
               <div class="field">
@@ -316,7 +338,7 @@
             </div>
             <div>
               <div class="status-box" id="decryptStatus" aria-live="polite">
-                尚未解密。v1/v2/v3 密文都按自身记录的算法与 KDF 解密；若三色集合或口令不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
+                尚未解密。v1/v2/v3/v4 密文都按自身记录的算法与 KDF 解密；v4 单卡密文包还需要当前生效的 Prism Card。若三色集合、口令或卡片不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
               </div>
               <div class="output-box hidden" id="decryptOutput"></div>
             </div>
@@ -345,6 +367,7 @@
               <div class="status-box" id="fileStatus" aria-live="polite">
                 尚未选择文件。v3 .pseal 以 1 MiB 分块流式加解密（16 GiB 上限，浏览器仍需在内存中组装下载 Blob）；
                 文件名、MIME 类型、标题与内容均加密。v2 旧容器走内存路径（≤ 64 MiB），v1/v2 包可在「迁移 / 轮换」升级。
+                文件模式固定使用 v3 流式容器，不支持 v4 人类气闸。
               </div>
               <div class="mono-box">
                 File format: PRISMSEALFILEv3 · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB)
@@ -420,6 +443,7 @@
                 单条输出：JSON 为轮换后的 <code>v3 packet</code>，可导出独立 HTML；批量输出：JSON 在单个信封时返回信封、多分卷时返回信封数组，
                 HTML 导出不可用，ZIP 会打包全部分卷的 <code>batch-envelope.json</code> 与逐项独立页面。
                 不换三色时等于迁移（颜色不变、旧版本升级）；换三色后必须用新三色与新口令解密。批量项超过单容器上限时会自动拆分为多个信封。
+                v4 人类气闸密文包不受迁移/轮换支持，请先用人类份额解密后重新创建 v4 密文包。
               </p>
             </div>
             <div>
@@ -447,10 +471,192 @@
             </div>
           </div>
         </section>
+
+        <section class="mode-panel" data-panel="human">
+          <div class="human-intro">
+            <p class="eyebrow">v4 Human Wall / 人类气闸</p>
+            <h3>Prism Card 离线卡 · 单卡与 k-of-n 人类阈值</h3>
+            <p>
+              v4 人类气闸把离线 <strong>Prism Card</strong> 作为额外的人类持有因子：单卡模式需要当前三色、可选口令、KDF
+              与已载入的卡片代码；多人类阈值（k-of-n）模式把内容密钥拆成 n 份，任何 k 份人类份额（各自的三色、口令与卡片）
+              齐备才能恢复。普通单条、批量、流式文件与迁移/轮换仍默认使用 v3，不受此处影响。
+            </p>
+            <p>
+              卡片代码与二维码是离线秘密，只在当前页面的内存中处理，不会写入 localStorage，也不会上传到任何服务器；
+              刷新或关闭页面后需要重新生成、粘贴或导入卡片。浏览器气闸提高的是“必须同时持有实体卡片与多份人类份额”的成本，
+              并不是“AI 永远无法破解”的绝对保证：请仍使用强三色密钥、独立口令与安全的离线保管。
+            </p>
+          </div>
+
+          <div class="human-grid">
+            <article class="human-card">
+              <p class="eyebrow">Prism Card</p>
+              <h3>离线卡管理</h3>
+              <div class="field">
+                <label for="cardLabel">卡片标签（可选）</label>
+                <input id="cardLabel" type="text" maxlength="80" value="Personal Prism Card" placeholder="例如：Alice 的离线卡">
+              </div>
+              <div class="button-row single">
+                <button type="button" class="primary-button" id="cardGenerateBtn">生成 Prism Card</button>
+              </div>
+              <div class="button-row">
+                <button type="button" class="ghost-button" id="cardDownloadHtmlBtn" disabled>下载可打印卡片 HTML</button>
+                <button type="button" class="ghost-button" id="cardDownloadJsonBtn" disabled>下载卡片 JSON</button>
+              </div>
+              <p class="field-note">
+                下载的 HTML / JSON 都包含卡片秘密代码：HTML 含二维码与 12 个色块/符号，可直接打印；JSON 适合离线备份。
+                两者都只应离线保存，切勿上传或放入版本库。
+              </p>
+
+              <div class="active-card-box">
+                <div class="active-card-label">当前生效的 Prism Card</div>
+                <div class="active-card-info" id="cardActiveInfo">尚未载入 Prism Card。</div>
+              </div>
+
+              <div class="card-preview hidden" id="cardPreview">
+                <div class="card-preview-head">
+                  <div>
+                    <span class="card-preview-kicker">Prism Card 预览</span>
+                    <strong id="cardPreviewLabel">-</strong>
+                  </div>
+                  <span class="card-preview-id" id="cardPreviewId">-</span>
+                </div>
+                <div class="card-preview-code" id="cardPreviewCode">-</div>
+                <div class="card-swatches" id="cardPreviewSwatches"></div>
+              </div>
+
+              <div class="sub-panel human-sub-panel">
+                <p class="sub-panel-title">
+                  导入卡片：手动输入 / 粘贴卡片代码，或导入 JSON / HTML / TXT 文件。导入时会校验长度、字符与校验位并显示明确错误。
+                </p>
+                <div class="field">
+                  <label for="cardCodeInput">Prism Card 代码</label>
+                  <input id="cardCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX">
+                </div>
+                <div class="button-row single">
+                  <button type="button" class="secondary-button" id="cardImportBtn">导入卡片代码</button>
+                </div>
+                <div class="field">
+                  <label for="cardFileInput">或导入卡片文件（.json / .html / .htm / .txt）</label>
+                  <input id="cardFileInput" type="file" accept=".json,.html,.htm,.txt">
+                </div>
+              </div>
+
+              <div class="sub-panel human-sub-panel">
+                <p class="sub-panel-title">
+                  摄像头扫码：仅在本机用 jsQR 识别二维码，画面不会上传。需要摄像头权限；摄像头或 jsQR 不可用时，手动输入代码始终可用。
+                </p>
+                <video id="cardVideo" class="card-video hidden" autoplay playsinline muted></video>
+                <canvas id="cardCanvas" class="hidden" aria-hidden="true"></canvas>
+                <div class="button-row">
+                  <button type="button" class="secondary-button" id="cardScanBtn">开始扫码</button>
+                  <button type="button" class="ghost-button" id="cardScanStopBtn" disabled>停止扫码</button>
+                </div>
+                <div class="status-box" id="cardScanStatus" aria-live="polite">摄像头未开启。扫码只在本机识别卡片二维码。</div>
+              </div>
+
+              <div class="button-row single">
+                <button type="button" class="ghost-button" id="cardClearBtn" disabled>清除当前 Prism Card</button>
+              </div>
+              <div class="status-box" id="cardStatus" aria-live="polite">
+                尚未生成或导入 Prism Card。卡片只保存在当前页面内存中（不写入 localStorage）；请先生成或导入，然后在「单条加密」中勾选 v4 人类气闸，或在下方进行阈值加密。
+              </div>
+            </article>
+
+            <article class="human-card">
+              <p class="eyebrow">k-of-n Quorum</p>
+              <h3>多人类阈值加密</h3>
+              <p class="field-note">
+                每位参与者使用自己的三色、可选口令与 Prism Card 代码。至少需要 2 位完整参与者（最多 16 位）；任意 k 份份额齐备才能解密，k 不大于有效参与者数。
+              </p>
+              <div class="field">
+                <label for="quorumTitle">页面标题</label>
+                <input id="quorumTitle" type="text" value="PrismSeal 阈值密文" placeholder="例如：董事会决议 / 多签托管">
+              </div>
+              <div class="field">
+                <label for="quorumPlain">待加密内容</label>
+                <textarea id="quorumPlain" placeholder="输入需要 k-of-n 人类气闸保护的明文内容。"></textarea>
+              </div>
+              <div class="share-head quorum-list-head">
+                <strong>参与者</strong>
+                <span class="share-head-meta">2–16 人 · 每人三色 + 可选口令 + Prism Card</span>
+              </div>
+              <div id="quorumParticipants" class="quorum-participants"></div>
+              <div class="button-row">
+                <button type="button" class="ghost-button" id="quorumAddParticipantBtn">添加参与者</button>
+                <div class="threshold-row">
+                  <label for="quorumThreshold">解密所需阈值 k</label>
+                  <input id="quorumThreshold" type="number" min="1" max="2" step="1" value="2">
+                </div>
+              </div>
+              <div class="button-row single">
+                <button type="button" class="primary-button" id="quorumRunBtn">生成 v4 阈值密文包</button>
+              </div>
+              <div class="status-box" id="quorumStatus" aria-live="polite">
+                尚未生成阈值密文包。默认复用左侧 KDF；每位参与者各自的口令留空表示该份额不设口令。至少需要 2 位完整参与者。
+              </div>
+              <div class="field">
+                <label for="quorumOutput">阈值密文包 JSON</label>
+                <textarea id="quorumOutput" readonly placeholder="生成后会在这里输出 v4 多人类阈值密文包。"></textarea>
+              </div>
+              <div class="button-row">
+                <button type="button" class="ghost-button" id="quorumDownloadJsonBtn" disabled>下载阈值 JSON</button>
+                <button type="button" class="ghost-button" id="quorumDownloadHtmlBtn" disabled>下载独立 HTML 页面</button>
+              </div>
+            </article>
+          </div>
+
+          <article class="human-card human-decrypt-card">
+            <p class="eyebrow">Clear the Gate</p>
+            <h3>多人类阈值解密</h3>
+            <p class="field-note">
+              粘贴 v4 多人类阈值密文包 JSON 或导出 HTML 源码，或导入文件。解析后会按份额渲染输入行；至少填写 k 份完整份额
+              （三个颜色必填，其余按份额提示填写口令与卡片代码）。单卡 v4 密文包请在「解密验证」面板用当前 Prism Card 解密。
+            </p>
+            <div class="content-grid human-decrypt-grid">
+              <div>
+                <div class="field">
+                  <label for="quorumDecryptSource">v4 阈值密文包 / 导出 HTML</label>
+                  <textarea id="quorumDecryptSource" placeholder="粘贴 v4 阈值密文包 JSON，或导出 HTML 页面源码。"></textarea>
+                </div>
+                <div class="field">
+                  <label for="quorumDecryptFile">导入阈值 JSON / HTML</label>
+                  <input id="quorumDecryptFile" type="file" accept=".json,.html,.htm,.txt">
+                </div>
+                <div class="button-row single">
+                  <button type="button" class="secondary-button" id="quorumParseBtn">解析密文包</button>
+                </div>
+              </div>
+              <div>
+                <div class="status-box" id="quorumDecryptMeta" aria-live="polite">
+                  尚未解析。解析成功后会在下方显示每个份额的输入行；最少需要 k 份有效份额。
+                </div>
+                <div class="button-row single quorum-decrypt-action">
+                  <button type="button" class="primary-button" id="quorumDecryptBtn" disabled>用人类份额解密</button>
+                </div>
+                <div class="status-box" id="quorumDecryptStatus" aria-live="polite">
+                  尚未解密。缺少份额、卡片代码不匹配或口令错误会由核心直接拒绝并显示原因。
+                </div>
+              </div>
+            </div>
+            <div id="quorumDecryptRows" class="quorum-decrypt-rows"></div>
+            <div class="field quorum-output-field">
+              <label for="quorumDecryptOutput">解密明文</label>
+              <textarea id="quorumDecryptOutput" readonly placeholder="人类气闸解除后，明文会显示在这里。"></textarea>
+            </div>
+          </article>
+
+          <p class="batch-hint human-scope-note">
+            <strong>范围说明：</strong>v4 仅支持单卡（1-of-1）与 k-of-n 阈值两种密文包及其独立 HTML 页面；批量处理、文件加解密与迁移/轮换继续使用 v3，
+            v4 密文包不能进入批量容器，也不受迁移/轮换支持（请先用人类份额解密，再重新生成 v4 密文包）。独立页面中的份额输入只在浏览器本地处理，
+            页面本身不包含 Prism Card 代码、口令或明文。
+          </p>
+        </section>
       </section>
     </section>
   </div>
 
+  <script src="./vendor/jsqr/jsQR.js"></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

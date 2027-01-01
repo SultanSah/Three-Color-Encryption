@@ -1,7 +1,7 @@
 interface:
   display_name: "PrismSeal Agent"
-  short_description: "Run PrismSeal v3 crypto, files, rotation, and migration via CLI."
-  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, rotate, migrate, or package tri-color content in this repository."
+  short_description: "Run PrismSeal crypto, Prism Cards, and migration via CLI."
+  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, create Prism Card human-gate packets, rotate, migrate, or package tri-color content in this repository."
 
 policy:
   allow_implicit_invocation: true

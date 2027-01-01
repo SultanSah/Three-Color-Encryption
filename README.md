@@ -21,7 +21,7 @@
   <a href="https://github.com/SultanSah/Three-Color-Encryption/blob/main/LICENSE"><img src="https://img.shields.io/github/license/SultanSah/Three-Color-Encryption" alt="MIT License"></a>
   <a href="https://github.com/SultanSah/Three-Color-Encryption"><img src="https://img.shields.io/badge/repository-SultanSah%2FThree--Color--Encryption-24292f?logo=github" alt="Repository"></a>
   <img src="https://img.shields.io/badge/npm%20deps-none-efba70.svg" alt="No npm runtime dependencies">
-  <img src="https://img.shields.io/badge/cipher-v3%20%C2%B7%20Argon2id%20%2B%20AES--GCM%20256-0b2434" alt="v3 Cipher Suite">
+  <img src="https://img.shields.io/badge/cipher-v4%20Human%20Wall%20%C2%B7%20Argon2id%20%2B%20AES--GCM%20256-0b2434" alt="v4 Human Wall Cipher Suite">
 </p>
 
 Repository URL:
@@ -37,7 +37,7 @@ https://sultansah.github.io/Three-Color-Encryption/
 ```
 
 <p align="center">
-  <img src="./docs/assets/prismseal-workbench.png" alt="PrismSeal v3 workbench screenshot" width="100%">
+  <img src="./docs/assets/prismseal-workbench.png" alt="PrismSeal v4 Human Wall workbench screenshot" width="100%">
 </p>
 
 ## What This Project Is
@@ -49,11 +49,15 @@ It turns three original color codes into a canonical, order-independent key set,
 - a human-facing browser UI published on GitHub Pages
 - a machine-facing CLI and repository-distributed Agent skill
 
-**v3 is the current packet, batch, and file format.** New encryptions default to `tri-color-cipher/v3`, `tri-color-cipher-batch/v3`, and `tri-color-file/v3`. Legacy **v1 and v2 artifacts remain decryptable** and can be upgraded with `node cli.js migrate`; existing keys can be rotated with `node cli.js rotate` and `rotate-file`.
+**v3 is the default packet, batch, and file format.** New ordinary encryptions default to `tri-color-cipher/v3`, `tri-color-cipher-batch/v3`, and `tri-color-file/v3`. Legacy **v1 and v2 artifacts remain decryptable** and can be upgraded with `node cli.js migrate`; existing keys can be rotated with `node cli.js rotate` and `rotate-file`.
+
+**v4 adds the Human Wall (人类气闸), an opt-in human-gate format for the AI-agent era.** A v4 packet (`tri-color-cipher/v4`) wraps a random content key behind your three colors, optional passphrase, and an **offline Prism Card**; with quorum it splits that key into **k-of-n human shares**, each belonging to a different person with their own colors, passphrase, and Prism Card. Batch envelopes, files, and rotation remain v3 (v4 is a single-packet / quorum artifact). See [docs/HUMAN-WALL.md](./docs/HUMAN-WALL.md) for the vision, threat model, and honest limits.
 
 ## Highlights
 
 - Order-free key logic based on three distinct color codes
+- **Human Wall v4**: offline **Prism Card** (160-bit card code, printable QR card), single-card human gate, and **k-of-n human quorum** using Shamir secret sharing over GF(2^8)
+- **Prism Card generator & scanner**: printable HTML card, card JSON, browser camera QR scanning via vendored jsQR (local frames only), and manual code entry fallback
 - Optional **fourth-secret passphrase** (Unicode NFC-normalized, never stored in ciphertext metadata)
 - **Argon2id** default KDF (19,456 KiB × 2 iterations × 1 lane) with explicit PBKDF2-HMAC-SHA256 fallback (600,000–2,000,000 iterations)
 - AES-GCM-256 with structured, versioned AAD for packets, file-chunk records, and batch envelopes
@@ -66,7 +70,7 @@ It turns three original color codes into a canonical, order-independent key set,
 - Zero npm runtime dependencies (the Argon2id subset of `@noble/hashes@2.5.1` is vendored under MIT — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md))
 - Automated `node:test` suite, zero-dependency Chrome DevTools Protocol browser smoke test, and validation/build scripts
 
-## Security Evolution (v1 → v2 → v3)
+## Security Evolution (v1 → v2 → v3 → v4)
 
 **v1 was weak by design.** It published `triFingerprint` (12 trits from each end of the 48-trit skeleton) and `mixedColor` (rounded RGB average). Public metadata alone reduced the effective color-key search space to **12,825** candidate triples in a reproduced sample (2,187–27,128 across tested sets) versus approximately **2^69.42** total triples. v1 is retained for decryption and migration only.
 
@@ -81,6 +85,14 @@ It turns three original color codes into a canonical, order-independent key set,
 - **Rotation & migration**: `rotateCollection` always decrypts with the old colors/passphrase and re-encrypts v3 with fresh randomness; already-v3 artifacts are verified and reused by `migrate` unless forced or overridden.
 - **Release provenance**: `scripts/release-manifest.mjs`, `scripts/verify-release.mjs`, `scripts/package-release.mjs`, and `.github/workflows/release.yml` produce and verify signed artifacts.
 
+**v4 (Human Wall)** adds a human-presence dimension on top of the cryptography:
+
+- **Offline Prism Card**: a random 20-byte (160-bit) card secret printed as a `PSPC1-…` code plus QR and 12 verification swatches. It never appears in v4 packets; a remote AI agent that does not possess the physical card cannot derive the wrapping key.
+- **v4 packet (`tri-color-cipher/v4`)**: random 256-bit content key (CEK) encrypts the payload with AES-GCM-256; the CEK is split with Shamir secret sharing and each share is wrapped under a per-human Argon2id/PBKDF2 key derived from that human's three colors + optional passphrase + Prism Card secret. The payload AAD binds the gate schema, threshold, total, all share descriptors (including wrapped shares), KDF parameters, passphrase modes, packet salt, IV, surface, and packet id; the ciphertext is authenticated by the AES-GCM tag.
+- **k-of-n human quorum**: up to 16 shares; any k valid human shares recover the CEK; fewer than k cannot. Each human can have distinct colors, passphrase, KDF, and card. Single-card v4 is simply 1-of-1.
+- **Scope**: v4 applies to single packets, quorum packets, exported HTML pages, CLI, and the web "人类气闸" panel; batch envelopes, `.pseal` files, rotate, and migrate remain v3-only and reject v4.
+- **Honest boundary**: the card is a bearer possession factor (if photographed/copied it can be used), and the human gate is not a proof of biology. It raises the cost for remote autonomous agents and makes human consent explicit; it does not protect a compromised local device or a coerced human. No independent third-party audit has been performed.
+
 See [Cryptography Notes](./docs/CRYPTOGRAPHY.md), [Threat Model](./docs/THREAT_MODEL.md), [Schema](./docs/SCHEMA.md), and [Release Verification](./release/README.md) for the full design and limitations.
 
 ## Application Shapes
@@ -90,6 +102,7 @@ See [Cryptography Notes](./docs/CRYPTOGRAPHY.md), [Threat Model](./docs/THREAT_M
 Use the browser application when a person wants to:
 
 - enter three colors manually, preview their mixed color, optionally set a fourth-secret passphrase, and choose Argon2id or PBKDF2-SHA256
+- generate/import/scan **Prism Cards** and use the **人类气闸 / Human Wall** panel for v4 single-card or k-of-n quorum encryption/decryption
 - encrypt or decrypt single packets and batch envelopes
 - download standalone HTML pages or ZIP bundles
 - encrypt/decrypt binary files through the `.pseal` file mode (v3 streaming up to 16 GiB; legacy v2 `.pseal` up to 64 MiB)
@@ -107,6 +120,7 @@ Use the CLI and repository skill when an AI agent or automation wants to:
 - decrypt packets, batch envelopes, exported pages, or `.pseal` files
 - migrate legacy v1/v2 packets, batches, and pages to v3
 - rotate keys and passphrases for packets, batches, and files
+- generate Prism Cards, encrypt/decrypt single-card v4 packets, and create/decrypt k-of-n quorum v4 packets
 - stream-encrypt/decrypt large files and rotate file containers
 - generate HTML pages or ZIP bundles without opening the browser
 
@@ -129,6 +143,7 @@ Skill path:
 3. Generate a v3 JSON packet, batch envelope, standalone HTML page, ZIP package, or `.pseal` file.
 4. Re-enter the original three colors (and passphrase, if set) to decrypt. Input order does not matter, but the key set must match exactly.
 5. For old v1/v2 packets or exported pages, run `node cli.js migrate` to re-encrypt them as v3. To change colors or passphrase, use the rotate command or UI panel.
+6. For a human-gated secret, open the "人类气闸 / Human Wall" tab: generate an offline Prism Card, import/scan it, then create a v4 single-card packet or a k-of-n quorum packet. Decryption requires the matching card code for each supplied human share.
 
 ## Project Structure
 
@@ -150,10 +165,13 @@ Skill path:
 |  |- README.md               # release provenance and verification steps
 |  `- public-key.pem          # Ed25519 release signing public key
 |- shared/
-|  |- tri-color-core.js       # Single source of truth for v1/v2/v3 packets, batches, files, migration, rotation
-|  `- argon2-runtime.js       # Generated inline Argon2id runtime for export pages
+|  |- tri-color-core.js       # Single source of truth for v1–v4 packets, batches, files, migration, rotation
+|  |- argon2-runtime.js       # Generated inline Argon2id runtime for v3/v4 export pages
+|  `- prism-card.js           # Prism Card generation/parsing and printable QR card page
 |- vendor/
-|  `- noble-hashes/           # Minimal MIT-licensed @noble/hashes 2.5.1 subset (+ LICENSE)
+|  |- noble-hashes/           # Minimal MIT-licensed @noble/hashes 2.5.1 subset (+ LICENSE)
+|  |- qrcode-generator/       # MIT QR generator for printable Prism Cards
+|  `- jsqr/                   # Apache-2.0 local QR scanner for camera card import
 |- skills/
 |  `- three-color-encryption-agent/
 |- tests/
@@ -162,6 +180,7 @@ Skill path:
 |  |- zip.test.mjs
 |  |- cli.test.mjs
 |  |- v3.test.mjs
+|  |- v4.test.mjs
 |  `- release.test.mjs
 |- scripts/
 |  |- serve.mjs
@@ -200,7 +219,7 @@ Then open the local preview URL printed by the server:
 http://127.0.0.1:4173
 ```
 
-`npm run smoke:browser` drives a real headless browser through the single, batch, decrypt, file, and rotate/migrate flows. Set `CHROME_PATH` to choose a browser; set `REQUIRE_BROWSER=1` to fail rather than skip when no browser is found.
+`npm run smoke:browser` drives a real headless browser through the single, batch, decrypt, file, rotate/migrate, Prism Card, v4 single-card, and k-of-n quorum flows. Set `CHROME_PATH` to choose a browser; set `REQUIRE_BROWSER=1` to fail rather than skip when no browser is found.
 
 Regenerate the inline Argon2id runtime after updating the vendored noble-hashes files:
 
@@ -274,6 +293,33 @@ node cli.js rotate-file --color "#FF0033" --color "#00C853" --color "#2979FF" \
   --input-file "./secret.pdf.pseal" --out "./secret.pdf.rotated.pseal"
 ```
 
+Generate an offline Prism Card and create/decrypt a single-card v4 Human Wall packet:
+
+```bash
+node cli.js card generate --out "./alice-card.html" --json-out "./alice-card.json" --label "Alice"
+node cli.js encrypt --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --format v4 --card-file "./alice-card.json" --passphrase "fourth secret" \
+  --title "Human-only note" --text "only the card holder can open this" \
+  --out "./note.v4.json" --html-out "./note.v4.html"
+node cli.js decrypt --color "#FF0033" --color "#00C853" --color "#2979FF" \
+  --card-file "./alice-card.json" --passphrase "fourth secret" \
+  --input-file "./note.v4.json"
+```
+
+Create and decrypt a **k-of-n human quorum** packet (participants JSON: `{label, colors:[3], passphrase, cardFile|cardCode}`; credential JSON for decrypt: `{colors, passphrase, shareIndex, cardFile|cardCode}`):
+
+```bash
+node cli.js quorum-encrypt --threshold 2 \
+  --participant-file "./alice.participant.json" \
+  --participant-file "./bob.participant.json" \
+  --participant-file "./carol.participant.json" \
+  --title "Board-only memo" --text "requires two humans" --out "./memo.v4.json"
+node cli.js decrypt \
+  --credential-file "./alice.credential.json" \
+  --credential-file "./carol.credential.json" \
+  --input-file "./memo.v4.json"
+```
+
 CLI notes:
 
 - v3 encryption is default. `--format v1` / `--format v2` exist for deliberate compatibility testing only; v1 prints a warning.
@@ -283,6 +329,7 @@ CLI notes:
 - Batch v3: at most 20 items and a KDF work budget (Argon2id: Σ memoryKiB × iterations ≤ 1,000,000; PBKDF2: Σ iterations + 600,000 MAC ≤ 32,000,000). Legacy v2: 50 items / 32,000,000 PBKDF2 iterations; legacy v1: 200 items / 50,000,000 iterations.
 - Oversized/legacy batches are split into multiple v3 envelopes with `Part N` titles; CLI file outputs use `.part-N` suffixes and stdout becomes a JSON array of envelopes.
 - Arrays of signed batch envelopes (such as multi-part JSON output) are accepted by `decrypt`, `migrate`, and `rotate` and by the web UI import flow; each envelope is validated and MAC-verified independently. Bare v2/v3 packet arrays remain rejected.
+- v4 Human Wall: `--format v4` requires `--card-code`/`--card-file` and is single-packet only; `quorum-encrypt` builds k-of-n packets (2–16 participants). `decrypt` accepts v4 single packets with `--card-code`/`--card-file`, or quorum packets with repeated `--credential-file` (top-level colors may be omitted for quorum). Batch, file, migrate, and rotate commands reject v4. Card HTML/JSON contain the secret card code; keep them offline, and prefer files/environment variables over shell history for secrets.
 
 ## Batch Input Format
 
@@ -300,7 +347,7 @@ Release Note | Second message
 This third item has no custom title
 ```
 
-Each item receives its own random salt, IV, and ciphertext. v3 uses per-item Argon2id derivations (or PBKDF2 fallback) and one batch MAC. Legacy v1 packet arrays remain accepted; bare v2 and v3 packet arrays are rejected to prevent batch-MAC bypass. Arrays of signed batch envelopes are accepted (≤200 packets, duplicate packets rejected, aggregate work budgets enforced) so multi-part outputs can be re-imported.
+Each item receives its own random salt, IV, and ciphertext. v3 uses per-item Argon2id derivations (or PBKDF2 fallback) and one batch MAC. Legacy v1 packet arrays remain accepted; bare v2 and v3 packet arrays are rejected to prevent batch-MAC bypass. Arrays of signed batch envelopes are accepted (≤200 packets, duplicate packets rejected, aggregate work budgets enforced) so multi-part outputs can be re-imported. v4 human-gate packets are single artifacts and cannot be placed in batch envelopes.
 
 ## Release Provenance
 
@@ -323,7 +370,7 @@ The current release signing public key fingerprint (SHA-256 of SPKI DER) is publ
 
 PrismSeal is an application-layer container for theme-driven secrecy, not a replacement for audited enterprise key management or a formally audited cryptographic protocol.
 
-Current v3 model:
+Current models:
 
 - Three original colors are normalized to `#RRGGBB` and sorted into a canonical set.
 - An optional passphrase (NFC-normalized; empty means "no passphrase") is combined with the canonical colors and ternary skeleton in a structured key-material string.
@@ -332,6 +379,7 @@ Current v3 model:
 - v3 batch envelopes authenticate title, timestamp, count, batch ID, ordered packet IDs, passphrase mode, and KDF policy with a color+passphrase-derived HMAC-SHA256.
 - v3 files encrypt metadata and chunks as separate authenticated records with per-record nonces; every record binds kind, index, and final flag.
 - v2/v1 artifacts remain decrypt-compatible; v1 has the public-metadata weakness above and must be migrated.
+- **v4 Human Wall**: each v4 packet uses a random 256-bit content key (CEK); the payload is AES-GCM-256 encrypted under CEK, and CEK is Shamir-split (GF(2^8)) into k-of-n shares, each wrapped under a per-human Argon2id/PBKDF2 key derived from that human's three colors, optional passphrase, and offline Prism Card secret (160-bit card code). The payload AAD binds the entire gate (threshold, total, all share descriptors including wrapped shares, KDF parameters, passphrase modes), packet salt, IV, surface, and packet ID; the ciphertext is authenticated by the AES-GCM tag. The card secret is never stored in the packet; exported v4 pages process shares and cards locally and embed the Argon2id runtime.
 
 Practical limits:
 
@@ -342,12 +390,14 @@ Practical limits:
 - Batch envelopes and packet metadata (title, timestamps, public IDs, public surface) remain visible; only ciphertext and secrets are protected.
 - Browser file streaming uses `File.slice` and collects output `Blob` parts; very large files are bounded by browser memory even though the format supports up to 16 GiB with 1 MiB chunks (and at most 16,384 chunks).
 - There is no account system, server-side policy, recovery, or escrow. Release signing is self-attestation, not external certification.
+- The Prism Card is a **bearer possession factor**: anyone who photographs/copies the card code (and knows the colors/passphrase) can satisfy that human share. A single human who holds k cards can satisfy k-of-n; quorum assumes cards are distributed one per human. The human gate is not proof of biology, not liveness detection, and not protection against a compromised local device, malicious extension, virtual camera, or coerced human. There is no hardware-bound/WebAuthn presence factor yet; that and v4 streaming/batch gates remain roadmap work.
 
 For production-grade usage, add audited key management, strong passphrase/organizational controls, and independent security review.
 
 ## Documentation
 
 - [Usage Guide](./docs/USAGE.md)
+- [Human Wall Design & Threat Model](./docs/HUMAN-WALL.md)
 - [Agent Skill Guide](./docs/AGENT_SKILL.md)
 - [Project Whitepaper (ZH-CN)](./PROJECT_WHITEPAPER.zh-CN.md)
 - [User Manual (ZH-CN)](./USER_MANUAL.zh-CN.md)
@@ -370,17 +420,19 @@ For production-grade usage, add audited key management, strong passphrase/organi
 - GitHub issue templates, pull request template, Dependabot config
 - CI, GitHub Pages, and release workflows
 - deployment, usage, architecture, cryptography, threat-model, schema, audit, FAQ, and release-verification docs
-- shared core module, vendored Argon2id subset + generated inline runtime, CLI interface, and repository-distributed Agent skill
-- automated tests (`core`, `export-page`, `zip`, `cli`, `v3`, `release`) and zero-dependency browser smoke test
+- shared core module, Prism Card module, vendored Argon2id/qrcode-generator/jsQR subsets + generated inline runtime, CLI interface, and repository-distributed Agent skill
+- automated tests (`core`, `export-page`, `zip`, `cli`, `v3`, `v4`, `release`) and zero-dependency browser smoke test
 - branding assets, screenshot, favicon, manifest, robots, and 404 page
 - release notes config and optional custom domain template
 
 ## Roadmap
 
 - Independent third-party security audit and publication of its findings
+- Hardware-bound human presence: WebAuthn/passkey PRF user verification and secure-element card custody
+- v4 Human Wall for streaming `.pseal` files and batch envelopes (currently single/quorum packets only)
+- On-device liveness/gesture ceremony and multi-party approval UX (currently offline card possession + k-of-n shares)
 - Native/WebAssembly Argon2id acceleration and benchmarking guidance for high-cost parameters
 - Additional authenticated streaming sinks (resumable/seekable random-access containers)
-- Passkey/secure-element-assisted key custody and organization policy controls
 
 ## Contributing
 

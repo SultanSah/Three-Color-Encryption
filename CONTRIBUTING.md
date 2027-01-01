@@ -49,6 +49,7 @@ Before opening a PR:
 - Confirm exported HTML pages (v1, v2, and v3) still decrypt correctly
 - Confirm `.pseal` v3 streaming encrypt/decrypt, v2 legacy decrypt, rotation, and overwrite guards still work
 - Confirm release manifest/signature verification still passes (`node --test tests/release.test.mjs`)
+- Confirm Prism Card generation/import, v4 single-card and k-of-n quorum encryption/decryption, and v4 rejection by batch/migrate/rotate still work (`node --test tests/v4.test.mjs tests/cli.test.mjs`)
 - Update `CHANGELOG.md` when appropriate
 - Keep changes focused and explain the reasoning in the PR description
 

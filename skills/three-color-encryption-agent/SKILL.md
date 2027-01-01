@@ -1,6 +1,6 @@
 ---
 name: three-color-encryption-agent
-description: PrismSeal tri-color v3 encryption, optional passphrase, Argon2id, streaming encrypted files, batch export, rotation, migration, and decryption workflows through the repository CLI. Use when Codex needs to generate v3 packets, batch envelopes, standalone HTML pages, ZIP bundles, .pseal files, rotate keys or passphrases, migrate legacy v1/v2 artifacts, or decrypt existing artifacts inside this repository.
+description: PrismSeal tri-color v3/v4 encryption, optional passphrase, Argon2id, streaming encrypted files, batch export, rotation, migration, Prism Card Human Wall single-card or k-of-n quorum packets, and decryption workflows through the repository CLI. Use when Codex needs to generate v3/v4 packets, batch envelopes, standalone HTML pages, ZIP bundles, .pseal files, Prism Cards, rotate keys or passphrases, migrate legacy v1/v2 artifacts, or decrypt existing artifacts inside this repository.
 ---
 
 # Three Color Encryption Agent
@@ -55,6 +55,16 @@ Use `node cli.js rotate` for packets, batches, and pages and `node cli.js rotate
 
 Use `node cli.js encrypt-file` / `decrypt-file` for binary files. v3 containers stream up to 16 GiB in 1 MiB chunks (`--chunk-size` 65,536–4,194,304; at most 16,384 chunks); metadata is encrypted inside the container. `decrypt-file` auto-detects v2/v3 magic; legacy v2 `.pseal` files are limited to 64 MiB. `rotate-file` upgrades/rekeys containers to v3 and preserves the input chunk size for v3 input. All file commands refuse to overwrite an existing output unless `--force` is passed.
 
+### Human Wall v4 / Prism Card
+
+Use `node cli.js card generate --out <card.html> [--json-out <card.json>] [--label <name>]` to create an offline **Prism Card** (160-bit bearer card code + QR + verification swatches). Treat the card HTML/JSON as an offline secret; stdout never prints the code.
+
+Use `node cli.js encrypt --format v4 --card-code <code>|--card-file <file>` for a single-card Human Wall packet (optional `--passphrase`, KDF flags, `--html-out`). Decrypt single-card v4 packets with the original colors + `--card-code|--card-file` + optional `--passphrase`.
+
+Use `node cli.js quorum-encrypt --threshold <k> --participant-file <json> ...` for a k-of-n quorum packet (2–16 participant files: `{label, colors, passphrase, cardCode|cardFile}`). Decrypt with repeated `--credential-file <json>` (`{colors, passphrase, shareIndex, cardCode|cardFile}`); top-level colors may be omitted when credential files supply them. Any k valid human shares recover the content key; fewer fail.
+
+v4 packets are single-packet/quorum artifacts: `batch`, `encrypt-file`, `decrypt-file`, `migrate`, and `rotate` reject v4. The Human Wall assumes the offline card is not copied/exfiltrated and that k distinct humans hold the cards; a single human holding k cards can satisfy k-of-n. It is not proof of biology or liveness, and no independent third-party audit exists.
+
 ## Operating rules
 
 - Treat the original three colors (and any passphrase) as the real secret. Do not log them unnecessarily.
@@ -67,6 +77,7 @@ Use `node cli.js encrypt-file` / `decrypt-file` for binary files. v3 containers 
 - Avoid passing secrets as command-line arguments when shell history/process lists are a concern; prefer `--passphrase-file` (single trailing newline stripped) or the `PRISMSEAL_*PASSPHRASE` environment variables. Streaming file outputs use temp files and clean them up on failure.
 - When the user asks to change cryptography behavior, edit `shared/tri-color-core.js` first. The web UI, CLI, and this skill must keep using the same implementation.
 - When the user asks how the skill works, explain that the skill is a CLI interface layered on top of the same shared core as the browser app.
+- For v4 Human Wall tasks, never log or echo Prism Card codes, card JSON/HTML contents, participant/credential files, or share secrets; treat cards as offline bearer credentials. Prefer `--card-file` over inline `--card-code` where shell history/process lists matter.
 
 ## Output expectations
 
