@@ -38,6 +38,17 @@ const schemaDocPath = path.join(rootDir, "docs", "SCHEMA.md");
 const skillPath = path.join(rootDir, "skills", "three-color-encryption-agent", "SKILL.md");
 const openAiSkillPath = path.join(rootDir, "skills", "three-color-encryption-agent", "agents", "openai.yaml");
 const skillReferencePath = path.join(rootDir, "skills", "three-color-encryption-agent", "references", "cli-workflows.md");
+const thirdPartyNoticesPath = path.join(rootDir, "THIRD_PARTY_NOTICES.md");
+const vendorArgon2Path = path.join(rootDir, "vendor", "noble-hashes", "argon2.js");
+const vendorLicensePath = path.join(rootDir, "vendor", "noble-hashes", "LICENSE");
+const argon2RuntimePath = path.join(rootDir, "shared", "argon2-runtime.js");
+const releaseManifestScriptPath = path.join(rootDir, "scripts", "release-manifest.mjs");
+const verifyReleaseScriptPath = path.join(rootDir, "scripts", "verify-release.mjs");
+const packageReleaseScriptPath = path.join(rootDir, "scripts", "package-release.mjs");
+const vendorScriptPath = path.join(rootDir, "scripts", "vendor-argon2.mjs");
+const releaseWorkflowPath = path.join(rootDir, ".github", "workflows", "release.yml");
+const releaseReadmePath = path.join(rootDir, "release", "README.md");
+const releasePublicKeyPath = path.join(rootDir, "release", "public-key.pem");
 
 for (const filePath of [
   indexPath,
@@ -63,14 +74,40 @@ for (const filePath of [
   schemaDocPath,
   skillPath,
   openAiSkillPath,
-  skillReferencePath
+  skillReferencePath,
+  thirdPartyNoticesPath,
+  vendorArgon2Path,
+  vendorLicensePath,
+  argon2RuntimePath,
+  releaseManifestScriptPath,
+  verifyReleaseScriptPath,
+  packageReleaseScriptPath,
+  vendorScriptPath,
+  releaseWorkflowPath,
+  releaseReadmePath,
+  releasePublicKeyPath
 ] ) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`Required file missing: ${path.relative(rootDir, filePath)}`);
   }
 }
 
-for (const filePath of [appPath, cliPath, corePath, buildScriptPath, serveScriptPath, skillValidateScriptPath]) {
+if (fs.readFileSync(releasePublicKeyPath, "utf8").includes("PRIVATE KEY")) {
+  throw new Error("release/public-key.pem must contain only the public key");
+}
+
+for (const filePath of [
+  appPath,
+  cliPath,
+  corePath,
+  buildScriptPath,
+  serveScriptPath,
+  skillValidateScriptPath,
+  releaseManifestScriptPath,
+  verifyReleaseScriptPath,
+  packageReleaseScriptPath,
+  vendorScriptPath
+]) {
   execFileSync(process.execPath, ["--check", filePath], { stdio: "inherit" });
 }
 
@@ -110,6 +147,9 @@ const {
 
 const colors = ["#FF0033", "#00C853", "#2979FF"];
 const packet = await encryptPacket("single secret", "single demo", colors);
+if (packet.version !== TRI_COLOR_PACKET_VERSION || packet.kdf?.name !== "argon2id") {
+  throw new Error("Default v3 packet validation failed");
+}
 const decrypted = await decryptPacket(packet, ["#2979FF", "#FF0033", "#00C853"]);
 if (decrypted !== "single secret") {
   throw new Error("Order-free decrypt validation failed");
@@ -201,7 +241,9 @@ new Function(scriptBlocks[1][1]);
     DataView,
     Buffer,
     console,
-    atob: (value) => Buffer.from(value, "base64").toString("binary")
+    atob: (value) => Buffer.from(value, "base64").toString("binary"),
+    setTimeout,
+    clearTimeout
   };
 
   vm.createContext(standaloneContext);

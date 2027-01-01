@@ -7,7 +7,7 @@ Thanks for contributing to PrismSeal.
 Contributions are welcome for:
 
 - UI and UX improvements
-- crypto flow hardening (v2 and legacy compatibility)
+- crypto flow hardening (v3 and legacy compatibility)
 - batch/file processing improvements
 - validation and test tooling
 - documentation and release automation
@@ -30,7 +30,7 @@ Set `CHROME_PATH` to choose a browser for the smoke test; set `REQUIRE_BROWSER=1
 
 1. Keep the project dependency-free unless there is a strong reason not to.
 2. Preserve the order-free tri-color key behavior.
-3. Never reintroduce v1's public ternary fingerprint or cheap key-derived metadata into new formats; v2 is legacy-compatible only for decryption/migration.
+3. Never reintroduce v1's public ternary fingerprint or cheap key-derived metadata into new formats; v1 and v2 are legacy-compatible only for decryption/migration.
 4. Avoid changes that weaken encryption or authenticated metadata assumptions without documenting the tradeoff in `docs/CRYPTOGRAPHY.md` and `docs/THREAT_MODEL.md`.
 5. Keep exported HTML pages self-contained and strictly validated.
 6. Update docs, CHANGELOG, skill instructions, and tests when user-facing behavior changes.
@@ -44,10 +44,11 @@ Before opening a PR:
 - Run `npm run validate`
 - Run `npm run build`
 - Run `npm run smoke:browser` when a browser is available
-- Confirm v2 single/batch encrypt/decrypt still works
-- Confirm legacy v1 decrypt + migrate still works
-- Confirm exported HTML pages (v1 and v2) still decrypt correctly
-- Confirm `.pseal` file encrypt/decrypt and overwrite guards still work
+- Confirm v3 single/batch encrypt/decrypt with and without a passphrase still works
+- Confirm legacy v1/v2 decrypt + migrate still works
+- Confirm exported HTML pages (v1, v2, and v3) still decrypt correctly
+- Confirm `.pseal` v3 streaming encrypt/decrypt, v2 legacy decrypt, rotation, and overwrite guards still work
+- Confirm release manifest/signature verification still passes (`node --test tests/release.test.mjs`)
 - Update `CHANGELOG.md` when appropriate
 - Keep changes focused and explain the reasoning in the PR description
 
@@ -55,7 +56,8 @@ Before opening a PR:
 
 Preferred style:
 
-- `feat: add v2 packets and migration command`
+- `feat: add v3 packets with Argon2id and optional passphrase`
+- `feat: add streaming file containers and key rotation`
 - `feat: add encrypted .pseal file containers`
 - `fix: reject unsafe batch filename traversal`
 - `security: harden export page metadata validation`

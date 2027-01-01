@@ -5,9 +5,12 @@ import {
   PBKDF2_ITERATIONS,
   PBKDF2_ITERATIONS_V1,
   TRI_COLOR_BATCH_VERSION,
+  TRI_COLOR_BATCH_VERSION_V2,
   TRI_COLOR_BATCH_VERSION_V1,
   TRI_COLOR_FILE_VERSION,
+  TRI_COLOR_FILE_VERSION_V2,
   TRI_COLOR_PACKET_VERSION,
+  TRI_COLOR_PACKET_VERSION_V2,
   TRI_COLOR_PACKET_VERSION_V1,
   MAX_FILE_BYTES,
   MAX_BATCH_ITEMS,
@@ -29,6 +32,7 @@ import {
   normalizeHex,
   parseDecryptSource,
   parseFileContainer,
+  parseFileHeaderV3,
   resolvePacketCollection,
   sanitizeFilename,
   validateBatchEnvelope,
@@ -55,10 +59,10 @@ test("color normalization and canonicalization are order-free", () => {
 });
 
 test("v2 packets round-trip, are order-free, and change every run", async () => {
-  const first = await encryptPacket("secret payload", "V2 note", COLORS);
-  const second = await encryptPacket("secret payload", "V2 note", shuffledColors());
+  const first = await encryptPacket("secret payload", "V2 note", COLORS, { version: "v2" });
+  const second = await encryptPacket("secret payload", "V2 note", shuffledColors(), { version: "v2" });
 
-  assert.equal(first.version, TRI_COLOR_PACKET_VERSION);
+  assert.equal(first.version, TRI_COLOR_PACKET_VERSION_V2);
   assert.equal(first.iterations, PBKDF2_ITERATIONS);
   assert.equal("triFingerprint" in first, false);
   assert.match(first.packetId, /^[0-9a-f]{16}$/);
@@ -74,7 +78,7 @@ test("v2 packets round-trip, are order-free, and change every run", async () => 
 });
 
 test("v2 rejects wrong colors and tampered authenticated metadata", async () => {
-  const packet = await encryptPacket("authenticated", "Original title", COLORS);
+  const packet = await encryptPacket("authenticated", "Original title", COLORS, { version: "v2" });
   const wrongColor = ["#FF0033", "#00C853", "#2979FE"];
 
   await assert.rejects(decryptPacket(packet, wrongColor), /Decryption failed/);
@@ -100,7 +104,7 @@ test("v2 rejects wrong colors and tampered authenticated metadata", async () => 
 });
 
 test("v2 supports a raised iteration count and binds it in AAD", async () => {
-  const custom = await encryptPacket("custom KDF", "Custom KDF", COLORS, { iterations: 600001 });
+  const custom = await encryptPacket("custom KDF", "Custom KDF", COLORS, { version: "v2", iterations: 600001 });
   assert.equal(custom.iterations, 600001);
   assert.equal(await decryptPacket(custom, COLORS), "custom KDF");
   await assert.rejects(
@@ -108,13 +112,13 @@ test("v2 supports a raised iteration count and binds it in AAD", async () => {
     /Decryption failed/
   );
   await assert.rejects(
-    encryptPacket("too weak", "Weak", COLORS, { iterations: 599999 }),
+    encryptPacket("too weak", "Weak", COLORS, { version: "v2", iterations: 599999 }),
     /between 600000 and 2000000/
   );
 });
 
 test("strict validation rejects malformed packets and KDF downgrades", async () => {
-  const packet = await encryptPacket("validation", "Title", COLORS);
+  const packet = await encryptPacket("validation", "Title", COLORS, { version: "v2" });
 
   for (const bad of [
     { ...packet, iterations: 1 },
@@ -155,17 +159,18 @@ test("batch v2 envelopes round-trip and reject structure tampering", async () =>
   const envelope = await encryptBatchText(
     "Alpha | first payload\nBeta :: second payload\nThird content only",
     "V2 Batch",
-    COLORS
+    COLORS,
+    { version: "v2" }
   );
 
-  assert.equal(envelope.version, TRI_COLOR_BATCH_VERSION);
+  assert.equal(envelope.version, TRI_COLOR_BATCH_VERSION_V2);
   assert.equal(envelope.itemCount, 3);
   assert.match(envelope.batchId, /^[0-9a-f]{16}$/);
   assert.equal(Buffer.from(envelope.batchSalt, "base64").length, 32);
   assert.equal(Buffer.from(envelope.batchMac, "base64").length, 32);
   assert.equal("triFingerprint" in envelope, false);
   assert.equal("mixedColor" in envelope, false);
-  assert.equal(envelope.packets[0].version, TRI_COLOR_PACKET_VERSION);
+  assert.equal(envelope.packets[0].version, TRI_COLOR_PACKET_VERSION_V2);
 
   const decrypted = await decryptCollection(envelope, shuffledColors());
   assert.equal(decrypted.kind, "batch");
@@ -182,7 +187,7 @@ test("batch v2 envelopes round-trip and reject structure tampering", async () =>
   );
   assert.throws(
     () => resolvePacketCollection([{ ...envelope.packets[0], title: "tampered" }]),
-    /v2 packet arrays are not accepted/
+    /Only legacy v1 packet arrays are accepted/
   );
   await assert.rejects(
     decryptCollection({ ...envelope, batchTitle: "Tampered title" }, COLORS),
@@ -227,22 +232,34 @@ test("legacy batch envelopes can be validated, decrypted, and migrated", async (
 
 test("legacy v1 batches keep 200-item compatibility and split when migrating", async () => {
   const v1 = await encryptPacket("repeat legacy", "Repeat", COLORS, { version: "v1" });
+  const maximalLegacy = await buildBatchEnvelope(
+    Array.from({ length: 200 }, () => ({ ...v1 })),
+    "Legacy 200",
+    COLORS
+  );
+  assert.equal(maximalLegacy.version, TRI_COLOR_BATCH_VERSION_V1);
+  assert.equal(maximalLegacy.itemCount, 200);
+  assert.equal(validateBatchEnvelope(maximalLegacy).itemCount, 200);
+
   const legacyEnvelope = await buildBatchEnvelope(
-    Array.from({ length: 51 }, () => ({ ...v1 })),
-    "Legacy 51",
+    Array.from({ length: 21 }, () => ({ ...v1 })),
+    "Legacy 21",
     COLORS
   );
   assert.equal(legacyEnvelope.version, TRI_COLOR_BATCH_VERSION_V1);
-  assert.equal(legacyEnvelope.itemCount, 51);
-  assert.equal(validateBatchEnvelope(legacyEnvelope).itemCount, 51);
+  assert.equal(legacyEnvelope.itemCount, 21);
+  assert.equal(validateBatchEnvelope(legacyEnvelope).itemCount, 21);
 
-  const migrated = await migrateCollection(legacyEnvelope, COLORS);
+  const migrated = await migrateCollection(legacyEnvelope, COLORS, {
+    kdf: "pbkdf2",
+    iterations: 600000
+  });
   assert.equal(migrated.kind, "batch");
   assert.equal(migrated.migrated, true);
   assert.equal(migrated.reencrypted, true);
   assert.equal(migrated.parts, 2);
   assert.equal(migrated.envelopes.length, 2);
-  assert.equal(migrated.envelopes[0].itemCount, 50);
+  assert.equal(migrated.envelopes[0].itemCount, 20);
   assert.equal(migrated.envelopes[1].itemCount, 1);
   assert.equal(migrated.envelopes[0].packets[0].version, TRI_COLOR_PACKET_VERSION);
   assert.equal(migrated.envelopes[1].packets[0].version, TRI_COLOR_PACKET_VERSION);
@@ -257,13 +274,16 @@ test("legacy v1 batches keep 200-item compatibility and split when migrating", a
 test("split legacy migration keeps sanitized part directory names unique for long prefixes", async () => {
   const v1 = await encryptPacket("long prefix payload", "Long Prefix", COLORS, { version: "v1" });
   const legacy = await buildBatchEnvelope(
-    Array.from({ length: 16 }, () => ({ ...v1 })),
+    Array.from({ length: 21 }, () => ({ ...v1 })),
     "L".repeat(70),
     COLORS
   );
-  const migrated = await migrateCollection(legacy, COLORS, { iterations: 2000000 });
+  const migrated = await migrateCollection(legacy, COLORS, {
+    kdf: "pbkdf2",
+    iterations: 600000
+  });
   assert.equal(migrated.parts, 2);
-  assert.equal(migrated.envelopes[0].itemCount, 15);
+  assert.equal(migrated.envelopes[0].itemCount, 20);
   assert.equal(migrated.envelopes[1].itemCount, 1);
 
   const directories = migrated.envelopes.map((envelope) => sanitizeFilename(envelope.batchTitle));
@@ -275,7 +295,7 @@ test("split legacy migration keeps sanitized part directory names unique for lon
   assert.match(directories[1], /-Part-2$/);
 });
 
-test("migrate converts single v1 packets and reuses v2 without force", async () => {
+test("migrate converts single v1/v2 packets and reuses v3 without force", async () => {
   const v1 = await encryptPacket("legacy single", "Legacy Single", COLORS, { version: "v1" });
   const migrated = await migrateCollection(v1, COLORS);
   assert.equal(migrated.kind, "single");
@@ -291,8 +311,15 @@ test("migrate converts single v1 packets and reuses v2 without force", async () 
   const forced = await migrateCollection(migrated.packet, COLORS, { force: true });
   assert.equal(forced.migrated, true);
   assert.equal(forced.reencrypted, true);
-  assert.notEqual(forced.packet.salt, migrated.packet.salt);
+  assert.notEqual(forced.packet.kdf.salt, migrated.packet.kdf.salt);
   assert.equal(await decryptPacket(forced.packet, COLORS), "legacy single");
+
+  const v2 = await encryptPacket("old v2", "V2 Legacy", COLORS, { version: "v2" });
+  const upgraded = await migrateCollection(v2, COLORS, { passphrase: "new pass" });
+  assert.equal(upgraded.migrated, true);
+  assert.equal(upgraded.packet.version, TRI_COLOR_PACKET_VERSION);
+  assert.equal(upgraded.packet.hasPassphrase, true);
+  assert.equal(await decryptPacket(upgraded.packet, COLORS, { passphrase: "new pass" }), "old v2");
 });
 
 test("decrypt source parsing handles JSON, arrays, and HTML embedding", async () => {
@@ -300,7 +327,7 @@ test("decrypt source parsing handles JSON, arrays, and HTML embedding", async ()
   const html = `<!doctype html><script id="tri-color-packet" type="application/json">${JSON.stringify(packet)}</script>`;
   assert.deepEqual(parseDecryptSource(html), packet);
   assert.equal(resolvePacketCollection(packet).kind, "single");
-  assert.throws(() => resolvePacketCollection([packet]), /v2 packet arrays are not accepted/);
+  assert.throws(() => resolvePacketCollection([packet]), /Only legacy v1 packet arrays are accepted/);
   const legacy = await encryptPacket("legacy array", "Legacy Array", COLORS, { version: "v1" });
   assert.equal(resolvePacketCollection([legacy]).kind, "batch");
   assert.throws(() => parseDecryptSource("not json"), /Invalid packet JSON/);
@@ -308,7 +335,7 @@ test("decrypt source parsing handles JSON, arrays, and HTML embedding", async ()
   assert.throws(() => parseDecryptSource(" ".repeat(10)), /Provide packet JSON/);
 });
 
-test("legacy exported HTML pages can be parsed and migrated to v2", async () => {
+test("legacy exported HTML pages can be parsed and migrated to v3", async () => {
   const legacy = await encryptPacket("legacy html secret", "Legacy HTML", COLORS, { version: "v1" });
   const html = buildExportPage(legacy);
   const parsed = parseDecryptSource(html);
@@ -327,38 +354,48 @@ test("file containers encrypt metadata and bytes, and reject wrong keys or tampe
     "机密报告 2027.pdf",
     "application/pdf",
     COLORS,
-    { title: "Board Report" }
+    { title: "Board Report", passphrase: "file secret" }
   );
 
   assert.ok(container.length > data.length);
   assert.equal(Buffer.from(container).includes(Buffer.from("机密报告")), false);
   assert.equal(Buffer.from(container).includes(Buffer.from("Board Report")), false);
-  assert.equal(TRI_COLOR_FILE_VERSION, "tri-color-file/v2");
+  assert.equal(TRI_COLOR_FILE_VERSION, "tri-color-file/v3");
 
-  const parsed = parseFileContainer(container);
+  const parsed = parseFileHeaderV3(container);
   assert.equal(parsed.header.version, TRI_COLOR_FILE_VERSION);
+  assert.equal(parsed.header.kdf.name, "argon2id");
+  assert.equal(parsed.header.hasPassphrase, true);
   assert.equal("filename" in parsed.header, false);
   assert.equal("title" in parsed.header, false);
+  assert.equal("salt" in parsed.header, false);
 
-  const restored = await decryptFileBytes(container, shuffledColors());
+  await assert.rejects(decryptFileBytes(container, COLORS), /requires a passphrase/);
+  await assert.rejects(decryptFileBytes(container, COLORS, { passphrase: "wrong" }), /File decryption failed/);
+
+  const restored = await decryptFileBytes(container, shuffledColors(), { passphrase: "file secret" });
   assert.deepEqual(Buffer.from(restored.data), Buffer.from(data));
   assert.equal(restored.metadata.filename, "机密报告-2027.pdf");
   assert.equal(restored.metadata.mimeType, "application/pdf");
   assert.equal(restored.metadata.title, "Board Report");
   assert.equal(restored.header.packetId, parsed.header.packetId);
 
-  await assert.rejects(decryptFileBytes(container, ["#FF0033", "#00C853", "#2979FE"]), /File decryption failed/);
+  await assert.rejects(
+    decryptFileBytes(container, ["#FF0033", "#00C853", "#2979FE"], { passphrase: "file secret" }),
+    /File decryption failed/
+  );
 
   const tampered = new Uint8Array(container);
   tampered[tampered.length - 1] ^= 0x01;
-  await assert.rejects(decryptFileBytes(tampered, COLORS), /File decryption failed/);
+  await assert.rejects(decryptFileBytes(tampered, COLORS, { passphrase: "file secret" }), /File decryption failed/);
 
   const badMagic = new Uint8Array(container);
   badMagic[0] ^= 0x01;
-  await assert.rejects(decryptFileBytes(badMagic, COLORS), /magic/);
+  await assert.rejects(decryptFileBytes(badMagic, COLORS, { passphrase: "file secret" }), /magic/);
 
   const headerText = new TextDecoder().decode(container);
-  assert.ok(headerText.includes('"version":"tri-color-file/v2"'));
+  assert.ok(headerText.includes('"version":"tri-color-file/v3"'));
+  assert.ok(headerText.includes('"name":"argon2id"'));
 });
 
 test("file container handles empty files, size limit, and filename sanitization", async () => {
@@ -371,14 +408,27 @@ test("file container handles empty files, size limit, and filename sanitization"
 
   const oversized = new Uint8Array(MAX_FILE_BYTES + 1);
   await assert.rejects(
-    encryptFileBytes(oversized, "big.bin", "application/octet-stream", COLORS),
+    encryptFileBytes(oversized, "big.bin", "application/octet-stream", COLORS, { version: "v2" }),
     /size limit/
   );
+
+  const v2Container = await encryptFileBytes(
+    new TextEncoder().encode("legacy v2 file"),
+    "legacy.txt",
+    "text/plain",
+    COLORS,
+    { version: "v2" }
+  );
+  assert.equal(TRI_COLOR_FILE_VERSION_V2, "tri-color-file/v2");
+  const parsedV2 = parseFileContainer(v2Container);
+  assert.equal(parsedV2.header.version, TRI_COLOR_FILE_VERSION_V2);
+  const restoredV2 = await decryptFileBytes(v2Container, shuffledColors());
+  assert.equal(new TextDecoder().decode(restoredV2.data), "legacy v2 file");
 });
 
 test("deriveKey can derive both legacy and v2 AES keys", async () => {
   const salt = crypto.getRandomValues(new Uint8Array(32));
-  const v2Key = await deriveKey(COLORS, salt, PBKDF2_ITERATIONS, ["encrypt"], TRI_COLOR_PACKET_VERSION);
+  const v2Key = await deriveKey(COLORS, salt, PBKDF2_ITERATIONS, ["encrypt"], TRI_COLOR_PACKET_VERSION_V2);
   assert.equal(v2Key.type, "secret");
   assert.equal(v2Key.algorithm.name, "AES-GCM");
   const v1Key = await deriveKey(COLORS, salt.slice(0, 16), PBKDF2_ITERATIONS_V1, ["decrypt"], TRI_COLOR_PACKET_VERSION_V1);
@@ -388,7 +438,7 @@ test("deriveKey can derive both legacy and v2 AES keys", async () => {
 
 test("buildBatchEnvelope refuses mixed versions and enforces batch limits", async () => {
   const v1 = await encryptPacket("one", "One", COLORS, { version: "v1" });
-  const v2 = await encryptPacket("two", "Two", COLORS);
+  const v2 = await encryptPacket("two", "Two", COLORS, { version: "v2" });
   await assert.rejects(buildBatchEnvelope([v1, v2], "Mixed", COLORS), /same packet version/);
   await assert.rejects(buildBatchEnvelope([], "Empty", COLORS), /cannot be empty/);
   await assert.rejects(buildBatchEnvelope([v2], "Missing colors"), /Colors are required/);
@@ -400,7 +450,7 @@ test("source import limit can hold the base64 form of a maximum-size packet", ()
 });
 
 test("batch item count and combined KDF work are bounded before decryption", async () => {
-  const packet = await encryptPacket("budget", "Budget", COLORS);
+  const packet = await encryptPacket("budget", "Budget", COLORS, { version: "v2" });
   const tooMany = Array.from({ length: MAX_BATCH_ITEMS + 1 }, () => ({ ...packet }));
   await assert.rejects(buildBatchEnvelope(tooMany, "Too many", COLORS), /item limit of 50/);
   assert.throws(
@@ -408,7 +458,7 @@ test("batch item count and combined KDF work are bounded before decryption", asy
     /Legacy batch arrays must contain between 1 and 200/
   );
 
-  const envelope = await encryptBatchText("x | y", "Budget Batch", COLORS);
+  const envelope = await encryptBatchText("x | y", "Budget Batch", COLORS, { version: "v2" });
   const heavyEnvelope = {
     ...envelope,
     itemCount: 16,
@@ -416,7 +466,7 @@ test("batch item count and combined KDF work are bounded before decryption", asy
   };
   assert.throws(() => validateBatchEnvelope(heavyEnvelope), /combined PBKDF2 work budget/);
   await assert.rejects(
-    migrateCollection(packet, COLORS, { iterations: 10 }),
+    migrateCollection(packet, COLORS, { kdf: "pbkdf2", iterations: 10 }),
     /between 600000 and 2000000/
   );
 });

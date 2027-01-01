@@ -2,25 +2,39 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { webcrypto } from "node:crypto";
+import { randomBytes, webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
+  DEFAULT_FILE_CHUNK_SIZE,
+  FILE_MAGIC_V2_TEXT,
+  FILE_MAGIC_V3_TEXT,
+  MAX_FILE_CHUNKS,
+  MAX_FILE_CHUNK_SIZE,
   MAX_FILE_BYTES,
   MAX_FILE_CONTAINER_BYTES,
+  MAX_FILE_METADATA_BYTES,
+  MIN_FILE_CHUNK_SIZE,
   MAX_PACKET_BYTES,
   MAX_SOURCE_BYTES,
-  TRI_COLOR_FILE_VERSION,
+  MAX_STREAM_FILE_BYTES,
   buildBatchExportEntries,
   buildBatchZipBytes,
   buildExportPage,
+  buildFileMetadata,
+  createFileDecryptor,
+  createFileEncryptor,
   decryptCollection,
   decryptFileBytes,
+  encodeFileMetadata,
   encryptBatchText,
   encryptFileBytes,
   encryptPacket,
   migrateCollection,
-  parseDecryptSource
+  parseDecryptSource,
+  parseFileHeaderV3,
+  rotateCollection,
+  validateFileMetadata
 } from "./shared/tri-color-core.js";
 
 if (!globalThis.crypto) {
@@ -32,8 +46,55 @@ const __dirname = path.dirname(__filename);
 const BOOLEAN_OPTIONS = new Set(["help", "stdin", "force"]);
 const VALUE_OPTIONS = new Set([
   "color", "colors", "text", "text-file", "title", "format", "iterations",
-  "out", "html-out", "input-file", "input", "prefix", "pages-dir", "zip-out", "mime"
+  "out", "html-out", "input-file", "input", "prefix", "pages-dir", "zip-out", "mime",
+  "passphrase", "passphrase-file", "new-passphrase", "new-passphrase-file",
+  "old-passphrase", "old-passphrase-file", "kdf", "memory-kib", "parallelism",
+  "chunk-size", "new-color", "new-colors"
 ]);
+const ALLOWED_OPTIONS_BY_COMMAND = {
+  help: new Set(["help"]),
+  version: new Set(["help"]),
+  encrypt: new Set([
+    "help", "color", "colors", "text", "text-file", "stdin", "title", "format",
+    "iterations", "kdf", "memory-kib", "parallelism", "passphrase", "passphrase-file",
+    "out", "html-out", "force"
+  ]),
+  batch: new Set([
+    "help", "color", "colors", "text", "input-file", "stdin", "prefix", "format",
+    "iterations", "kdf", "memory-kib", "parallelism", "passphrase", "passphrase-file",
+    "out", "pages-dir", "zip-out", "force"
+  ]),
+  decrypt: new Set([
+    "help", "color", "colors", "input", "input-file", "stdin", "passphrase", "passphrase-file",
+    "old-passphrase", "old-passphrase-file", "new-passphrase", "new-passphrase-file"
+  ]),
+  migrate: new Set([
+    "help", "color", "colors", "input", "input-file", "stdin", "prefix", "title",
+    "passphrase", "passphrase-file", "old-passphrase", "old-passphrase-file",
+    "new-passphrase", "new-passphrase-file", "kdf", "iterations", "memory-kib",
+    "parallelism", "out", "html-out", "pages-dir", "zip-out", "force"
+  ]),
+  rotate: new Set([
+    "help", "color", "colors", "new-color", "new-colors", "input", "input-file", "stdin",
+    "prefix", "title", "old-passphrase", "old-passphrase-file", "new-passphrase",
+    "new-passphrase-file", "passphrase", "passphrase-file", "kdf", "iterations",
+    "memory-kib", "parallelism", "out", "html-out", "pages-dir", "zip-out", "force"
+  ]),
+  "encrypt-file": new Set([
+    "help", "color", "colors", "input-file", "out", "title", "mime", "format",
+    "passphrase", "passphrase-file", "kdf", "iterations", "memory-kib", "parallelism",
+    "chunk-size", "force"
+  ]),
+  "decrypt-file": new Set([
+    "help", "color", "colors", "input-file", "out", "passphrase", "passphrase-file", "force"
+  ]),
+  "rotate-file": new Set([
+    "help", "color", "colors", "new-color", "new-colors", "input-file", "out",
+    "old-passphrase", "old-passphrase-file", "new-passphrase", "new-passphrase-file",
+    "passphrase", "passphrase-file", "kdf", "iterations", "memory-kib", "parallelism",
+    "chunk-size", "force"
+  ])
+};
 const packageJson = JSON.parse(
   fs.readFileSync(path.join(__dirname, "package.json"), "utf8")
 );
@@ -64,23 +125,26 @@ function printUsage() {
 Usage:
   node cli.js help
   node cli.js version
-  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2] [--iterations <n>] [--out <packet.json>] [--html-out <page.html>] [--force]
-  node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2] [--iterations <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
-  node cli.js decrypt --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin)
-  node cli.js migrate --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--prefix <title>] [--iterations <n>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
-  node cli.js encrypt-file --color <hex> --color <hex> --color <hex> --input-file <file> --out <file.pseal> [--title <title>] [--mime <type>] [--iterations <n>] [--force]
-  node cli.js decrypt-file --color <hex> --color <hex> --color <hex> --input-file <file.pseal> --out <file> [--force]
+  node cli.js encrypt --color <hex> --color <hex> --color <hex> (--text <text> | --text-file <file> | --stdin) [--title <title>] [--format v1|v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <packet.json>] [--html-out <page.html>] [--force]
+  node cli.js batch --color <hex> --color <hex> --color <hex> (--text <text> | --input-file <file> | --stdin) [--prefix <title>] [--format v1|v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <batch.json>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
+  node cli.js decrypt --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--passphrase <text> | --passphrase-file <file>]
+  node cli.js migrate --color <hex> --color <hex> --color <hex> (--input <json> | --input-file <file> | --stdin) [--prefix <title>] [--title <title>] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
+  node cli.js rotate --color <hex> --color <hex> --color <hex> (--new-color <hex> --new-color <hex> --new-color <hex> | --new-colors <list>) (--input <json> | --input-file <file> | --stdin) [--old-passphrase <text> | --old-passphrase-file <file>] [--passphrase <text> | --passphrase-file <file>] [--new-passphrase <text> | --new-passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--prefix <title>] [--title <title>] [--out <packet-or-batch.json>] [--html-out <page.html>] [--pages-dir <dir>] [--zip-out <batch.zip>] [--force]
+  node cli.js encrypt-file --color <hex> --color <hex> --color <hex> --input-file <file> --out <file.pseal> [--title <title>] [--mime <type>] [--format v2|v3] [--passphrase <text> | --passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--chunk-size <bytes>] [--force]
+  node cli.js decrypt-file --color <hex> --color <hex> --color <hex> --input-file <file.pseal> --out <file> [--passphrase <text> | --passphrase-file <file>] [--force]
+  node cli.js rotate-file --color <hex> --color <hex> --color <hex> (--new-color <hex> --new-color <hex> --new-color <hex> | --new-colors <list>) --input-file <file.pseal> --out <file.pseal> [--old-passphrase <text> | --old-passphrase-file <file>] [--passphrase <text> | --passphrase-file <file>] [--new-passphrase <text> | --new-passphrase-file <file>] [--kdf argon2id|pbkdf2] [--iterations <n>] [--memory-kib <n>] [--parallelism <n>] [--chunk-size <bytes>] [--force]
 
 Notes:
   - Repeat --color three times, or use --colors "#FF0033,#00C853,#2979FF".
-  - v2 is the default and recommended packet format. v1 is legacy decrypt-compatible only; use --format v1 only for deliberate compatibility tests.
-  - --iterations applies to v2 only and must be between 600000 and 2000000 (default: 600000).
+  - v3 is the default and recommended format: Argon2id (19456 KiB, t=2, p=1) plus an optional fourth-secret passphrase. v1/v2 remain decrypt-compatible legacy formats; use --format v1|v2 only for deliberate compatibility tests.
+  - --kdf argon2id is the default; --kdf pbkdf2 selects PBKDF2-HMAC-SHA256 (600000-2000000 iterations). For Argon2id, --iterations sets t (2-10), --memory-kib sets m (19456-262144 KiB), and --parallelism sets p (1-4).
+  - Passphrases: --passphrase / --passphrase-file, or the PRISMSEAL_PASSPHRASE environment variable. rotate/rotate-file use --old-passphrase or --passphrase for the source and --new-passphrase for the output; when --new-passphrase is omitted, the old passphrase is kept.
   - encrypt and batch write packet/batch JSON to stdout; decrypt writes structured JSON to stdout.
-  - v2 batches are limited to 50 items and 32,000,000 combined PBKDF2 iterations (legacy v1: 200 items / 50,000,000 iterations).
-  - migrate re-encrypts legacy v1 packets, batches, or exported pages as v2. v2 input is verified and reused unless --force is given. Legacy batches over 50 items are split into multiple v2 envelope parts (file outputs use .part-N suffixes).
-  - encrypt-file / decrypt-file accept files up to 64 MiB. File metadata is encrypted inside the .pseal payload.
+  - v3 batches are limited to 20 items and a KDF work budget (Argon2id: sum memoryKiB*iterations <= 1,000,000; PBKDF2: iterations plus the 600,000-iteration MAC <= 32,000,000). Legacy v2: 50 items / 32,000,000 PBKDF2 iterations; legacy v1: 200 items / 50,000,000 iterations.
+  - migrate re-encrypts v1/v2 packets, batches, or exported pages as v3; v3 input is verified and reused unless --force/--title/--prefix requires a rebuild. Batches too large for one v3 envelope are split into multiple v3 envelope parts (file outputs use .part-N suffixes). Use rotate to change the three colors or the passphrase.
+  - encrypt-file streams v3 files up to 16 GiB in 1 MiB chunks (--chunk-size 65536-4194304; at most 16384 chunks); decrypt-file handles v2 and v3 .pseal containers. Use --format v2 to write a legacy in-memory v2 container (64 MiB limit). File metadata is encrypted inside the .pseal payload.
   - All commands refuse to overwrite existing outputs unless --force is supplied.
-  - Use --stdin to stream text input directly from a pipeline.
+  - Use --stdin to stream text input directly from a pipeline. Passphrases are read from arguments/env/files; avoid placing secrets in shell history when possible.
 `);
 }
 
@@ -153,6 +217,18 @@ function pushOption(store, key, value) {
   store[key] = value;
 }
 
+function assertSupportedOptions(command, options) {
+  const allowed = ALLOWED_OPTIONS_BY_COMMAND[command];
+  if (!allowed) {
+    return;
+  }
+  for (const key of Object.keys(options)) {
+    if (!allowed.has(key)) {
+      throw new Error("Option --" + key + " is not supported by " + command + ".");
+    }
+  }
+}
+
 function getOption(options, key) {
   const value = options[key];
   return Array.isArray(value) ? value[value.length - 1] : value;
@@ -192,13 +268,13 @@ function resolveColors(options) {
 
 function resolveFormat(options) {
   const format = getStringOption(options, "format");
-  if (format === undefined || format === "v2") {
-    return "v2";
+  if (format === undefined || format === "v3") {
+    return "v3";
   }
-  if (format === "v1") {
-    return "v1";
+  if (format === "v1" || format === "v2") {
+    return format;
   }
-  throw new Error("--format must be either v1 or v2.");
+  throw new Error("--format must be v1, v2, or v3.");
 }
 
 function parseIterationsOption(options) {
@@ -214,6 +290,160 @@ function parseIterationsOption(options) {
     throw new Error("--iterations must be an integer.");
   }
   return value;
+}
+
+function parseIntegerOption(options, key) {
+  const raw = getOption(options, key);
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw === true) {
+    throw new Error("--" + key + " requires a numeric value.");
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value)) {
+    throw new Error("--" + key + " must be an integer.");
+  }
+  return value;
+}
+
+function hasOptionInput(options, name) {
+  return options[name] !== undefined || options[name + "-file"] !== undefined;
+}
+
+function hasAnyPassphraseOption(options) {
+  return (
+    hasOptionInput(options, "passphrase") ||
+    hasOptionInput(options, "new-passphrase") ||
+    hasOptionInput(options, "old-passphrase")
+  );
+}
+
+function resolvePassphraseOption(options, name = "passphrase", envName = "PRISMSEAL_PASSPHRASE") {
+  const inline = options[name];
+  const file = options[name + "-file"];
+  if (inline !== undefined && file !== undefined) {
+    throw new Error("Use --" + name + " or --" + name + "-file, not both.");
+  }
+  if (inline !== undefined) {
+    if (inline === true) {
+      throw new Error("--" + name + " requires a value.");
+    }
+    return String(inline);
+  }
+  if (file !== undefined) {
+    if (file === true) {
+      throw new Error("--" + name + "-file requires a path.");
+    }
+    const resolvedPath = resolvePathFromCwd(String(file));
+    const raw = fs.readFileSync(resolvedPath, "utf8");
+    return raw.replace(/\r?\n$/, "");
+  }
+  const envValue = process.env[envName];
+  return typeof envValue === "string" && envValue.length > 0 ? envValue : "";
+}
+
+function resolveKdfOptions(options) {
+  const rawKdf = getStringOption(options, "kdf");
+  const kdf = rawKdf === undefined ? "argon2id" : rawKdf.trim().toLowerCase();
+  const iterations = parseIterationsOption(options);
+  const memoryKiB = parseIntegerOption(options, "memory-kib");
+  const parallelism = parseIntegerOption(options, "parallelism");
+  if (kdf === "argon2id" || kdf === "argon2") {
+    const result = { kdf: "argon2id" };
+    if (iterations !== undefined) {
+      result.iterations = iterations;
+    }
+    if (memoryKiB !== undefined) {
+      result.memoryKiB = memoryKiB;
+    }
+    if (parallelism !== undefined) {
+      result.parallelism = parallelism;
+    }
+    return result;
+  }
+  if (kdf === "pbkdf2" || kdf === "pbkdf2-sha256") {
+    if (memoryKiB !== undefined || parallelism !== undefined) {
+      throw new Error("--memory-kib and --parallelism apply to Argon2id only.");
+    }
+    const result = { kdf: "pbkdf2" };
+    if (iterations !== undefined) {
+      result.iterations = iterations;
+    }
+    return result;
+  }
+  throw new Error("--kdf must be argon2id or pbkdf2.");
+}
+
+function resolveEncryptOptions(options, format) {
+  const iterations = parseIterationsOption(options);
+  const hasKdfFlags =
+    getOption(options, "kdf") !== undefined ||
+    getOption(options, "memory-kib") !== undefined ||
+    getOption(options, "parallelism") !== undefined;
+  const hasPassphraseFlags = hasAnyPassphraseOption(options);
+
+  if (format === "v1") {
+    if (iterations !== undefined) {
+      throw new Error("--iterations is only supported for v2/v3 packets.");
+    }
+    if (hasKdfFlags) {
+      throw new Error("--kdf, --memory-kib, and --parallelism are only supported for v3 packets.");
+    }
+    if (hasPassphraseFlags) {
+      throw new Error("Passphrase options are only supported for v3 packets.");
+    }
+    process.stderr.write(
+      "Warning: v1 is legacy and its public metadata weakens the color key. Use v3 for new secrets.\n"
+    );
+    return { version: "v1" };
+  }
+
+  if (format === "v2") {
+    if (hasKdfFlags) {
+      throw new Error("--kdf, --memory-kib, and --parallelism are only supported for v3 packets.");
+    }
+    if (hasPassphraseFlags) {
+      throw new Error("Passphrase options are only supported for v3 packets.");
+    }
+    return { version: "v2", iterations };
+  }
+
+  return {
+    version: "v3",
+    passphrase: resolvePassphraseOption(options),
+    ...resolveKdfOptions(options)
+  };
+}
+
+function resolveNewColors(options) {
+  const repeated = getOptionList(options, "new-color").map(String);
+  const combined = getOption(options, "new-colors");
+  if (combined && combined !== true) {
+    repeated.push(...String(combined).split(",").map((item) => item.trim()).filter(Boolean));
+  }
+  if (repeated.length === 0) {
+    return null;
+  }
+  if (repeated.length !== 3) {
+    throw new Error("Provide exactly three new colors with --new-color or --new-colors.");
+  }
+  return repeated;
+}
+
+function resolveRotatePassphrases(options) {
+  const oldPassphrase = hasOptionInput(options, "old-passphrase")
+    ? resolvePassphraseOption(options, "old-passphrase", "PRISMSEAL_OLD_PASSPHRASE")
+    : resolvePassphraseOption(options, "passphrase", "PRISMSEAL_PASSPHRASE");
+  let newPassphrase;
+  if (hasOptionInput(options, "new-passphrase")) {
+    newPassphrase = resolvePassphraseOption(options, "new-passphrase", "PRISMSEAL_NEW_PASSPHRASE");
+  } else if (typeof process.env.PRISMSEAL_NEW_PASSPHRASE === "string" && process.env.PRISMSEAL_NEW_PASSPHRASE.length > 0) {
+    newPassphrase = process.env.PRISMSEAL_NEW_PASSPHRASE;
+  } else {
+    newPassphrase = oldPassphrase;
+  }
+  return { oldPassphrase, newPassphrase };
 }
 
 function resolvePathFromCwd(targetPath) {
@@ -379,21 +609,15 @@ function writeBatchPages(pagesDir, envelopeOrEnvelopes, { force = true } = {}) {
 async function runEncrypt(options) {
   const colors = resolveColors(options);
   const format = resolveFormat(options);
-  const iterations = parseIterationsOption(options);
   const force = getBooleanOption(options, "force");
-  if (format === "v1") {
-    if (iterations !== undefined) {
-      throw new Error("--iterations is only supported for v2 packets.");
-    }
-    process.stderr.write("Warning: v1 is legacy and its public metadata weakens the color key. Use v2 for new secrets.\n");
-  }
+  const packetOptions = resolveEncryptOptions(options, format);
   const plainText = await readTextSource(options, {
     inlineKey: "text",
     fileKey: "text-file",
     errorMessage: "Provide plaintext with --text, --text-file, or --stdin."
   }, MAX_PACKET_BYTES);
   const title = getStringOption(options, "title") || "";
-  const packet = await encryptPacket(plainText, title, colors, { version: format, iterations });
+  const packet = await encryptPacket(plainText, title, colors, packetOptions);
 
   const outPath = getOption(options, "out");
   if (typeof outPath === "string") {
@@ -411,21 +635,15 @@ async function runEncrypt(options) {
 async function runBatch(options) {
   const colors = resolveColors(options);
   const format = resolveFormat(options);
-  const iterations = parseIterationsOption(options);
   const force = getBooleanOption(options, "force");
-  if (format === "v1") {
-    if (iterations !== undefined) {
-      throw new Error("--iterations is only supported for v2 packets.");
-    }
-    process.stderr.write("Warning: v1 is legacy and its public metadata weakens the color key. Use v2 for new secrets.\n");
-  }
+  const batchOptions = resolveEncryptOptions(options, format);
   const rawBatchText = await readTextSource(options, {
     inlineKey: "text",
     fileKey: "input-file",
     errorMessage: "Provide batch input with --text, --input-file, or --stdin."
   }, MAX_PACKET_BYTES);
   const prefix = getStringOption(options, "prefix") || "";
-  const envelope = await encryptBatchText(rawBatchText, prefix, colors, { version: format, iterations });
+  const envelope = await encryptBatchText(rawBatchText, prefix, colors, batchOptions);
 
   const outPath = getOption(options, "out");
   if (typeof outPath === "string") {
@@ -447,14 +665,25 @@ async function runBatch(options) {
 
 async function runDecrypt(options) {
   const colors = resolveColors(options);
+  if (hasOptionInput(options, "new-passphrase") || hasOptionInput(options, "old-passphrase")) {
+    throw new Error("decrypt uses --passphrase only.");
+  }
+  const passphrase = resolvePassphraseOption(options);
   const rawInput = await readTextSource(options, {
     inlineKey: "input",
     fileKey: "input-file",
     errorMessage: "Provide decrypt input with --input, --input-file, or --stdin."
   }, MAX_SOURCE_BYTES);
-  const decryptResult = await decryptCollection(parseDecryptSource(rawInput), colors);
-  if (decryptResult.legacy) {
-    process.stderr.write("Warning: legacy v1 input decrypted. Use `migrate` to re-encrypt it as v2.\n");
+  const decryptResult = await decryptCollection(parseDecryptSource(rawInput), colors, { passphrase });
+  const sourceVersion = String(decryptResult.version || "");
+  const legacyInput = decryptResult.legacy ||
+    sourceVersion.endsWith("/v1") ||
+    sourceVersion.endsWith("/v2");
+  if (legacyInput) {
+    process.stderr.write("Warning: legacy v1/v2 input decrypted. Use `migrate` to re-encrypt it as v3.\n");
+    if (passphrase && (sourceVersion.endsWith("/v1") || sourceVersion.endsWith("/v2"))) {
+      process.stderr.write("Note: legacy v1/v2 input does not use a passphrase; the supplied passphrase was ignored.\n");
+    }
   }
 
   process.stdout.write(JSON.stringify(decryptResult, null, 2) + "\n");
@@ -462,7 +691,11 @@ async function runDecrypt(options) {
 
 async function runMigrate(options) {
   const colors = resolveColors(options);
-  const iterations = parseIterationsOption(options);
+  if (hasOptionInput(options, "new-passphrase") || hasOptionInput(options, "old-passphrase")) {
+    throw new Error("migrate uses --passphrase only; use rotate to change colors or passphrases.");
+  }
+  const passphrase = resolvePassphraseOption(options);
+  const kdfOptions = resolveKdfOptions(options);
   const force = getBooleanOption(options, "force");
   const rawInput = await readTextSource(options, {
     inlineKey: "input",
@@ -472,21 +705,38 @@ async function runMigrate(options) {
   const source = parseDecryptSource(rawInput);
   const migration = await migrateCollection(source, colors, {
     prefix: getStringOption(options, "prefix"),
-    iterations,
-    force
+    title: getStringOption(options, "title"),
+    passphrase,
+    force,
+    ...kdfOptions
   });
-  const envelopes = migration.kind === "batch"
-    ? (Array.isArray(migration.envelopes) && migration.envelopes.length > 0
-      ? migration.envelopes
-      : [migration.envelope])
+  const payload = emitCollectionOutputs(migration, options, { force });
+
+  if (migration.reencrypted && String(migration.fromVersion).endsWith("/v1")) {
+    process.stderr.write("Migrated " + migration.fromVersion + " to v3 with fresh randomness.\n");
+  } else if (migration.reencrypted) {
+    process.stderr.write("Re-encrypted " + migration.fromVersion + " with fresh randomness (--force).\n");
+  } else if (migration.envelopeRebuilt) {
+    process.stderr.write("v3 input verified; batch envelope rebuilt.\n");
+  } else {
+    process.stderr.write("Input already uses v3; verified and reused without re-encryption.\n");
+  }
+  process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+}
+
+function emitCollectionOutputs(result, options, { force = false } = {}) {
+  const envelopes = result.kind === "batch"
+    ? (Array.isArray(result.envelopes) && result.envelopes.length > 0
+      ? result.envelopes
+      : [result.envelope])
     : [];
-  const payload = migration.kind === "single"
-    ? migration.packet
+  const payload = result.kind === "single"
+    ? result.packet
     : (envelopes.length === 1 ? envelopes[0] : envelopes);
 
   const outPath = getOption(options, "out");
   if (typeof outPath === "string") {
-    if (migration.kind === "single" || envelopes.length === 1) {
+    if (result.kind === "single" || envelopes.length === 1) {
       writeTextFile(outPath, JSON.stringify(payload, null, 2) + "\n", { force });
     } else {
       envelopes.forEach((envelope, index) => {
@@ -496,14 +746,14 @@ async function runMigrate(options) {
           { force }
         );
       });
-      process.stderr.write("Large legacy batch split into " + envelopes.length + " v2 envelope parts.\n");
+      process.stderr.write("Split into " + envelopes.length + " v3 envelope parts.\n");
     }
   }
 
-  if (migration.kind === "single") {
+  if (result.kind === "single") {
     const htmlOutPath = getOption(options, "html-out");
     if (typeof htmlOutPath === "string") {
-      writeTextFile(htmlOutPath, buildExportPage(migration.packet), { force });
+      writeTextFile(htmlOutPath, buildExportPage(result.packet), { force });
     }
   } else {
     const pagesDir = getOption(options, "pages-dir");
@@ -522,21 +772,146 @@ async function runMigrate(options) {
     }
   }
 
-  if (migration.reencrypted && String(migration.fromVersion).endsWith("/v1")) {
-    process.stderr.write("Migrated " + migration.fromVersion + " to v2 with fresh randomness.\n");
-  } else if (migration.reencrypted) {
-    process.stderr.write("Re-encrypted " + migration.fromVersion + " with fresh randomness (--force).\n");
-  } else if (migration.envelopeRebuilt) {
-    process.stderr.write("v2 input verified; batch envelope rebuilt.\n");
-  } else {
-    process.stderr.write("Input already uses v2; verified and reused without re-encryption.\n");
-  }
+  return payload;
+}
+
+async function runRotate(options) {
+  const oldColors = resolveColors(options);
+  const newColors = resolveNewColors(options);
+  const { oldPassphrase, newPassphrase } = resolveRotatePassphrases(options);
+  const kdfOptions = resolveKdfOptions(options);
+  const force = getBooleanOption(options, "force");
+  const rawInput = await readTextSource(options, {
+    inlineKey: "input",
+    fileKey: "input-file",
+    errorMessage: "Provide packet, batch, or exported HTML with --input, --input-file, or --stdin."
+  }, MAX_SOURCE_BYTES);
+  const source = parseDecryptSource(rawInput);
+  const rotation = await rotateCollection(
+    source,
+    oldColors,
+    newColors || oldColors,
+    {
+      oldPassphrase,
+      newPassphrase,
+      prefix: getStringOption(options, "prefix"),
+      title: getStringOption(options, "title"),
+      ...kdfOptions
+    }
+  );
+  const payload = emitCollectionOutputs(rotation, options, { force });
+  process.stderr.write("Rotated " + rotation.fromVersion + " to v3 with fresh randomness.\n");
   process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+}
+
+function readExact(fd, buffer, position) {
+  let read = 0;
+  while (read < buffer.length) {
+    const count = fs.readSync(fd, buffer, read, buffer.length - read, position + read);
+    if (count === 0) {
+      throw new Error("Unexpected end of file while reading .pseal container.");
+    }
+    read += count;
+  }
+}
+
+function writeAll(fd, buffer) {
+  let written = 0;
+  while (written < buffer.length) {
+    written += fs.writeSync(fd, buffer, written, buffer.length - written);
+  }
+}
+
+function createTempOutput(outPath, force) {
+  const resolved = resolvePathFromCwd(outPath);
+  ensureParentDirectory(resolved);
+  if (!force && pathExists(resolved)) {
+    throw new Error("Output already exists: " + resolved + " (use --force to overwrite).");
+  }
+  const tempPath = resolved + ".tmp-" + randomBytes(6).toString("hex");
+  const fd = fs.openSync(tempPath, "wx");
+  return { resolved, tempPath, fd };
+}
+
+function commitTempOutput(temp, force) {
+  fs.closeSync(temp.fd);
+  if (!force && pathExists(temp.resolved)) {
+    try {
+      fs.rmSync(temp.tempPath, { force: true });
+    } catch (_) {}
+    throw new Error("Output already exists: " + temp.resolved + " (use --force to overwrite).");
+  }
+  if (force && pathExists(temp.resolved)) {
+    fs.rmSync(temp.resolved, { force: true });
+  }
+  fs.renameSync(temp.tempPath, temp.resolved);
+  return temp.resolved;
+}
+
+function abortTempOutput(temp) {
+  try {
+    fs.closeSync(temp.fd);
+  } catch (_) {}
+  try {
+    fs.rmSync(temp.tempPath, { force: true });
+  } catch (_) {}
+}
+
+function readContainerMagic(fd, fileSize) {
+  if (fileSize < 16) {
+    throw new Error("Invalid tri-color file container magic.");
+  }
+  const magicBytes = Buffer.alloc(16);
+  readExact(fd, magicBytes, 0);
+  const magic = magicBytes.toString("utf8");
+  if (magic === FILE_MAGIC_V2_TEXT) {
+    return "v2";
+  }
+  if (magic === FILE_MAGIC_V3_TEXT) {
+    return "v3";
+  }
+  throw new Error("Invalid tri-color file container magic.");
+}
+
+function readStreamHeader(fd, fileSize) {
+  if (fileSize < 16 + 4 + 2) {
+    throw new Error("Invalid tri-color file container.");
+  }
+  const readSize = Math.min(fileSize, 16 + 4 + MAX_FILE_METADATA_BYTES);
+  const headerBuffer = Buffer.alloc(readSize);
+  readExact(fd, headerBuffer, 0);
+  const parsed = parseFileHeaderV3(headerBuffer);
+  if (parsed.headerLength > fileSize) {
+    throw new Error("Invalid tri-color file header length.");
+  }
+  return parsed;
+}
+
+function readFramedFileRecord(fd, offset, maxCipherLength, fileSize) {
+  if (offset + 4 > fileSize) {
+    throw new Error("Invalid tri-color file container: missing record.");
+  }
+  const lengthBytes = Buffer.alloc(4);
+  readExact(fd, lengthBytes, offset);
+  const cipherLength = lengthBytes.readUInt32BE(0);
+  if (
+    cipherLength < 16 ||
+    cipherLength > maxCipherLength ||
+    offset + 4 + cipherLength > fileSize
+  ) {
+    throw new Error("Invalid tri-color file record length.");
+  }
+  const cipherBytes = Buffer.alloc(cipherLength);
+  readExact(fd, cipherBytes, offset + 4);
+  return {
+    framed: Buffer.concat([lengthBytes, cipherBytes]),
+    nextOffset: offset + 4 + cipherLength
+  };
 }
 
 async function runEncryptFile(options) {
   const colors = resolveColors(options);
-  const iterations = parseIterationsOption(options);
+  const format = getStringOption(options, "format") || "v3";
   const force = getBooleanOption(options, "force");
   const inputPath = getOption(options, "input-file");
   const outPath = getOption(options, "out");
@@ -546,24 +921,125 @@ async function runEncryptFile(options) {
   if (!outPath || outPath === true) {
     throw new Error("Provide the output container path with --out.");
   }
+  if (format !== "v2" && format !== "v3") {
+    throw new Error("--format for encrypt-file must be v2 or v3.");
+  }
 
-  const rawBytes = readBinaryFile(inputPath, "an input file", MAX_FILE_BYTES);
+  const resolvedInput = resolvePathFromCwd(inputPath);
+  const stat = fs.statSync(resolvedInput);
+  if (!stat.isFile()) {
+    throw new Error("Input path is not a regular file: " + resolvedInput);
+  }
   const filename = path.basename(String(inputPath));
   const mimeType = getStringOption(options, "mime") || inferMimeType(filename);
-  const container = await encryptFileBytes(rawBytes, filename, mimeType, colors, {
-    title: getStringOption(options, "title"),
-    iterations
-  });
-  const writtenPath = writeBinaryFile(outPath, container, { force });
+  const title = getStringOption(options, "title");
 
-  process.stdout.write(JSON.stringify({
-    version: TRI_COLOR_FILE_VERSION,
-    filename,
-    mimeType,
-    bytes: rawBytes.length,
-    encryptedBytes: container.length,
-    out: writtenPath
-  }, null, 2) + "\n");
+  if (format === "v2") {
+    if (
+      hasAnyPassphraseOption(options) ||
+      getOption(options, "kdf") !== undefined ||
+      getOption(options, "memory-kib") !== undefined ||
+      getOption(options, "parallelism") !== undefined ||
+      getOption(options, "chunk-size") !== undefined
+    ) {
+      throw new Error("Passphrase, KDF, and chunk options are only supported for v3 files.");
+    }
+    const iterations = parseIterationsOption(options);
+    const rawBytes = readBinaryFile(inputPath, "an input file", MAX_FILE_BYTES);
+    const container = await encryptFileBytes(rawBytes, filename, mimeType, colors, {
+      version: "v2",
+      title,
+      iterations
+    });
+    const writtenPath = writeBinaryFile(outPath, container, { force });
+    process.stdout.write(JSON.stringify({
+      version: "tri-color-file/v2",
+      filename,
+      mimeType,
+      bytes: rawBytes.length,
+      encryptedBytes: container.length,
+      out: writtenPath
+    }, null, 2) + "\n");
+    return;
+  }
+
+  if (stat.size > MAX_STREAM_FILE_BYTES) {
+    throw new Error("File exceeds the supported v3 size limit of " + MAX_STREAM_FILE_BYTES + " bytes.");
+  }
+  const passphrase = resolvePassphraseOption(options);
+  const kdfOptions = resolveKdfOptions(options);
+  const chunkSize = parseIntegerOption(options, "chunk-size");
+  const resolvedChunkSize = chunkSize === undefined ? DEFAULT_FILE_CHUNK_SIZE : chunkSize;
+  if (
+    !Number.isInteger(resolvedChunkSize) ||
+    resolvedChunkSize < MIN_FILE_CHUNK_SIZE ||
+    resolvedChunkSize > MAX_FILE_CHUNK_SIZE
+  ) {
+    throw new Error(
+      "--chunk-size must be an integer between " + MIN_FILE_CHUNK_SIZE + " and " + MAX_FILE_CHUNK_SIZE + "."
+    );
+  }
+  const chunkCount = Math.max(1, Math.ceil(stat.size / resolvedChunkSize));
+  if (chunkCount > MAX_FILE_CHUNKS) {
+    throw new Error(
+      "File requires " + chunkCount + " chunks, exceeding the maximum of " + MAX_FILE_CHUNKS + "."
+    );
+  }
+  const encryptor = await createFileEncryptor(colors, {
+    ...kdfOptions,
+    passphrase,
+    chunkSize: resolvedChunkSize
+  });
+  const metadata = buildFileMetadata(filename, mimeType, title);
+  const metadataBytes = encodeFileMetadata(metadata);
+  const inputFd = fs.openSync(resolvedInput, "r");
+  const temp = createTempOutput(outPath, force);
+  let committed = false;
+  let output;
+  try {
+    let totalWritten = 0;
+    writeAll(temp.fd, encryptor.headerBytes);
+    totalWritten += encryptor.headerBytes.length;
+    const metaFrame = await encryptor.encryptRecord("meta", 0, false, metadataBytes);
+    writeAll(temp.fd, metaFrame);
+    totalWritten += metaFrame.length;
+    for (let index = 0; index < chunkCount; index += 1) {
+      const offset = index * resolvedChunkSize;
+      const length = index === chunkCount - 1 ? stat.size - offset : resolvedChunkSize;
+      const buffer = Buffer.allocUnsafe(Math.max(0, length));
+      if (length > 0) {
+        readExact(inputFd, buffer, offset);
+      }
+      const frame = await encryptor.encryptRecord("data", index, index === chunkCount - 1, buffer);
+      writeAll(temp.fd, frame);
+      totalWritten += frame.length;
+      if (chunkCount > 16 && (index + 1) % 64 === 0 && index + 1 < chunkCount) {
+        process.stderr.write("Encrypting: " + (index + 1) + "/" + chunkCount + " chunks\n");
+      }
+    }
+    const writtenPath = commitTempOutput(temp, force);
+    committed = true;
+    output = {
+      version: encryptor.header.version,
+      filename: metadata.filename,
+      mimeType: metadata.mimeType,
+      bytes: stat.size,
+      encryptedBytes: totalWritten,
+      chunks: chunkCount,
+      packetId: encryptor.packetId,
+      out: writtenPath
+    };
+  } catch (error) {
+    if (!committed) {
+      abortTempOutput(temp);
+    }
+    throw error;
+  } finally {
+    try {
+      fs.closeSync(inputFd);
+    } catch (_) {}
+  }
+  process.stdout.write(JSON.stringify(output, null, 2) + "\n");
 }
 
 async function runDecryptFile(options) {
@@ -577,19 +1053,275 @@ async function runDecryptFile(options) {
   if (!outPath || outPath === true) {
     throw new Error("Provide the output file path with --out.");
   }
+  if (
+    getOption(options, "kdf") !== undefined ||
+    getOption(options, "memory-kib") !== undefined ||
+    getOption(options, "parallelism") !== undefined ||
+    getOption(options, "iterations") !== undefined ||
+    getOption(options, "chunk-size") !== undefined ||
+    hasOptionInput(options, "new-passphrase") ||
+    hasOptionInput(options, "old-passphrase")
+  ) {
+    throw new Error("decrypt-file accepts only --passphrase/--passphrase-file and file options.");
+  }
 
-  const container = readBinaryFile(inputPath, "a .pseal input file", MAX_FILE_CONTAINER_BYTES);
-  const result = await decryptFileBytes(container, colors);
-  const writtenPath = writeBinaryFile(outPath, result.data, { force });
+  const resolvedInput = resolvePathFromCwd(inputPath);
+  const stat = fs.statSync(resolvedInput);
+  if (!stat.isFile()) {
+    throw new Error("Input path is not a regular file: " + resolvedInput);
+  }
+  const inputFd = fs.openSync(resolvedInput, "r");
+  try {
+    const fileVersion = readContainerMagic(inputFd, stat.size);
+    if (fileVersion === "v2") {
+      if (stat.size > MAX_FILE_CONTAINER_BYTES) {
+        throw new Error("a .pseal input file exceeds the size limit of " + MAX_FILE_CONTAINER_BYTES + " bytes.");
+      }
+      if (hasAnyPassphraseOption(options)) {
+        process.stderr.write("Warning: v2 file containers do not support passphrases; option ignored.\n");
+      }
+      const container = fs.readFileSync(resolvedInput);
+      const result = await decryptFileBytes(container, colors);
+      const writtenPath = writeBinaryFile(outPath, result.data, { force });
+      process.stdout.write(JSON.stringify({
+        version: result.header.version,
+        packetId: result.header.packetId,
+        title: result.metadata.title,
+        filename: result.metadata.filename,
+        mimeType: result.metadata.mimeType,
+        bytes: result.data.length,
+        out: writtenPath
+      }, null, 2) + "\n");
+      return;
+    }
 
-  process.stdout.write(JSON.stringify({
-    packetId: result.header.packetId,
-    title: result.metadata.title,
-    filename: result.metadata.filename,
-    mimeType: result.metadata.mimeType,
-    bytes: result.data.length,
-    out: writtenPath
-  }, null, 2) + "\n");
+    const passphrase = resolvePassphraseOption(options);
+    const { header, headerLength } = readStreamHeader(inputFd, stat.size);
+    const decryptor = await createFileDecryptor(header, colors, { passphrase });
+    const temp = createTempOutput(outPath, force);
+    let committed = false;
+    let output;
+    try {
+      let offset = headerLength;
+      const metaRecord = readFramedFileRecord(inputFd, offset, MAX_FILE_METADATA_BYTES + 16, stat.size);
+      if (metaRecord.nextOffset === stat.size) {
+        throw new Error("Invalid tri-color file container: missing data record.");
+      }
+      const metaPlain = await decryptor.decryptRecord("meta", 0, false, metaRecord.framed);
+      let parsedMetadata;
+      try {
+        parsedMetadata = JSON.parse(Buffer.from(metaPlain).toString("utf8"));
+      } catch (_) {
+        throw new Error("Invalid decrypted file metadata JSON.");
+      }
+      const metadata = validateFileMetadata(parsedMetadata);
+      offset = metaRecord.nextOffset;
+      let chunks = 0;
+      let totalBytes = 0;
+      let sawFinal = false;
+      while (offset < stat.size) {
+        if (chunks >= MAX_FILE_CHUNKS) {
+          throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+        }
+        const record = readFramedFileRecord(inputFd, offset, header.chunkSize + 16, stat.size);
+        const isFinal = record.nextOffset === stat.size;
+        const plain = await decryptor.decryptRecord("data", chunks, isFinal, record.framed);
+        totalBytes += plain.length;
+        if (totalBytes > MAX_STREAM_FILE_BYTES) {
+          throw new Error("Decrypted file exceeds the supported size limit.");
+        }
+        writeAll(temp.fd, Buffer.from(plain));
+        chunks += 1;
+        offset = record.nextOffset;
+        if (isFinal) {
+          sawFinal = true;
+          break;
+        }
+      }
+      if (!sawFinal || offset !== stat.size || chunks < 1) {
+        throw new Error("Invalid tri-color file container: missing final data record.");
+      }
+      const writtenPath = commitTempOutput(temp, force);
+      committed = true;
+      output = {
+        version: header.version,
+        packetId: header.packetId,
+        title: metadata.title,
+        filename: metadata.filename,
+        mimeType: metadata.mimeType,
+        bytes: totalBytes,
+        chunks,
+        out: writtenPath
+      };
+    } catch (error) {
+      if (!committed) {
+        abortTempOutput(temp);
+      }
+      throw error;
+    }
+    process.stdout.write(JSON.stringify(output, null, 2) + "\n");
+  } finally {
+    try {
+      fs.closeSync(inputFd);
+    } catch (_) {}
+  }
+}
+
+async function runRotateFile(options) {
+  const oldColors = resolveColors(options);
+  const newColors = resolveNewColors(options) || oldColors;
+  const { oldPassphrase, newPassphrase } = resolveRotatePassphrases(options);
+  const kdfOptions = resolveKdfOptions(options);
+  const force = getBooleanOption(options, "force");
+  const inputPath = getOption(options, "input-file");
+  const outPath = getOption(options, "out");
+  if (!inputPath || inputPath === true) {
+    throw new Error("Provide the .pseal container with --input-file.");
+  }
+  if (!outPath || outPath === true) {
+    throw new Error("Provide the output container path with --out.");
+  }
+  if (getOption(options, "format") !== undefined) {
+    throw new Error("rotate-file always writes v3 containers; --format is not supported.");
+  }
+  const chunkSizeOption = parseIntegerOption(options, "chunk-size");
+  if (
+    chunkSizeOption !== undefined &&
+    (chunkSizeOption < MIN_FILE_CHUNK_SIZE || chunkSizeOption > MAX_FILE_CHUNK_SIZE)
+  ) {
+    throw new Error(
+      "--chunk-size must be an integer between " + MIN_FILE_CHUNK_SIZE + " and " + MAX_FILE_CHUNK_SIZE + "."
+    );
+  }
+
+  const resolvedInput = resolvePathFromCwd(inputPath);
+  const stat = fs.statSync(resolvedInput);
+  if (!stat.isFile()) {
+    throw new Error("Input path is not a regular file: " + resolvedInput);
+  }
+  const inputFd = fs.openSync(resolvedInput, "r");
+  try {
+    const fileVersion = readContainerMagic(inputFd, stat.size);
+    if (fileVersion === "v2") {
+      if (stat.size > MAX_FILE_CONTAINER_BYTES) {
+        throw new Error("a .pseal input file exceeds the size limit of " + MAX_FILE_CONTAINER_BYTES + " bytes.");
+      }
+      const container = fs.readFileSync(resolvedInput);
+      const result = await decryptFileBytes(container, oldColors);
+      const chunkSize = chunkSizeOption === undefined ? DEFAULT_FILE_CHUNK_SIZE : chunkSizeOption;
+      const outputContainer = await encryptFileBytes(
+        result.data,
+        result.metadata.filename,
+        result.metadata.mimeType,
+        newColors,
+        {
+          version: "v3",
+          title: result.metadata.title,
+          passphrase: newPassphrase,
+          chunkSize,
+          ...kdfOptions
+        }
+      );
+      const writtenPath = writeBinaryFile(outPath, outputContainer, { force });
+      const { header } = parseFileHeaderV3(outputContainer);
+      process.stdout.write(JSON.stringify({
+        fromVersion: result.header.version,
+        version: header.version,
+        oldPacketId: result.header.packetId,
+        packetId: header.packetId,
+        filename: result.metadata.filename,
+        mimeType: result.metadata.mimeType,
+        bytes: result.data.length,
+        chunks: Math.max(1, Math.ceil(result.data.length / chunkSize)),
+        out: writtenPath
+      }, null, 2) + "\n");
+      return;
+    }
+
+    const { header, headerLength } = readStreamHeader(inputFd, stat.size);
+    if (chunkSizeOption !== undefined && chunkSizeOption !== header.chunkSize) {
+      throw new Error(
+        "rotate-file preserves the input chunk size; omit --chunk-size or use " + header.chunkSize + "."
+      );
+    }
+    const oldDecryptor = await createFileDecryptor(header, oldColors, { passphrase: oldPassphrase });
+    const newEncryptor = await createFileEncryptor(newColors, {
+      ...kdfOptions,
+      passphrase: newPassphrase,
+      chunkSize: header.chunkSize
+    });
+    const temp = createTempOutput(outPath, force);
+    let committed = false;
+    let output;
+    try {
+      writeAll(temp.fd, newEncryptor.headerBytes);
+      let offset = headerLength;
+      const metaRecord = readFramedFileRecord(inputFd, offset, MAX_FILE_METADATA_BYTES + 16, stat.size);
+      if (metaRecord.nextOffset === stat.size) {
+        throw new Error("Invalid tri-color file container: missing data record.");
+      }
+      const metaPlain = await oldDecryptor.decryptRecord("meta", 0, false, metaRecord.framed);
+      let parsedMetadata;
+      try {
+        parsedMetadata = JSON.parse(Buffer.from(metaPlain).toString("utf8"));
+      } catch (_) {
+        throw new Error("Invalid decrypted file metadata JSON.");
+      }
+      const metadata = validateFileMetadata(parsedMetadata);
+      const newMetaFrame = await newEncryptor.encryptRecord("meta", 0, false, encodeFileMetadata(metadata));
+      writeAll(temp.fd, newMetaFrame);
+      offset = metaRecord.nextOffset;
+      let chunks = 0;
+      let totalBytes = 0;
+      let sawFinal = false;
+      while (offset < stat.size) {
+        if (chunks >= MAX_FILE_CHUNKS) {
+          throw new Error("File exceeds the maximum chunk count of " + MAX_FILE_CHUNKS + ".");
+        }
+        const record = readFramedFileRecord(inputFd, offset, header.chunkSize + 16, stat.size);
+        const isFinal = record.nextOffset === stat.size;
+        const plain = await oldDecryptor.decryptRecord("data", chunks, isFinal, record.framed);
+        totalBytes += plain.length;
+        if (totalBytes > MAX_STREAM_FILE_BYTES) {
+          throw new Error("Decrypted file exceeds the supported size limit.");
+        }
+        const frame = await newEncryptor.encryptRecord("data", chunks, isFinal, plain);
+        writeAll(temp.fd, frame);
+        chunks += 1;
+        offset = record.nextOffset;
+        if (isFinal) {
+          sawFinal = true;
+          break;
+        }
+      }
+      if (!sawFinal || offset !== stat.size || chunks < 1) {
+        throw new Error("Invalid tri-color file container: missing final data record.");
+      }
+      const writtenPath = commitTempOutput(temp, force);
+      committed = true;
+      output = {
+        fromVersion: header.version,
+        version: newEncryptor.header.version,
+        oldPacketId: header.packetId,
+        packetId: newEncryptor.packetId,
+        filename: metadata.filename,
+        mimeType: metadata.mimeType,
+        bytes: totalBytes,
+        chunks,
+        out: writtenPath
+      };
+    } catch (error) {
+      if (!committed) {
+        abortTempOutput(temp);
+      }
+      throw error;
+    }
+    process.stdout.write(JSON.stringify(output, null, 2) + "\n");
+  } finally {
+    try {
+      fs.closeSync(inputFd);
+    } catch (_) {}
+  }
 }
 
 async function main() {
@@ -599,6 +1331,8 @@ async function main() {
     printUsage();
     return;
   }
+
+  assertSupportedOptions(command, options);
 
   if (command === "version") {
     process.stdout.write(packageJson.version + "\n");
@@ -625,6 +1359,11 @@ async function main() {
     return;
   }
 
+  if (command === "rotate") {
+    await runRotate(options);
+    return;
+  }
+
   if (command === "encrypt-file") {
     await runEncryptFile(options);
     return;
@@ -632,6 +1371,11 @@ async function main() {
 
   if (command === "decrypt-file") {
     await runDecryptFile(options);
+    return;
+  }
+
+  if (command === "rotate-file") {
+    await runRotateFile(options);
     return;
   }
 

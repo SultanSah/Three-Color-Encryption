@@ -4,6 +4,47 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and the project follows Semantic Versioning.
 
+## [3.0.0] - 2027-01-01
+
+### Added
+
+- v3 packet format (`tri-color-cipher/v3`): optional fourth-secret passphrase (NFC-normalized, never stored), Argon2id default KDF (m=19,456 KiB, t=2, p=1, dkLen=32) with PBKDF2-HMAC-SHA256 fallback (600,000–2,000,000 iterations), 32-byte salt, AES-GCM-256, versioned JSON AAD binding KDF policy, passphrase mode, title, timestamp, surface, packet ID, and IV, and v3 domain-separated surface/packet-ID derivation.
+- Vendored MIT-licensed `@noble/hashes@2.5.1` Argon2id subset under `vendor/noble-hashes/` (with `THIRD_PARTY_NOTICES.md` and `vendor/noble-hashes/README.md`) and generated `shared/argon2-runtime.js` via `npm run vendor:argon2` for self-contained v3 export pages. No npm runtime dependencies were added.
+- v3 batch envelopes (`tri-color-cipher-batch/v3`): at most 20 items, one shared passphrase mode and KDF policy, `batchId` from ordered packet IDs, `batchMac` HMAC-SHA256 with key material and payload domain-separated for v3 (passphrase-bound), Argon2id work budget ≤1,000,000 KiB-iterations, PBKDF2 budget Σ iterations + 600,000 ≤32,000,000.
+- v3 streaming `.pseal` format (`tri-color-file/v3`, magic `PRISMSEALFILEv3\n`): encrypted metadata record + per-chunk AES-GCM records, per-record IV/counter nonces, AAD binding header/KDF/passphrase mode/packet ID/surface/IV/chunk size/kind/index/isFinal, up to 16 GiB, chunk size 64 KiB–4 MiB, at most 16,384 chunks. Added `createFileEncryptor`/`createFileDecryptor`/`parseFileHeaderV3`; `encryptFileBytes`/`decryptFileBytes` default to v3 while auto-detecting legacy v2 on decrypt.
+- `rotateCollection()` core API and CLI `rotate` command for packets, batches, and exported pages; CLI `rotate-file` for `.pseal` containers. Rotation decrypts with old colors/passphrase and always re-encrypts v3 with fresh randomness (colors and/or passphrase can change; same colors can be used for passphrase-only rotation).
+- CLI passphrase options: `--passphrase`, `--passphrase-file`, `--old-passphrase[-file]`, `--new-passphrase[-file]`, plus `PRISMSEAL_PASSPHRASE`, `PRISMSEAL_OLD_PASSPHRASE`, `PRISMSEAL_NEW_PASSPHRASE`; KDF options `--kdf argon2id|pbkdf2`, `--memory-kib`, `--parallelism`, `--iterations`; streaming file options `--format v2|v3`, `--chunk-size`.
+- Web UI: shared optional passphrase and KDF selector, v3 streaming file mode (browser `File.slice` chunking), and a new "迁移 / 轮换" (migrate/rotate) panel with JSON/HTML/ZIP downloads.
+- Release provenance tooling: `scripts/release-manifest.mjs` (SHA-256 manifest + `SHA256SUMS.txt` + Ed25519 signature over exact manifest bytes), `scripts/verify-release.mjs` (offline verification of files, hashes, extras, sums, fingerprint, signature), `scripts/package-release.mjs` (reproducible ZIP + `.sha256` sidecar), `.github/workflows/release.yml`, committed `release/public-key.pem`, and `release/README.md` with verification instructions and key fingerprint.
+- New test files `tests/v3.test.mjs` (Argon2id vector, passphrase/KDF/batch/rotation/migration/streaming tamper tests) and `tests/release.test.mjs` (signing, verification, packaging, negative cases); expanded core/export-page/CLI tests and v3 headless-browser smoke flows including rotation and multi-part split.
+
+### Changed
+
+- New packets, batches, and files default to v3. `--format v1`/`--format v2` and `encryptFileBytes(..., { version: "v2" })` exist only for legacy compatibility and reject passphrase/KDF options.
+- `migrateCollection()` and `migrate` now target v3; v3 input is verified and reused unless `--force`/`--title`/`--prefix` requires re-encryption or envelope rebuild. Batch splitting uses v3 limits and KDF budgets (legacy batches over limits are split into v3 envelopes with `Part N` titles / `.part-N` CLI outputs).
+- Export pages for v3 inline the vendored Argon2id runtime and render an optional passphrase field only when `hasPassphrase` is true; v1/v2 pages keep the smaller legacy runtime without Argon2id. v1 pages warn about the legacy key leak; v2 pages carry a migration note.
+- `encrypt-file` now streams v3 containers by default; legacy `encrypt-file --format v2` uses the in-memory 64 MiB path. `decrypt-file` auto-detects v2/v3 magic; streaming outputs use temporary files and leave no partial output on failure.
+- `package.json` version 3.0.0, description/keywords, and scripts (`vendor:argon2`, `release:manifest`, `release:verify`, `release:package`, updated `test` list).
+- README, USAGE, AGENT_SKILL, skill references, Chinese user manual/whitepaper, architecture, cryptography, threat model, schema, FAQ, SECURITY, analysis, and release docs updated for v3 defaults, legacy migration, streaming files, rotation, and release verification.
+
+### Security
+
+- v3 uses distinct key-material/AAD/surface/packet-ID/batch-MAC domains from v2; KDF parameters are authenticated and bounded, and downgrade requests are rejected by validation. Argon2id output was cross-checked against an independent implementation using the RFC 9106 test vector.
+- Batch metadata/membership/order remains MAC-authenticated; v3 MAC key derivation includes the passphrase, passphrase mode and KDF policy must match across items, and bare v2/v3 packet arrays are rejected.
+- Streaming files authenticate every record with unique nonces and AAD binding kind/index/isFinal/header fields; missing metadata/final records, reordering, duplication, truncation, trailing bytes, wrong keys/passphrases, and record/header tampering are rejected. Decrypt failures clean up temporary output files.
+- Passphrases are NFC-normalized and length/type-bounded; missing passphrases fail explicitly for single packets/files; decryption failures use unified generic messages. Streaming file writes pre-check overwrite guards and commit via rename.
+- Release artifacts are signed with Ed25519 and covered by a SHA-256 manifest/SHA256SUMS verifier; the private key is stored only in the GitHub Actions `PRISMSEAL_SIGNING_KEY` secret, never in the repository or release assets.
+- Review follow-ups: v3 batch MAC payload also binds the KDF policy key and `hasPassphrase`; `migrateCollection` decrypts every packet (including already-v3 batches) before reporting reuse; CLI commands reject unsupported options via per-command whitelists so `--old-passphrase`/`--new-passphrase` can no longer be silently ignored by `encrypt`/`batch`/`encrypt-file`; arrays of signed batch envelopes (multi-part outputs) are accepted by `resolvePacketCollection`, `decrypt`, `migrate`, and `rotate`, bounded to ≤200 packets, duplicate-packet rejection, aggregate PBKDF2 work ≤450,000,000 iterations and aggregate Argon2id work ≤200,000,000 KiB-iterations.
+- **Audit status:** no independent third-party security audit has been performed. Reviews and testing in this release are internal self-assessment; see `SECURITY.md` and `docs/THREAT_MODEL.md` for limitations.
+
+### Tests
+
+- `npm test` — core, export-page, ZIP, CLI, v3, and release suites passing locally (see CI for the latest count).
+- `npm run validate` — syntax checks, skill validation, v3 core/default checks, export runtime VM check, and CLI integration checks.
+- `npm run build` — Pages artifact builds (includes vendored Argon2id files and generated runtime).
+- `npm run smoke:browser` — headless Chrome passes v3 single/batch/file/rotate/migrate flows, legacy v2 file decrypt, multipart rotation, and download validation with no page errors.
+- Local release tooling was tested end-to-end with a temporary Ed25519 key before the repository public key and GitHub secret were installed; the tag-triggered release workflow verifies the signed manifest before publishing.
+
 ## [2.0.0] - 2027-01-01
 
 ### Added
