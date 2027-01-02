@@ -34,6 +34,9 @@ jobs:
       - name: Validate project
         run: npm run validate
 
+      - name: Verify core invariants
+        run: npm run verify:invariants
+
       - name: Build Pages artifact
         run: npm run build
 

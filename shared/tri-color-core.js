@@ -6858,7 +6858,7 @@ export function parseFileHeaderV6(containerBytes) {
   };
 }
 
-export async function createFileEncryptorV6(participants, options = {}) {
+function prepareQuorumFileSetupV6(participants, options = {}) {
   const list = Array.isArray(participants) ? participants : [];
   if (list.length < 1 || list.length > MAX_V4_SHARES) {
     throw new Error("Human gate requires between 1 and " + MAX_V4_SHARES + " participants.");
@@ -6893,6 +6893,16 @@ export async function createFileEncryptorV6(participants, options = {}) {
   assertDistinctQuorumFactors(specs, threshold);
   const chunkSize = options.chunkSize === undefined ? DEFAULT_FILE_CHUNK_SIZE : options.chunkSize;
   requireIntegerInRange(chunkSize, "File chunkSize", MIN_FILE_CHUNK_SIZE, MAX_FILE_CHUNK_SIZE);
+  return { specs, threshold, total, chunkSize };
+}
+
+export function validateQuorumFileSetup(participants, options = {}) {
+  const { threshold, total, chunkSize } = prepareQuorumFileSetupV6(participants, options);
+  return { threshold, total, chunkSize };
+}
+
+export async function createFileEncryptorV6(participants, options = {}) {
+  const { specs, threshold, total, chunkSize } = prepareQuorumFileSetupV6(participants, options);
   const cryptoApi = getCryptoOrThrow();
   const contentKey = cryptoApi.getRandomValues(new Uint8Array(32));
   const secretShares = splitSecretBytes(contentKey, threshold, total);

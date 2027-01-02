@@ -6,17 +6,17 @@
   <title>PrismSeal 三原色密码工作台</title>
   <meta
     name="description"
-    content="利用三组原始颜色代码构造顺序无关的颜色密钥：v3 默认以 Argon2id 与可选口令生成密文包、独立页面、批量 ZIP、分块流式加密文件并支持迁移/轮换；v4 人类气闸以离线 Prism Card 与 k-of-n 人类份额保护密文包；v5 Human Wall 2.0 支持单卡与 k-of-n 阈值密文包按份额叠加可选 WebAuthn passkey PRF 因子，并提供 v5 单份额流式文件；v7 Prism Policy 继续以 1–8 个阈值条款的析取（OR）保护同一份密文包明文（JSON/HTML 导出，1–16 位人类份额与逐位可选 Passkey PRF）；v8 Prism Policy Stream 复用同一参与者行与策略 JSON，把任意文件流式加密为 tri-color-file/v8 的 .pseal 容器（公开头部 JSON ≤64 KiB 且不含文件名/标题，元数据 ≤16 KiB 加密，1 MiB 分块，上限 16 GiB / 16,384 块，任一满足门槛的条款即可解锁，无 JSON/HTML 导出）；v6 阈值文件仍仅由 CLI / core 提供。"
+    content="PrismSeal v9.0.0：利用三组原始颜色代码构造顺序无关的颜色密钥。v3 默认以 Argon2id 与可选口令生成密文包、独立页面、批量 ZIP、分块流式加密文件并支持迁移/轮换；v4 人类气闸以离线 Prism Card 与 k-of-n 人类份额保护密文包；v5 Human Wall 2.0 支持单卡与 k-of-n 阈值密文包按份额叠加可选 WebAuthn passkey PRF 因子，并提供 v5 单份额流式文件；v6 Quorum Stream 在人类气闸中把任意文件按 k-of-n 阈值流式加密为 tri-color-file/v6 的 .pseal 容器（至少 2 位参与者、threshold 1..count、任意 k 份有效份额解锁、工作台固定 1 MiB 分块、CLI/core 支持 64 KiB–4 MiB，公开头部 ≤64 KiB 含 version/gate/shares（标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）/packetSalt/iv/表面色/fileId/chunkSize 而不含文件名/标题/MIME/创建时间，元数据 ≤16 KiB 加密，无 JSON/HTML 导出）；v7 Prism Policy 以 1–8 个阈值条款的析取（OR）保护同一份密文包明文（JSON/HTML 导出，1–16 位人类份额与逐位可选 Passkey PRF）；v8 Prism Policy Stream 复用同一参与者行与策略 JSON，把任意文件流式加密为 tri-color-file/v8 的 .pseal 容器（任一满足门槛的条款解锁，无 JSON/HTML 导出）；v6 与 v8 的 .pseal 文件均在人类气闸解密区导入并流式解密下载原文件；发布附带 core 不变量校验脚本（npm run verify:invariants，非 UI 功能）。"
   >
   <meta name="theme-color" content="#08121f">
   <meta property="og:title" content="PrismSeal">
-  <meta property="og:description" content="Tri-color, order-free encryption workbench for v3 packets, streaming files, migration and rotation, plus the v4/v5/v7/v8 Human Wall with offline Prism Cards, k-of-n human quorum, WebAuthn passkey PRF (per share in v5/v7 packets and v8 streaming files), v7 Prism Policy packets, and v8 Prism Policy streaming .pseal files with threshold-clause OR access structures.">
+  <meta property="og:description" content="PrismSeal v9.0.0: tri-color, order-free encryption workbench for v3 packets, streaming files, migration and rotation, plus the v4/v5/v6/v7/v8 Human Wall with offline Prism Cards, k-of-n human quorum, WebAuthn passkey PRF (per share in v5/v6/v7/v8 files and v5/v7 packets), v6 Quorum Stream k-of-n .pseal files, v7 Prism Policy packets, and v8 Prism Policy streaming .pseal files with threshold-clause OR access structures; ships with a core invariant verification harness.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sultansah.github.io/Three-Color-Encryption/">
   <meta property="og:image" content="./assets/social-preview.svg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="PrismSeal">
-  <meta name="twitter:description" content="Tri-color, order-free v3 encryption workbench with streaming .pseal files and rotation, plus v4/v5/v7/v8 Human Wall Prism Cards, k-of-n quorum, WebAuthn passkey PRF, v7 Prism Policy packets, and v8 Prism Policy streaming .pseal files with threshold-clause OR access structures.">
+  <meta name="twitter:description" content="PrismSeal v9.0.0: tri-color, order-free v3 encryption workbench with streaming .pseal files and rotation, plus v4/v5/v6/v7/v8 Human Wall Prism Cards, k-of-n quorum, WebAuthn passkey PRF, v6 Quorum Stream .pseal files, v7 Prism Policy packets, and v8 Prism Policy streaming .pseal files with threshold-clause OR access structures.">
   <meta name="twitter:image" content="./assets/social-preview.svg">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -37,10 +37,10 @@
         </div>
       </div>
       <div class="topbar-note">
-        <span>v3 Suite + v4/v5/v7/v8 Human Wall</span>
-        <span>Prism Policy v7 Packets · v8 Stream</span>
+        <span>v9.0.0 · v3 Suite + v4/v5/v6/v7/v8 Human Wall</span>
+        <span>v6 Quorum Stream · v7 Policy Packets · v8 Policy Stream</span>
         <span>Prism Card · Passkey PRF</span>
-        <span>Argon2id + PBKDF2</span>
+        <span>Argon2id + PBKDF2 · Invariant Harness</span>
       </div>
     </header>
 
@@ -61,8 +61,12 @@
           （JSON 与独立 HTML 导出）。v8 Prism Policy Stream 复用同一套参与者行与策略 JSON，把任意文件流式加密为
           <code>tri-color-file/v8</code> 的 <code>.pseal</code> 容器：公开头部 JSON ≤64 KiB 且不含文件名或标题，
           文件名/标题/MIME 与内容一起保存在 ≤16 KiB 的加密元数据记录中，1 MiB 分块、上限 16 GiB / 16,384 块，
-          任一满足门槛的条款即可解锁；v8 文件仅在「人类气闸」解密区导入 <code>.pseal</code> 流式解密并下载原文件，
-          没有 JSON/HTML 导出，也不在文件面板、批量、迁移/轮换或 rotate-file 中支持；v6 阈值文件仍仅由 CLI / core 提供。
+          任一满足门槛的条款即可解锁。<strong>v6 Quorum Stream</strong>（<code>tri-color-file/v6</code>，魔数
+          <code>PRISMSEALFILEv6\n</code>）复用同一组参与者行与阈值 k（至少 2 位完整参与者、threshold 1..count），
+          把任意文件流式加密为按 k-of-n 阈值解锁的 <code>.pseal</code> 容器：公开头部 ≤64 KiB，包含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize，不含文件名、标题、MIME 或创建时间；元数据 ≤16 KiB 加密，1 MiB 分块，任意 k 份有效份额即可解锁。
+          v6 与 v8 文件仅在「人类气闸」解密区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件，
+          没有 JSON/HTML 导出，也不在文件面板、批量、迁移/轮换或 rotate-file 中支持。v9.0.0 同时附带 core 不变量
+          校验脚本（<code>npm run verify:invariants</code>，非 UI 功能）。
         </p>
         <div class="flow-grid">
           <div class="flow-card">
@@ -87,7 +91,7 @@
           </div>
           <div class="flow-card">
             <strong>k-of-n 人类阈值</strong>
-            <span>2–16 位参与者，任意 k 份人类份额（三色 + 可选口令 + 卡片，v5/v7 可逐位叠加 Passkey PRF）齐备才能解除气闸。</span>
+            <span>2–16 位参与者，任意 k 份人类份额（三色 + 可选口令 + 卡片，v5/v6/v7/v8 可逐位叠加 Passkey PRF）齐备才能解除气闸。</span>
           </div>
           <div class="flow-card">
             <strong>v5 Passkey PRF</strong>
@@ -104,6 +108,14 @@
           <div class="flow-card">
             <strong>v8 Prism Policy Stream · 策略流文件</strong>
             <span>tri-color-file/v8 .pseal：同一策略与参与者行流式加密任意文件，1 MiB 分块、任一满足门槛条款解锁；公开头部 ≤64 KiB 不含文件名/标题，元数据 ≤16 KiB 加密；无 JSON/HTML 导出。</span>
+          </div>
+          <div class="flow-card">
+            <strong>v6 Quorum Stream · 阈值流文件</strong>
+            <span>tri-color-file/v6 .pseal：同一参与者行与阈值 k 流式加密任意文件，至少 2 位参与者、任意 k 份有效份额解锁；公开头部 ≤64 KiB 不含文件名/标题/MIME，元数据 ≤16 KiB 加密；无 JSON/HTML 导出。</span>
+          </div>
+          <div class="flow-card">
+            <strong>v9 核心不变量校验</strong>
+            <span>发布附带 <code>npm run verify:invariants</code> 校验脚本，核对 core v6–v8 的策略/阈值真值表、结构守卫、魔数隔离与篡改边界（非工作台 UI 功能）。</span>
           </div>
         </div>
       </article>
@@ -155,7 +167,9 @@
           v7 负责 Prism Policy 密文包（JSON / 独立 HTML 导出，保持原样）；v8 Prism Policy Stream 复用同一参与者行与策略 JSON，
           把所选任意文件流式加密为 <code>tri-color-file/v8</code> 的 <code>.pseal</code> 容器（公开头部 JSON ≤64 KiB 且不含
           文件名/标题，元数据 ≤16 KiB 加密，1 MiB 分块，上限 16 GiB / 16,384 块，任一满足门槛的条款解锁，无 JSON/HTML 导出）。
-          v8 文件仅在「人类气闸」解密区导入 <code>.pseal</code> 解密，不在文件面板、批量、迁移/轮换中支持；v6 阈值文件仍仅由 CLI / core 提供。
+          v6 Quorum Stream（<code>tri-color-file/v6</code>，魔数 <code>PRISMSEALFILEv6</code>）复用同一参与者行与阈值 k（至少 2 位完整参与者、threshold 1..count），
+          把所选任意文件流式加密为按 k-of-n 阈值解锁的 <code>.pseal</code> 容器：公开头部 ≤64 KiB 不含文件名、标题或 MIME，元数据 ≤16 KiB 加密，1 MiB 分块，任意 k 份有效份额解锁，无 JSON/HTML 导出。
+          v6 与 v8 文件均在「人类气闸」解密区导入 <code>.pseal</code> 解密，不在文件面板、批量、迁移/轮换中支持；v9.0.0 同时附带 core 不变量校验脚本（<code>npm run verify:invariants</code>）。
           Argon2id 不可用或需要兼容时，可显式回退到 PBKDF2-SHA256 600,000 次迭代——它更通用，但抗 GPU
           暴力破解能力弱于 Argon2id。解密时颜色集合一致即可（顺序无关）；v1/v2 旧包仍可解密，并可在「迁移 / 轮换」中升级为 v3。
         </p>
@@ -246,7 +260,9 @@
               v8 Prism Policy Stream 复用同一策略 JSON 与参与者行，把任意文件流式加密为 <code>tri-color-file/v8</code> 的
               <code>.pseal</code> 容器：公开头部 JSON ≤64 KiB 且不含文件名/标题，元数据 ≤16 KiB 加密，1 MiB 分块，上限 16 GiB / 16,384 块，
               任一满足门槛的条款即可解锁；v8 文件没有 JSON/HTML 导出，只在「人类气闸」解密区导入 .pseal 流式解密并下载原文件。
-              v7 仍只负责密文包；v4/v5/v7/v8 不支持批量与迁移/轮换（v8 亦不支持文件面板解密与 rotate-file）；v6 阈值文件仅由 CLI / core 提供。
+              v6 Quorum Stream 在 k-of-n 区复用同一组参与者行与阈值 k，把任意文件流式加密为 <code>tri-color-file/v6</code> 的 <code>.pseal</code> 容器：
+              公开头部 ≤64 KiB 不含文件名/标题/MIME，元数据 ≤16 KiB 加密，1 MiB 分块，任意 k 份有效份额解锁，无 JSON/HTML 导出；v6 与 v8 文件同样在「人类气闸」解密区导入 .pseal 流式解密。
+              v7 仍只负责密文包；v4/v5/v7/v8 不支持批量与迁移/轮换（v6/v8 亦不支持文件面板解密与 rotate-file）。
               v1/v2 旧包仍可解密并升级为 v3。
             </p>
           </div>
@@ -377,7 +393,7 @@
                 <label for="decryptInput">待解密数据</label>
                 <textarea
                   id="decryptInput"
-                  placeholder="支持 v1/v2/v3 单条密文包、批量容器、v4/v5 单卡密文包（需在「人类气闸」中载入对应 Prism Card），或导出 HTML 源码。带口令的 v3/v4/v5 数据请填写左侧共享口令；v5 Passkey 单卡密文包请点击「使用 Passkey 验证并解密」；v4/v5 多人类阈值包与 v7 Prism Policy 密文包会自动转交「人类气闸」的阈值解密区（v7 按人类行填写，任一满足门槛的条款即可解锁）。v8 Prism Policy 流式文件是二进制 .pseal 容器，不在此面板处理；请在「人类气闸」解密区用「导入 v8 策略流 .pseal 文件」直接导入。"
+                  placeholder="支持 v1/v2/v3 单条密文包、批量容器、v4/v5 单卡密文包（需在「人类气闸」中载入对应 Prism Card），或导出 HTML 源码。带口令的 v3/v4/v5 数据请填写左侧共享口令；v5 Passkey 单卡密文包请点击「使用 Passkey 验证并解密」；v4/v5 多人类阈值包与 v7 Prism Policy 密文包会自动转交「人类气闸」的阈值解密区（v7 按人类行填写，任一满足门槛的条款即可解锁）。v6 Quorum Stream 与 v8 Prism Policy 流式文件是二进制 .pseal 容器，不在此面板处理；请在「人类气闸」解密区用「导入 v6 阈值流 / v8 策略流 .pseal 文件」直接导入。"
                 ></textarea>
               </div>
               <div class="field">
@@ -404,7 +420,8 @@
                 v5 Passkey 单卡密文包还需要点击「使用 Passkey 验证并解密」触发 WebAuthn 用户验证。v4/v5 多人类阈值包会自动转交「人类气闸」的阈值解密区：
                 v4 与不含 Passkey 份额的 v5 用「用人类份额解密」，含 Passkey 份额的 v5 用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证）。
                 v7 Prism Policy 密文包（含单人类策略包）同样会自动转交该区，按人类逐行填写，任一满足门槛的条款即可解锁；含 Passkey 份额时用「使用 Passkey PRF 验证并解密」，否则用「用人类份额解密」。
-                v8 Prism Policy 流式 .pseal 文件不在这里处理：请在「人类气闸」解密区导入 .pseal 并填写任意一个条款的人类份额；v6 阈值文件仍仅由 CLI / core 提供。
+                v6 Quorum Stream 与 v8 Prism Policy 流式 .pseal 文件不在这里处理：请在「人类气闸」解密区导入 .pseal 并填写所需的人类份额
+                （v6 任意 k 份有效份额；v8 任意一个条款）；v6 与 v8 文件均无 JSON/HTML 导出，也不支持批量或迁移/轮换。
                 若三色集合、口令、卡片或 passkey 不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
               </div>
               <div class="output-box hidden" id="decryptOutput"></div>
@@ -440,7 +457,7 @@
                 <button type="button" class="secondary-button" id="filePasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
               </div>
               <div class="field">
-                <label for="fileCipherInput">选择 .pseal 文件解密（v3 / v5 流式；v2 旧容器 ≤ 64 MiB；v6 与 v8 不支持，请见提示）</label>
+                <label for="fileCipherInput">选择 .pseal 文件解密（v3 / v5 流式；v2 旧容器 ≤ 64 MiB；v6 与 v8 请在人类气闸区导入）</label>
                 <input id="fileCipherInput" type="file" accept=".pseal,application/octet-stream">
               </div>
               <div class="button-row single">
@@ -452,11 +469,11 @@
                 尚未选择文件。v3 .pseal 以 1 MiB 分块流式加解密（16 GiB 上限，浏览器仍需在内存中组装下载 Blob）；
                 文件名、MIME 类型、标题与内容均加密。v2 旧容器走内存路径（≤ 64 MiB），v1/v2 包可在「迁移 / 轮换」升级。
                 勾选 v5 人类气闸后改用 v5 单份额流式容器（Prism Card 必选，Passkey PRF 可选）；v4 阈值份额不适用于文件模式。
-                v6 阈值文件仍仅由 CLI / core 提供，本面板会明确拒绝；v8 Prism Policy 策略流 .pseal 文件请在「人类气闸」解密区用
-                「导入 v8 策略流 .pseal 文件」流式解密（本面板会明确提示转交，不会尝试解密 v8）。
+                v6 Quorum Stream 与 v8 Prism Policy 策略流 .pseal 文件请在「人类气闸」解密区用
+                「导入 v6 阈值流 / v8 策略流 .pseal 文件」流式解密（本面板会明确提示转交，不会尝试解密 v6/v8）。
               </div>
               <div class="mono-box">
-                File format: PRISMSEALFILEv3 (default) / PRISMSEALFILEv5 (Prism Card + optional WebAuthn passkey PRF) · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB) · v8 PRISMSEALFILEv8 policy streams decrypt in the Human Wall · v6 quorum files stay CLI/core-only
+                File format: PRISMSEALFILEv3 (default) / PRISMSEALFILEv5 (Prism Card + optional WebAuthn passkey PRF) · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB) · v6 PRISMSEALFILEv6 quorum streams and v8 PRISMSEALFILEv8 policy streams decrypt in the Human Wall
               </div>
             </div>
           </div>
@@ -529,8 +546,8 @@
                 单条输出：JSON 为轮换后的 <code>v3 packet</code>，可导出独立 HTML；批量输出：JSON 在单个信封时返回信封、多分卷时返回信封数组，
                 HTML 导出不可用，ZIP 会打包全部分卷的 <code>batch-envelope.json</code> 与逐项独立页面。
                 不换三色时等于迁移（颜色不变、旧版本升级）；换三色后必须用新三色与新口令解密。批量项超过单容器上限时会自动拆分为多个信封。
-                v4/v5/v7 人类气闸密文包与 v8 Prism Policy 流式 .pseal 文件不受迁移/轮换支持（v8 也不在 rotate-file 中支持），
-                请先用人类份额解密后重新加密；v6 阈值文件仍仅由 CLI / core 提供。
+                v4/v5/v7 人类气闸密文包、v6 Quorum Stream 与 v8 Prism Policy 流式 .pseal 文件不受迁移/轮换支持（v6/v8 也不在 rotate-file 中支持），
+                请先用人类份额解密后重新加密。
               </p>
             </div>
             <div>
@@ -561,8 +578,8 @@
 
         <section class="mode-panel" data-panel="human">
           <div class="human-intro">
-            <p class="eyebrow">v4/v5/v7/v8 Human Wall / 人类气闸</p>
-            <h3>Prism Card 离线卡 · Passkey PRF · k-of-n 阈值 · Prism Policy 密文包 / 策略流文件</h3>
+            <p class="eyebrow">v4/v5/v6/v7/v8 Human Wall / 人类气闸</p>
+            <h3>Prism Card 离线卡 · Passkey PRF · k-of-n 阈值 · v6 阈值流 / v7 密文包 / v8 策略流</h3>
             <p>
               v4 人类气闸把离线 <strong>Prism Card</strong> 作为额外的人类持有因子：单卡模式需要当前三色、可选口令、KDF
               与已载入的卡片代码；多人类阈值（k-of-n）模式把内容密钥拆成 n 份，任何 k 份人类份额（各自的三色、口令与卡片）
@@ -580,14 +597,25 @@
               重复的 Prism Card 秘密或完全相同的因子材料（threshold 1 条款可重复）；v7 仅支持密文包（JSON 与独立 HTML 导出，保持原样）。
             </p>
             <p>
+              v6 <strong>Quorum Stream</strong>（文件格式 <code>tri-color-file/v6</code>，魔数 <code>PRISMSEALFILEv6</code>，扩展名 <code>.pseal</code>）
+              把 k-of-n 阈值包扩展为流式文件：复用 k-of-n 区的同一组参与者行与阈值 k，至少 2 位完整参与者（最多 16 位，threshold 1..count），
+              每位使用自己的三色、可选口令、Prism Card 代码与可选 Passkey PRF。工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块；
+              公开头部 ≤64 KiB，只含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、
+              packetSalt、iv、混合色与色调、fileId、chunkSize，<strong>不含文件名、标题、MIME 或创建时间</strong>；
+              文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录（本工作台 title 取所选文件名）。任意 k 份有效份额即可解锁；
+              解密时 Passkey PRF 只为实际填写并参与解密的 Passkey 行按需请求，纯卡片行满足阈值时为 0 次 PRF。
+              v6 文件没有 JSON/HTML 导出，仅在下方「多人类阈值 / Prism Policy 解密」区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件；
+              不支持文件面板解密、批量、迁移/轮换或 rotate-file。v6 加密同样读取每位参与者自己的 Prism Card 代码，不使用「当前生效」的 Prism Card。
+            </p>
+            <p>
               v8 <strong>Prism Policy Stream</strong>（文件格式 <code>tri-color-file/v8</code>，魔数 <code>PRISMSEALFILEv8</code>，扩展名 <code>.pseal</code>）
               复用同一套参与者行与策略 JSON，把所选任意文件按 1 MiB 分块流式加密（上限 16 GiB、最多 16,384 块）：
               公开头部是 ≤64 KiB 的 JSON，包含 version、policyId、humans（标签/KDF/口令标志/Passkey 描述符）、policy（条款与包裹份额）、packetSalt、iv、混合色与色调、fileId、chunkSize，<strong>不含文件名、标题、MIME 或创建时间</strong>；
               文件名/标题/MIME 与内容一起放在 ≤16 KiB 的加密元数据记录中（本工作台 title 取所选文件名）。任一满足门槛的条款即可解锁；
               Passkey PRF 只为实际填写并参与解密的 Passkey 人类按需请求，纯卡片行满足条款时 0 次 PRF。v8 文件没有 JSON/HTML 导出，
-              仅在下方「多人类阈值 / Prism Policy 解密」区通过「导入 v8 策略流 .pseal 文件」导入并流式解密下载原文件；
+              仅在下方「多人类阈值 / Prism Policy 解密」区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件；
               不支持文件面板解密、批量、迁移/轮换或 rotate-file。v8 加密同样读取每位参与者自己的 Prism Card 代码，不使用「当前生效」的 Prism Card。
-              v6 阈值文件仍仅由 CLI / core 提供；v4/v5/v7 密文包与导出 HTML 兼容性保持不变；工作台不含审计日志。
+              v4/v5/v7 密文包与导出 HTML 兼容性保持不变；工作台不含审计日志。
             </p>
             <p>
               卡片代码与二维码是离线秘密，只在当前页面的内存中处理，不会写入 localStorage，也不会上传到任何服务器；
@@ -670,7 +698,7 @@
               <div class="status-box" id="cardStatus" aria-live="polite">
                 尚未生成或导入 Prism Card。卡片只保存在当前页面内存中（不写入 localStorage）；请先生成或导入，然后在「单条加密」中勾选 v4/v5 人类气闸，或在下方进行 v4/v5 阈值加密
                 （v5 阈值加密可逐位参与者勾选 Passkey PRF）。v5 Passkey 密文包与 v5 流式文件同样需要这里生效的 Prism Card。
-                注意：v7/v8 Prism Policy 加密不使用这里「当前生效」的 Prism Card，而是逐行读取参与者自己的手动卡片代码（解密区同样按人类行填写，可手动粘贴或用「填入当前卡」辅助）。
+                注意：v6/v7/v8 加密不使用这里「当前生效」的 Prism Card，而是逐行读取参与者自己的手动卡片代码（解密区同样按人类行填写，可手动粘贴或用「填入当前卡」辅助）。
               </div>
             </article>
 
@@ -680,6 +708,7 @@
               <p class="field-note">
                 每位参与者使用自己的三色、可选口令与 Prism Card 代码，并可在行内勾选「Passkey PRF 用户验证（v5）」。至少需要 2 位完整参与者（最多 16 位）；任意 k 份份额齐备才能解密，k 不大于有效参与者数。
                 单一 k-of-n 等价于只有一个条款的 v7 Prism Policy；如需 OR 条款、替代路径或角色组合，请用下方「Prism Policy 棱镜条款」区（复用本区的页面标题、待加密内容与参与者行）。
+                v6 Quorum Stream 文件（本卡下方的「加密所选文件为 v6 阈值流」）复用同一组参与者行与阈值 k，至少需要 2 位完整参与者（1..16 位，最多 16 行），threshold 1..count；v6 文件不使用本区的「页面标题」与「待加密内容」，其加密元数据 title 取所选文件名。
               </p>
               <p class="field-note passkey-note quorum-passkey-hint">
                 勾选参与者行内的「Passkey PRF 用户验证（v5）」后，本次将输出 v5 k-of-n 阈值密文包（gate schema
@@ -687,6 +716,7 @@
                 该 passkey 与当前来源域名绑定（RP ID = 页面域名，例如 <code>localhost</code>）。可混合勾选与纯卡片参与者；全部不勾选时仍输出 v4 密文包。
                 同样的逐位 Passkey 勾选也用于 v7 Prism Policy：无论是否勾选 Passkey，v7 始终输出 <code>tri-color-cipher/v7</code> 策略密文包。
                 同样的逐位 Passkey 勾选也用于 v8 Prism Policy Stream：加密所选文件时为勾选者逐个创建新 passkey（create + get），未勾选者为纯卡片份额，v8 始终输出 <code>tri-color-file/v8</code> 的 .pseal 流式容器。
+                同样的逐位 Passkey 勾选也用于 v6 Quorum Stream：勾选行在文件加密时按行顺序逐个创建新 passkey（create + get），未勾选行为纯卡片份额；v6 始终输出 <code>tri-color-file/v6</code> 的 .pseal 流式容器。
               </p>
               <div class="field">
                 <label for="quorumTitle">页面标题</label>
@@ -704,7 +734,7 @@
               <div class="button-row">
                 <button type="button" class="ghost-button" id="quorumAddParticipantBtn">添加参与者</button>
                 <div class="threshold-row">
-                  <label for="quorumThreshold">阈值 k（v4/v5 阈值包；v7 模板沿用）</label>
+                  <label for="quorumThreshold">阈值 k（v4/v5 阈值包与 v6 阈值流；v7 模板沿用）</label>
                   <input id="quorumThreshold" type="number" min="1" max="2" step="1" value="2">
                 </div>
               </div>
@@ -713,7 +743,7 @@
               </div>
               <div class="status-box" id="quorumStatus" aria-live="polite">
                 尚未生成阈值密文包。默认复用左侧 KDF；每位参与者各自的口令留空表示该份额不设口令。全部不勾选 Passkey PRF 时输出 v4；
-                任一参与者勾选时输出 v5（逐位注册新的 WebAuthn passkey）。至少需要 2 位完整参与者。v7 Prism Policy 请使用下方棱镜条款区。
+                任一参与者勾选时输出 v5（逐位注册新的 WebAuthn passkey）。至少需要 2 位完整参与者。v7 Prism Policy 请使用下方棱镜条款区；v6 流式文件请使用本卡下方「加密所选文件为 v6 阈值流」。
               </div>
               <div class="field">
                 <label for="quorumOutput">阈值密文包 JSON（v4 / v5）</label>
@@ -722,6 +752,35 @@
               <div class="button-row">
                 <button type="button" class="ghost-button" id="quorumDownloadJsonBtn" disabled>下载阈值 JSON</button>
                 <button type="button" class="ghost-button" id="quorumDownloadHtmlBtn" disabled>下载独立 HTML 页面</button>
+              </div>
+              <div class="quorum-file-block">
+                <p class="eyebrow">v6 Quorum Stream · 阈值流文件</p>
+                <h4>加密所选文件为 v6 阈值流 · <code>tri-color-file/v6</code> 的 <code>.pseal</code> 容器</h4>
+                <p class="field-note">
+                  v6 阈值文件（<code>tri-color-file/v6</code>，魔数 <code>PRISMSEALFILEv6\n</code>，扩展名 <code>.pseal</code>）复用本区同一组参与者行与阈值 k：
+                  至少 2 位完整参与者（最多 16 位），threshold 1..count；每位使用自己的三色、可选口令与 Prism Card 代码，并可在行内勾选 Passkey PRF
+                  （勾选行按行顺序逐个创建新的 WebAuthn passkey，未勾选行为纯卡片份额），<strong>不需要</strong>「当前生效」的 Prism Card，也不使用本区的「页面标题」「待加密内容」。
+                  工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB；上限 16 GiB / 16,384 块）；公开头部 ≤64 KiB 包含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize，
+                  <strong>不含文件名、标题、MIME 或创建时间</strong>；文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录（本工作台 title 取所选文件名）。
+                  任意 k 份有效份额即可解锁；v6 文件没有 JSON/HTML 导出，仅在下方解密区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件。
+                  校验（参与者、阈值、重复 Prism Card/相同因子守卫、KDF 预算、分块参数）会在任何 WebAuthn 提示之前完成；无效设置不会创建 passkey 或下载文件。
+                </p>
+                <div class="content-grid quorum-file-grid">
+                  <div class="field">
+                    <label for="quorumFileInput">选择要加密为 v6 阈值流的文件（任意类型；工作台固定 1 MiB 分块，CLI/core 支持 64 KiB–4 MiB，上限 16 GiB / 16,384 块）</label>
+                    <input id="quorumFileInput" type="file">
+                  </div>
+                  <div>
+                    <div class="button-row single">
+                      <button type="button" class="primary-button" id="quorumFileRunBtn">加密所选文件为 v6 阈值流</button>
+                    </div>
+                    <div class="status-box" id="quorumFileStatus" aria-live="polite">
+                      尚未生成 v6 阈值流文件。请先在本卡上方填写至少 2 位完整参与者（最多 16 位）并设置阈值 k（1..有效参与者数），选择文件后点击「加密所选文件为 v6 阈值流」。
+                      校验失败（例如 threshold &gt; 1 时重复的 Prism Card 或相同因子、参与者不足、超出 KDF 预算）会先于任何 WebAuthn 提示返回；成功后下载 <code>.pseal</code> 文件
+                      （文件名、标题、MIME 与内容均加密；公开头部不含文件名/标题/MIME）。v6 仅输出 .pseal 流式文件，没有 JSON/HTML 导出。
+                    </div>
+                  </div>
+                </div>
               </div>
             </article>
           </div>
@@ -742,7 +801,7 @@
               把所选任意文件逐块加密为 <code>.pseal</code> 流式容器：公开头部 JSON ≤64 KiB，包含 version、policyId、humans（标签/KDF/口令标志/Passkey 描述符）、policy（条款与包裹份额）、packetSalt、iv、混合色与色调、fileId、chunkSize，
               <strong>不含文件名、标题、MIME 或创建时间</strong>；文件名/标题/MIME 与内容一起写入 ≤16 KiB 的加密元数据记录（本工作台 title 取所选文件名）。
               界面按 <code>DEFAULT_FILE_CHUNK_SIZE</code> = 1 MiB 分块，上限 16 GiB / 最多 16,384 块；任一满足门槛的条款即可解锁。
-              v8 文件没有 JSON/HTML 导出，不支持批量、迁移/轮换，也不在文件面板解密（请在下方解密区导入 .pseal）；v6 阈值文件仍仅由 CLI / core 提供；工作台不含审计日志。
+              v8 文件没有 JSON/HTML 导出，不支持批量、迁移/轮换，也不在文件面板解密（请在下方解密区导入 .pseal）；v6 阈值文件由上方 k-of-n 区的「加密所选文件为 v6 阈值流」入口加密并在下方解密区导入（不经过本策略区）；工作台不含审计日志。
             </p>
             <p class="field-note passkey-note policy-hint">
               加密时不使用上方「当前生效的 Prism Card」，而是逐行读取每位参与者自己的 Prism Card 代码；勾选参与者行内的 Passkey 复选框后，
@@ -804,7 +863,7 @@
                 <strong>不含文件名、标题、MIME 或创建时间</strong>；元数据（filename / title / MIME / createdAt，≤16 KiB）作为第一条记录加密，title 取所选文件名。
                 任一满足门槛的条款即可解锁；v8 加密读取每位参与者自己的 Prism Card 代码，不使用「当前生效的 Prism Card」；
                 WebAuthn Passkey PRF 仅对勾选了 Passkey 的参与者按行顺序创建一次，解密时仅对实际填写的 Passkey 行按需请求（纯卡片行满足条款时 0 次 PRF）。
-                v8 文件没有 JSON/HTML 导出；不支持文件面板解密、批量、迁移/轮换或 rotate-file；v6 阈值文件仍仅由 CLI / core 提供；工作台不含审计日志。
+                v8 文件没有 JSON/HTML 导出；不支持文件面板解密、批量、迁移/轮换或 rotate-file；v6 阈值文件由上方 k-of-n 区的 v6 阈值流入口加密（不经过本策略区）；工作台不含审计日志。
               </p>
               <div class="content-grid policy-file-grid">
                 <div class="field">
@@ -827,22 +886,24 @@
 
           <article class="human-card human-decrypt-card">
             <p class="eyebrow">Clear the Gate</p>
-            <h3>多人类阈值 / Prism Policy 解密（v4/v5/v7 密文包 + v8 策略流文件）</h3>
+            <h3>多人类阈值 / Prism Policy 解密（v4/v5/v7 密文包 + v6 阈值流 / v8 策略流文件）</h3>
             <p class="field-note">
-              粘贴 v4/v5 多人类阈值密文包或 v7 Prism Policy 密文包 JSON、导出 HTML 源码，导入 JSON/HTML 文件，或用「导入 v8 策略流 .pseal 文件」载入 v8 文件。
+              粘贴 v4/v5 多人类阈值密文包或 v7 Prism Policy 密文包 JSON、导出 HTML 源码，导入 JSON/HTML 文件，或用「导入 v6 阈值流 / v8 策略流 .pseal 文件」载入 v6 Quorum Stream / v8 Prism Policy .pseal 文件。
               解析后会按份额/人类渲染输入行：
-              v4/v5 阈值包至少填写 k 份完整份额；v7 策略包按人类逐行填写（元数据会列出条款标签、门槛与成员），满足任意一个条款即可解锁
+              v4/v5 阈值包至少填写 k 份完整份额；v6 阈值文件同样至少填写 k 份完整份额（任意 k 份有效份额即可解锁）；v7 策略包按人类逐行填写（元数据会列出条款标签、门槛与成员），满足任意一个条款即可解锁
               （只有一个条款时即经典 k-of-n；多条款时任一满足门槛的条款即可，例如 board 2-of-3 或 chair-legal 2-of-2）。三个颜色必填，其余按行提示填写口令与 Prism Card 代码。
               单卡 v4/v5 密文包与 v5 单卡 Passkey 密文包请在「解密验证」面板用当前 Prism Card 解密（单人类 v7 策略包同样路由到本区）。
-              v5 阈值包与 v7 策略包中带 Passkey 的份额/人类会显示「需要 Passkey PRF」与 credentialId / rpId 说明：点击「使用 Passkey PRF 验证并解密」
-              时只为已填写的 Passkey 行逐个发起 WebAuthn 验证；已填写的非 Passkey 行无需 PRF，任意满足门槛的条款（v5 为任意 k 份有效份额）即可解除气闸
-              ——例如 v7 的 board 2-of-3 只填两位非 Passkey 成员时不会触发 WebAuthn（0 次 PRF）。v5/v7 阈值包与策略包仍可导出为独立 HTML（Passkey 份额手动粘贴 PRF 输出）并在 CLI 中使用。
-              <strong>v8 策略流文件</strong>（<code>tri-color-file/v8</code> .pseal）：选择文件后只读取 ≤64 KiB 公开头部 JSON（魔数 <code>PRISMSEALFILEv8</code> + 长度 + 头部），
-              显示文件名（本地）、policyId、条款与人类/Passkey 元数据，<strong>不显示仍处于加密状态的标题</strong>；若选择了非 v8 文件或头部损坏，会清空旧状态并显示明确错误。
-              填写任意一个条款的完整人类行后，含 Passkey 人类时点击「使用 Passkey PRF 验证并解密」（仅为已填写的 Passkey 行请求验证；纯卡片行满足条款时 0 次 PRF），
-              没有 Passkey 人类时点击「用人类份额解密」；若策略含 Passkey 人类，普通按钮只给出中性提示而不会解密。解密时按记录流式读取（元数据 + 1 MiB 数据块）并
-              <strong>自动下载还原后的原始文件</strong>（下方明文文本框保持为空）；缺少卡片、口令、Passkey 或没有任何条款满足时，核心的原始错误会直接显示。
-              导入 v4/v5/v7 密文包或编辑文本框会清除已载入的 v8 文件状态；导入 v8 文件会清空文本框与旧密文包行。v8 文件不支持文件面板解密、批量、迁移/轮换或 rotate-file，v6 阈值文件仍仅由 CLI / core 提供。
+              v5/v6 阈值包/文件与 v7/v8 中带 Passkey 的份额/人类会显示「需要 Passkey PRF」与 credentialId / rpId 说明：点击「使用 Passkey PRF 验证并解密」
+              时只为已填写的 Passkey 行逐个发起 WebAuthn 验证；已填写的非 Passkey 行无需 PRF，任意满足门槛的条款（v5/v6 为任意 k 份有效份额）即可解除气闸
+              ——例如 v7 的 board 2-of-3 只填两位非 Passkey 成员时不会触发 WebAuthn（0 次 PRF）。v5/v7 阈值包与策略包仍可导出为独立 HTML（Passkey 份额手动粘贴 PRF 输出）并在 CLI 中使用；v6/v8 文件没有 JSON/HTML 导出。
+              <strong>v6 Quorum Stream 文件</strong>（<code>tri-color-file/v6</code> .pseal，魔数 <code>PRISMSEALFILEv6</code>）：选择文件后只读取 16 + 4 + 64 KiB 的公开头部前缀并解析 ≤64 KiB 的头部 JSON，
+              显示文件名（本地）、fileId、阈值 k/n、份额标签与 Passkey 元数据，<strong>不显示仍处于加密状态的标题</strong>；若选择了非 v6/v8 文件或头部损坏，会清空旧状态并显示明确错误。
+              <strong>v8 策略流文件</strong>（<code>tri-color-file/v8</code> .pseal）行为保持不变：只读取 ≤64 KiB 公开头部 JSON（魔数 <code>PRISMSEALFILEv8</code> + 长度 + 头部），
+              显示文件名（本地）、policyId、条款与人类/Passkey 元数据。
+              填写所需份额/条款后，含 Passkey 份额时点击「使用 Passkey PRF 验证并解密」（仅为已填写的 Passkey 行请求验证；纯卡片行满足阈值/条款时 0 次 PRF），
+              没有 Passkey 份额时点击「用人类份额解密」；若文件/包含 Passkey 份额，普通按钮只给出中性提示而不会解密。解密时按记录流式读取（元数据 + 1 MiB 数据块）并
+              <strong>自动下载还原后的原始文件</strong>（下方明文文本框保持为空）；缺少卡片、口令、Passkey 或有效份额不足时，核心的原始错误会直接显示。
+              导入 v4/v5/v7 密文包或编辑文本框会清除已载入的 v6/v8 文件状态；导入 v6/v8 文件会清空文本框与旧密文包行。v6/v8 文件不支持文件面板解密、批量、迁移/轮换或 rotate-file。
             </p>
             <div class="content-grid human-decrypt-grid">
               <div>
@@ -855,7 +916,7 @@
                   <input id="quorumDecryptFile" type="file" accept=".json,.html,.htm,.txt">
                 </div>
                 <div class="field">
-                  <label for="quorumPolicyFileInput">导入 v8 策略流 .pseal 文件（只读取公开头部；在下方填写人类份额后流式解密并下载原文件）</label>
+                  <label for="quorumPolicyFileInput">导入 v6 阈值流 / v8 策略流 .pseal 文件（只读取公开头部；在下方填写人类份额后流式解密并下载原文件）</label>
                   <input id="quorumPolicyFileInput" type="file" accept=".pseal">
                 </div>
                 <div class="button-row single">
@@ -864,7 +925,7 @@
               </div>
               <div>
                 <div class="status-box" id="quorumDecryptMeta" aria-live="polite">
-                  尚未解析。解析成功后会在下方显示每个份额/人类的输入行；v4/v5 阈值包最少需要 k 份有效份额；v7 策略包或导入的 v8 策略流文件需要满足任意一个条款（任一满足门槛的条款即可解锁），并显示条款标签、门槛与成员。v8 文件只读取公开头部（≤64 KiB），文件名/标题/MIME 在加密元数据中，不会在此显示。
+                  尚未解析。解析成功后会在下方显示每个份额/人类的输入行；v4/v5 阈值包与 v6 阈值文件最少需要 k 份有效份额（任意 k 份有效份额即可解锁）；v7 策略包或导入的 v8 策略流文件需要满足任意一个条款（任一满足门槛的条款即可解锁），并显示条款标签、门槛与成员。v6/v8 文件只读取公开头部（≤64 KiB），文件名/标题/MIME 在加密元数据中，不会在此显示。
                 </div>
                 <div class="button-row quorum-decrypt-action">
                   <button type="button" class="primary-button" id="quorumDecryptBtn" disabled>用人类份额解密</button>
@@ -872,23 +933,29 @@
                 </div>
                 <p class="field-note passkey-note hidden" id="quorumPasskeyDecryptNote" aria-live="polite"></p>
                 <div class="status-box" id="quorumDecryptStatus" aria-live="polite">
-                  尚未解密。缺少份额、卡片代码不匹配、口令错误、Passkey PRF 不匹配或没有任何条款满足时，会由核心直接拒绝并显示原因。
-                  v4 与不含 Passkey 份额的 v5/v7 包可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包与 v7 策略包请使用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证）。
-                  导入 v8 策略流 .pseal 文件后填写任意一个条款所需的人类份额，解密成功后会自动下载还原后的原始文件（明文不会写入下方文本框）。
+                  尚未解密。缺少份额、卡片代码不匹配、口令错误、Passkey PRF 不匹配或没有满足阈值/条款的份额时，会由核心直接拒绝并显示原因。
+                  v4 与不含 Passkey 份额的 v5/v7 包、不含 Passkey 份额的 v6/v8 文件可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包、v7 策略包、v6 阈值文件与 v8 策略流文件请使用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证；纯卡片行满足阈值/条款时 0 次 PRF）。
+                  导入 v6/v8 .pseal 文件后填写所需的人类份额，解密成功后会自动下载还原后的原始文件（明文不会写入下方文本框）。
                 </div>
               </div>
             </div>
             <div id="quorumDecryptRows" class="quorum-decrypt-rows"></div>
             <div class="field quorum-output-field">
-              <label for="quorumDecryptOutput">解密明文（v4/v5/v7 密文包；v8 策略流文件解密后直接下载原文件）</label>
-              <textarea id="quorumDecryptOutput" readonly placeholder="人类气闸解除后，v4/v5/v7 密文包的明文会显示在这里；v8 策略流文件解密后会直接下载还原后的原始文件。"></textarea>
+              <label for="quorumDecryptOutput">解密明文（v4/v5/v7 密文包；v6 阈值流 / v8 策略流文件解密后直接下载原文件）</label>
+              <textarea id="quorumDecryptOutput" readonly placeholder="人类气闸解除后，v4/v5/v7 密文包的明文会显示在这里；v6 阈值流 / v8 策略流文件解密后会直接下载还原后的原始文件。"></textarea>
             </div>
           </article>
 
           <p class="batch-hint human-scope-note">
             <strong>范围说明：</strong>工作台支持 v4 单卡（1-of-1）与 k-of-n 阈值密文包及其独立 HTML 页面；v5 支持单卡（可叠加 Passkey PRF）密文包、
             k-of-n 阈值密文包（每位参与者可选并创建新的 WebAuthn passkey PRF，由本页真实 WebAuthn 验证；未勾选者可为纯卡片份额）及对应的独立 HTML 页面、
-            v5 单份额流式文件；v7 支持 Prism Policy 密文包（1–8 个 OR 阈值条款、1–16 位人类份额、≤64 个成员槽位；单一 k-of-n 是单条款特例，
+            v5 单份额流式文件；v6 支持 Quorum Stream 阈值流文件（<code>tri-color-file/v6</code>，<code>PRISMSEALFILEv6</code> 魔数，<code>.pseal</code>）：
+            在 k-of-n 区复用同一参与者行与阈值 k（至少 2 位完整参与者、最多 16 位，threshold 1..count），工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块，
+            公开头部 ≤64 KiB 包含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize，不含文件名、标题、MIME 或创建时间；文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录，任意 k 份有效份额解锁；
+            Passkey PRF 只为实际填写的 Passkey 行按需请求（纯卡片行满足阈值时 0 次 PRF）；v6 加密读取每位参与者自己的 Prism Card 代码，不需要「当前生效」的 Prism Card；
+            v6 文件没有 JSON/HTML 导出，也不支持导出页面、轮换或迁移，仅在本页解密区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」流式解密并下载原文件，
+            不支持文件面板、批量或 rotate-file，也可通过 CLI（<code>encrypt-file --format v6 --participant-file … --threshold …</code> / <code>decrypt-file --credential-file …</code>）或 core API 使用。
+            v7 支持 Prism Policy 密文包（1–8 个 OR 阈值条款、1–16 位人类份额、≤64 个成员槽位；单一 k-of-n 是单条款特例，
             多条款表达替代路径与角色组合；每位人类可选 Passkey PRF；threshold &gt; 1 的条款拒绝重复卡片秘密或相同因子材料）及对应的独立 HTML 页面，
             仅支持密文包（JSON / 独立 HTML 导出保持原样）。v7 策略包既可导出为独立 v7 HTML 页面（无法直接调用 WebAuthn，需在匹配来源取得 PRF 输出后手动粘贴到对应人类行），也可继续通过
             CLI（encrypt --format v7 --participant-file … --policy-file … / decrypt --credential-file …）或 core API 使用。
@@ -897,8 +964,8 @@
             上限 16 GiB / 16,384 块，任一满足门槛的条款即可解锁；Passkey PRF 只为实际填写的 Passkey 人类按需请求（纯卡片条款 0 次 PRF）。
             v8 文件没有 JSON/HTML 导出，仅在本页「多人类阈值 / Prism Policy 解密」区导入 .pseal 流式解密并下载原文件，不支持文件面板、批量、迁移/轮换或 rotate-file，
             也可通过 CLI（<code>encrypt-file --format v8 --participant-file … --policy-file …</code> / <code>decrypt-file --credential-file …</code>）或 core API 使用。
-            批量处理与迁移/轮换继续使用 v3，v4/v5/v7 密文包与 v8 文件不能进入批量容器，也不受迁移/轮换支持（请先解密，再重新生成）。
-            v6 阈值文件仍仅由 CLI / core 提供（工作台文件面板会明确拒绝）；v1/v2 旧包仍可解密并升级为 v3；v4/v5 兼容性保持不变；工作台不含审计日志。
+            批量处理与迁移/轮换继续使用 v3，v4/v5/v7 密文包与 v6/v8 文件不能进入批量容器，也不受迁移/轮换支持（请先解密，再重新生成）。
+            v1/v2 旧包仍可解密并升级为 v3；v4/v5 兼容性保持不变；v9.0.0 另附 core 不变量校验脚本（<code>npm run verify:invariants</code>，非 UI 功能）；工作台不含审计日志。
             独立页面中的份额输入只在浏览器本地处理，页面本身不包含 Prism Card 代码、口令、PRF 输出或明文。
           </p>
         </section>
