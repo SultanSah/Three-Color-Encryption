@@ -870,38 +870,49 @@ code {
   margin-top: 10px;
 }
 
-/* v8 Prism Policy Stream (.pseal) */
-.policy-file-block {
+/* v8 Prism Policy Stream (.pseal) + v6 Quorum Stream (.pseal) */
+.policy-file-block,
+.quorum-file-block {
   margin-top: 18px;
   padding-top: 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.policy-file-block h4 {
+.policy-file-block h4,
+.quorum-file-block h4 {
   margin: 10px 0 8px;
   font-family: var(--font-display);
   font-size: 1.12rem;
   line-height: 1.28;
 }
 
-.policy-file-block > .field-note {
+.policy-file-block > .field-note,
+.quorum-file-block > .field-note {
   margin: 0 0 12px;
 }
 
-.policy-file-grid {
+.policy-file-grid,
+.quorum-file-grid {
   margin-top: 8px;
   align-items: start;
 }
 
-.policy-file-grid .field {
+.quorum-file-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.policy-file-grid .field,
+.quorum-file-grid .field {
   margin-bottom: 12px;
 }
 
-.policy-file-grid .button-row {
+.policy-file-grid .button-row,
+.quorum-file-grid .button-row {
   margin-top: 0;
 }
 
-.policy-file-grid .status-box {
+.policy-file-grid .status-box,
+.quorum-file-grid .status-box {
   margin: 12px 0 0;
 }
 

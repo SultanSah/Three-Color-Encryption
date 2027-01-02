@@ -15,7 +15,8 @@ import {
   encryptQuorumPacket,
   encryptQuorumPacketV5,
   parseFileHeaderV5,
-  parseFileHeaderV6
+  parseFileHeaderV6,
+  validateQuorumFileSetup
 } from "../shared/tri-color-core.js";
 import { generatePrismCard } from "../shared/prism-card.js";
 import { COLORS } from "./helpers.mjs";
@@ -287,6 +288,14 @@ test("v6 streaming APIs, single-share convenience, and 1-of-n thresholds enforce
     { label: "B", colors: OTHER_COLORS, passphrase: "", cardCode: cards[1].code },
     { label: "C", colors: THIRD_COLORS, passphrase: "pc", cardCode: cards[2].code }
   ];
+  assert.deepEqual(
+    validateQuorumFileSetup(participants, { threshold: 1, chunkSize: 65536, ...PBKDF2_FAST }),
+    { threshold: 1, total: 3, chunkSize: 65536 }
+  );
+  assert.throws(
+    () => validateQuorumFileSetup(participants, { threshold: 4, ...PBKDF2_FAST }),
+    /Quorum threshold/
+  );
   const encryptor = await createFileEncryptorV6(participants, {
     threshold: 1,
     chunkSize: 65536,

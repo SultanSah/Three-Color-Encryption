@@ -37,6 +37,9 @@ jobs:
       - name: Run test suite
         run: npm test
 
+      - name: Verify core invariants
+        run: npm run verify:invariants
+
       - name: Build static site
         run: npm run build
 
