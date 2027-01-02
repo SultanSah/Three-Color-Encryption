@@ -1,11 +1,11 @@
 {
   "name": "PrismSeal",
   "short_name": "PrismSeal",
-  "description": "Tri-color, order-free encryption workbench for static publishing and exportable HTML flows.",
+  "description": "PrismSeal — a minimal, local-only tri-color encryption workbench.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#08121f",
-  "theme_color": "#08121f",
+  "background_color": "#05060a",
+  "theme_color": "#05060a",
   "icons": [
     {
       "src": "./favicon.svg",

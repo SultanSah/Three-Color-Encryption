@@ -1,7 +1,7 @@
 {
   "name": "three-color-encryption",
-  "version": "9.0.0",
-  "description": "PrismSeal: a tri-color, order-free cipher workbench with Human Wall, WebAuthn passkey quorum, Prism Policy (OR-of-threshold access structures) for packets and streaming .pseal files, v6 k-of-n quorum file UI, an invariant verification harness, Argon2id, and verifiable releases.",
+  "version": "9.1.0",
+  "description": "PrismSeal: a tri-color, order-free cipher workbench with a minimal editorial UI, Human Wall, WebAuthn passkey quorum, Prism Policy for packets and streaming .pseal files, v6 k-of-n quorum file UI, an invariant verification harness, Argon2id, and verifiable releases.",
   "license": "MIT",
   "type": "module",
   "repository": {

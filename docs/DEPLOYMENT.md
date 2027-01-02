@@ -2,7 +2,7 @@
 
 ## GitHub Pages
 
-PrismSeal is designed for GitHub Pages. The current release line is PrismSeal v9.0.0 “Quorum Gate / 阈值工作台”.
+PrismSeal is designed for GitHub Pages. The current release line is PrismSeal v9.1.0 “Prism Atelier / 极简工坊” (a UI/UX-only redesign; latest stable baseline v9.0.0 “Quorum Gate / 阈值工作台”).
 
 Repository:
 
@@ -86,12 +86,12 @@ You can deploy `dist/` to:
 - `dist/` must include `shared/tri-color-core.js` alongside `app.js` (the build script copies it)
 - `dist/` must include `shared/argon2-runtime.js` and `vendor/noble-hashes/` (the build script copies both; v3/v4/v5/v7 export pages, Argon2id, and the shared v3/v4/v5/v6/v7/v8 core depend on them)
 - `dist/` must include `shared/prism-card.js`, `vendor/qrcode-generator/`, and `vendor/jsqr/` (the build script copies them; v4/v5/v6/v7/v8 Human Wall/Prism Policy workbench/export pages, Prism Card scanning, and v6/v7/v8 core quorum/policy-file flows depend on them)
-- The deployed browser workbench supports v4/v5 quorum packets, v5 single/file flows, **v6 Quorum Stream files** (k-of-n card controls `#quorumFileInput`/`#quorumFileRunBtn`/`#quorumFileStatus` with fixed 1 MiB chunks, `validateQuorumFileSetup` before WebAuthn, no active Prism Card, metadata title = selected filename; decryption through the generalized `#quorumPolicyFileInput` “导入 v6 阈值流 / v8 策略流 .pseal 文件” import: 65,556-byte header prefix, gate share rows, any k valid shares unlock, PRFs only for filled passkey rows, k card-only rows at 0 PRFs, restored file downloads directly with the plaintext box empty; no v6 JSON/HTML export), **v7 Prism Policy packets** (Prism Policy composer + quorum/policy decrypt), and **v8 Prism Policy Stream files** (Prism Policy file controls `#policyFileInput`/`#policyFileRunBtn`/`#policyFileStatus` + Human Wall policy-file decrypt via the same generalized `#quorumPolicyFileInput`; fixed 1 MiB chunks; metadata title = selected filename; restored file downloads directly with the plaintext box empty; no v8 JSON/HTML export); the File panel still handles v3/v5/v2 single-share files and redirects both v6 and v8 `.pseal` files to the Human Wall decrypt section; v7 is packet-only (no v7 file mode); v8 is file-only (no v8 packet/export page); v6/v8 files are single containers (not resumable/seekable; the browser buffers chunks for Blob download). The page loads no external assets; v8 has no export page.
+- The deployed browser workbench supports v4/v5 quorum packets, v5 single/file flows, **v6 Quorum Stream files** (k-of-n card controls `#quorumFileInput`/`#quorumFileRunBtn`/`#quorumFileStatus` with fixed 1 MiB chunks, `validateQuorumFileSetup` before WebAuthn, no active Prism Card, metadata title = selected filename; decryption through the generalized `#quorumPolicyFileInput` “导入 v6 阈值流 / v8 策略流 .pseal 文件” import: 65,556-byte header prefix, gate share rows, any k valid shares unlock, PRFs only for filled passkey rows, k card-only rows at 0 PRFs, restored file downloads directly with the plaintext box empty; no v6 JSON/HTML export), **v7 Prism Policy packets** (Prism Policy composer + quorum/policy decrypt), and **v8 Prism Policy Stream files** (Prism Policy file controls `#policyFileInput`/`#policyFileRunBtn`/`#policyFileStatus` + Human Wall policy-file decrypt via the same generalized `#quorumPolicyFileInput`; fixed 1 MiB chunks; metadata title = selected filename; restored file downloads directly with the plaintext box empty; no v8 JSON/HTML export); the File panel still handles v3/v5/v2 single-share files and redirects both v6 and v8 `.pseal` files to the Human Wall decrypt section; v7 is packet-only (no v7 file mode); v8 is file-only (no v8 packet/export page); v6/v8 files are single containers (not resumable/seekable; the browser buffers chunks for Blob download). The page loads no external assets; v8 has no export page. v9.1.0 presents the same workbench in the minimal Obsidian Prism / Atelier design (slim topbar, hero + three-step guide, compact key dock/console, technical prose in 10 collapsed `details.spec-details` blocks, minimal footer; no external fonts/CDNs/assets) with all 147 existing IDs, 6 tab order, controls, v3–v8 functionality, and WebAuthn flows unchanged; visible initial copy is ~1,023 chars / 348 CJK (budget ≤1,100 chars / ≤380 CJK in smoke).
 - `index.html` references only relative assets; keep them together when deploying
 
 ## Recommended Release Flow
 
-1. Run `npm test` (91 tests locally)
+1. Run `npm test` (91 tests locally; unchanged in v9.1.0)
 2. Run `npm run validate`
 3. Run `npm run verify:invariants` (separate core invariant harness; not part of the 91-test count; not an independent audit or formal proof)
 4. Run `npm run build`
