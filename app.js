@@ -396,7 +396,7 @@ function updateTheme(colors) {
   ui.mixSwatchLabel.textContent = theme.mixedColor;
   ui.lightSwatchLabel.textContent = theme.lightTone;
   ui.darkSwatchLabel.textContent = theme.darkTone;
-  ui.triView.textContent = "Ternary skeleton:\n" + formatTriSkeleton(theme.triSkeleton);
+  ui.triView.textContent = "三进制骨架\n" + formatTriSkeleton(theme.triSkeleton);
 
   state.latestTriSkeleton = theme.triSkeleton;
   return theme;
@@ -408,19 +408,19 @@ function getActiveModeText() {
   if (state.activeMode === "batch") {
     const prefix = ui.batchTitlePrefix.value.trim() || DEFAULT_BATCH_TITLE;
     return {
-      badge: "v3 Batch Run",
+      badge: "V3 · 批量",
       title: prefix,
       summary: count > 0
-        ? "Batch mode has detected " + count + " item(s). Batch stays on v3: every packet and the batch MAC share the same tri-color key set, passphrase mode, and KDF. v4/v5/v7 human-gate packets cannot enter batch envelopes."
-        : "Batch mode treats each non-empty line as one item. v3 envelopes hold up to 20 packets with a shared KDF and passphrase mode; v4/v5/v7 human-gate packets stay single artifacts."
+        ? "已就绪 " + count + " 项 · 共用当前三色与 KDF，仅输出 v3。"
+        : "每行一项，最多 20 项 · 仅输出 v3。"
     };
   }
 
   if (state.activeMode === "decrypt") {
     return {
-      badge: "Decrypt Check",
-      title: "Restore with the original tri-color key",
-      summary: "Decrypt accepts v1/v2/v3 single packets, batch envelopes, exported HTML pages, v4/v5 single-card packets, v5 human-gate packets (card-only or WebAuthn passkey PRF), and v7 Prism Policy packets. v5 passkey single packets use the explicit passkey verification button; v4/v5 k-of-n quorum packets and every v7 Prism Policy packet (including single-human policies) are routed to the Human Wall panel's policy/quorum decrypt section, where v5/v7 passkey-required shares are unlocked with the quorum Passkey PRF button and any one satisfied policy clause unlocks. v6 quorum streaming files and v8 Prism Policy streaming files are binary .pseal containers: import them directly in the Human Wall decrypt section via「导入 v6 阈值流 / v8 策略流 .pseal 文件」— they are not JSON and are not handled by this panel."
+      badge: "解密",
+      title: "用原三色恢复明文",
+      summary: "粘贴密文包或导出 HTML；v6 / v8 文件请在人类气闸导入。"
     };
   }
 
@@ -428,67 +428,57 @@ function getActiveModeText() {
     const fileHuman = Boolean(ui.fileHumanGate && ui.fileHumanGate.checked);
     const filePasskey = fileHuman && Boolean(ui.filePasskeyGate && ui.filePasskeyGate.checked);
     return {
-      badge: filePasskey ? "v5 Passkey File Vault" : (fileHuman ? "v5 Human Gate File Vault" : "Streaming File Vault"),
-      title: fileHuman
-        ? "Encrypt a .pseal file behind the v5 human gate"
-        : "Encrypt or decrypt a .pseal file in 1 MiB chunks",
+      badge: filePasskey ? "V5 · PASSKEY 文件" : (fileHuman ? "V5 · 文件" : "V3 · 流式文件"),
+      title: fileHuman ? "以人类气闸加封 .pseal" : "以 1 MiB 分块加封 .pseal",
       summary: fileHuman
-        ? "v5 files are single-share streaming containers (PRISMSEALFILEv5) that also require the active Prism Card" +
-          (filePasskey ? " and a WebAuthn passkey PRF user-verification factor" : "") +
-          ". Recipients still need the three colors and optional passphrase; v3 stays the default when the v5 human gate is unchecked. v6 quorum streaming files (.pseal) and v8 Prism Policy streaming files (.pseal) are not handled by this File panel: import them in the Human Wall policy/quorum decrypt section."
-        : "v3 containers stream 1 MiB chunks with AES-GCM 256 and Argon2id (or PBKDF2 fallback), up to 16 GiB and 16,384 chunks (browser memory still applies). Legacy v2 containers decrypt in memory up to 64 MiB. Check the v5 human gate to add the active Prism Card (and optional passkey PRF). v6 quorum streaming files and v8 Prism Policy streaming files (.pseal) are decrypted in the Human Wall decrypt section, not here."
+        ? (filePasskey
+          ? "当前 Prism Card + WebAuthn PRF；仅单份额。"
+          : "当前 Prism Card；可按需叠加 Passkey。")
+        : "AES-GCM 256 流式容器；v6 / v8 请到人类气闸解密。"
     };
   }
 
   if (state.activeMode === "rotate") {
     return {
-      badge: "Migrate / Rotate",
-      title: "Upgrade old packets or rotate the tri-color key",
-      summary: "Migrate / rotate always outputs v3: keep the current colors (v1/v2 are upgraded) or switch to a new tri-color key and passphrase. Batch output is split into multiple envelopes when needed. v4/v5/v7 human-gate packets, v6 quorum streaming files and v8 Prism Policy streaming files are not supported by migrate/rotate."
+      badge: "迁移 / 轮换",
+      title: "升级旧包或轮换三色",
+      summary: "始终输出 v3；可保留或更换三色与口令。"
     };
   }
 
   if (state.activeMode === "human") {
     return {
-      badge: "v4/v5/v6/v7/v8 Human Wall",
-      title: "Prism Card · Passkey PRF · k-of-n Quorum · v6 Quorum Stream · Prism Policy v7 + v8 Stream",
+      badge: "HUMAN WALL",
+      title: "人类气闸",
       summary: state.activeCard
-        ? "Active Prism Card " + state.activeCard.id + " (" + state.activeCard.label + "). v4/v5 single-card packets bind this offline card; v5 can add a WebAuthn passkey PRF factor in the Single and File panels. A k-of-n quorum needs any k complete human share rows; v5 quorum, v6 quorum files, v7 Prism Policy packets and v8 Prism Policy streaming files can bind a fresh WebAuthn passkey PRF to each selected participant. v6 (tri-color-file/v6 .pseal threshold streams), Prism Policy v7 (1–8 OR threshold clauses, JSON/HTML packets) and v8 (tri-color-file/v8 .pseal streaming files) are imported in the decrypt card below and reuse the quorum rows while reading each participant's manual Prism Card code, not this active card. Card codes stay in page memory only."
-        : "Generate or import an offline Prism Card to seal a v4/v5 single-card packet or a v5 passkey file, or build a v4/v5 k-of-n human quorum (v5 with optional per-participant WebAuthn passkey PRF). v6 Quorum Stream files (tri-color-file/v6 .pseal threshold streams) reuse the quorum rows and threshold k without an active card. Prism Policy v7 (1–8 OR threshold clauses, JSON/HTML packets) and v8 (tri-color-file/v8 .pseal streaming policy files) also reuse the quorum rows and each participant's manual Prism Card code — no active card is required. v6/v8 .pseal files are imported in the decrypt card below, not in the File panel. Ordinary single, batch and rotate flows keep using v3."
+        ? "当前 Prism Card " + state.activeCard.id + "；可做单卡、阈值与 Prism Policy。"
+        : "Prism Card、Passkey、k-of-n 阈值与 Prism Policy。"
     };
   }
 
   const singleTitle = ui.singleTitle.value.trim() || DEFAULT_SINGLE_TITLE;
-  const singlePlain = ui.singlePlain.value.trim();
-  const passphraseNote = getPassphrase() ? " plus the optional shared passphrase" : "";
   if (ui.singleHumanGate && ui.singleHumanGate.checked) {
     if (ui.singlePasskeyGate && ui.singlePasskeyGate.checked) {
       return {
-        badge: "v5 Passkey Human Wall",
+        badge: "V5 · PASSKEY",
         title: singleTitle,
         summary: state.activeCard
-          ? (singlePlain
-            ? singlePlain.slice(0, 46) + (singlePlain.length > 46 ? "..." : "") + " · v5 passkey gate with Prism Card " + state.activeCard.id
-            : "v5 passkey packet: the AES-GCM key is bound to the three colors, optional passphrase, KDF, offline Prism Card " + state.activeCard.id + ", and a WebAuthn passkey PRF released after user verification.")
-          : "v5 human gate is selected but no Prism Card is loaded. Generate or import a Prism Card in the Human Wall panel before encrypting."
+          ? "Prism Card " + state.activeCard.id + " + WebAuthn PRF；换域名或验证器无法恢复。"
+          : "需先载入 Prism Card，并准备 WebAuthn PRF 验证器。"
       };
     }
     return {
-      badge: "v4 Human Wall Single",
+      badge: "V4 · 单卡",
       title: singleTitle,
       summary: state.activeCard
-        ? (singlePlain
-          ? singlePlain.slice(0, 46) + (singlePlain.length > 46 ? "..." : "") + " · v4 human gate with Prism Card " + state.activeCard.id
-          : "v4 single-card packet: the AES-GCM key is bound to the three colors, optional passphrase, KDF, and offline Prism Card " + state.activeCard.id + ".")
-        : "v4 human gate is selected but no Prism Card is loaded. Generate or import a Prism Card in the Human Wall panel before encrypting."
+        ? "已绑定 Prism Card " + state.activeCard.id + "；生成 1-of-1 人类气闸密文。"
+        : "需先在人类气闸载入 Prism Card。"
     };
   }
   return {
-    badge: "Single Packet",
+    badge: "V3 · 单条",
     title: singleTitle,
-    summary: singlePlain
-      ? singlePlain.slice(0, 58) + (singlePlain.length > 58 ? "..." : "")
-      : "Only the mixed-color surface is public. v3 derives the AES-GCM key from the three colors" + passphraseNote + " using Argon2id by default."
+    summary: (getPassphrase() ? "三色 + 口令为钥；" : "三色为钥，口令可选；") + describeKdf(getKdf()) + " 在本机完成加封。"
   };
 }
 
@@ -500,27 +490,19 @@ function refreshPreview() {
     const singlePasskey = singleHuman && Boolean(ui.singlePasskeyGate && ui.singlePasskeyGate.checked);
     const fileHuman = Boolean(ui.fileHumanGate && ui.fileHumanGate.checked);
     const filePasskey = fileHuman && Boolean(ui.filePasskeyGate && ui.filePasskeyGate.checked);
-    let humanNote = "";
-    if (state.activeMode === "human" || singleHuman || fileHuman) {
-      const gateLabels = [];
-      if (singleHuman || fileHuman || state.activeMode === "human") {
-        gateLabels.push("the offline Prism Card" + (state.activeCard ? " (" + state.activeCard.id + ")" : " (none loaded yet)"));
-      }
-      if (singlePasskey || filePasskey) {
-        gateLabels.push("a WebAuthn passkey PRF factor on rpId " + location.hostname);
-      }
-      humanNote = " Human Wall binds " + gateLabels.join(" and ") + ".";
-    }
 
     ui.previewModeBadge.textContent = modeText.badge;
     ui.previewTitle.textContent = modeText.title;
     ui.previewSummary.textContent = modeText.summary;
-    setStatus(
-      ui.globalStatus,
-      "Theme refreshed. The active mixed color is " + theme.mixedColor + ". New v3 output uses " +
-        describeKdf(getKdf()) + (getPassphrase() ? " with the shared passphrase" : " without a passphrase") +
-        "; each encryption run adds a fresh salt and IV." + humanNote
-    );
+
+    let summary = "综合色 " + theme.mixedColor + " · " + describeKdf(getKdf()) + (getPassphrase() ? " · 含口令" : " · 无口令");
+    if (singleHuman || fileHuman || state.activeMode === "human") {
+      summary += " · 人类气闸" + (state.activeCard ? " " + state.activeCard.id : " · 未载入卡片");
+      if (singlePasskey || filePasskey) {
+        summary += " + Passkey";
+      }
+    }
+    setStatus(ui.globalStatus, summary, "");
   } catch (error) {
     setStatus(ui.globalStatus, error.message, "danger");
   }
@@ -532,7 +514,10 @@ function activateMode(mode) {
   }
   state.activeMode = mode;
   document.querySelectorAll(".mode-tab").forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.mode === mode);
+    const isActive = button.dataset.mode === mode;
+    button.classList.toggle("is-active", isActive);
+    button.setAttribute("aria-selected", isActive ? "true" : "false");
+    button.tabIndex = isActive ? 0 : -1;
   });
   document.querySelectorAll(".mode-panel").forEach((panel) => {
     panel.classList.toggle("is-active", panel.dataset.panel === mode);
@@ -2079,7 +2064,7 @@ function renderCardPreview(card) {
 function renderActiveCardInfo(card) {
   if (!card) {
     ui.cardActiveInfo.innerHTML =
-      '<span class="active-card-empty">尚未载入 Prism Card。生成或导入后仅保存在当前页面内存中（不写入 localStorage）。</span>';
+      '<span class="active-card-empty">尚未载入 Prism Card · 仅保存在本页内存。</span>';
     return;
   }
   ui.cardActiveInfo.innerHTML = `
@@ -3878,7 +3863,7 @@ async function handleQuorumHumanFileImport(event) {
       throw new Error(
         "Not a v6/v8 Human Wall .pseal file: the file is too short to contain a PRISMSEALFILEv6/PRISMSEALFILEv8 header " +
           "(Not a v8 Prism Policy .pseal file and not a v6 Quorum Stream .pseal file). " +
-          "Import v6 quorum files or v8 policy streams here; v3/v5 files belong in the「文件加解密」panel."
+          "Import v6 quorum files or v8 policy streams here; v3/v5 files belong in the「文件」panel."
       );
     }
     const prefix = new Uint8Array(await file.slice(0, prefixLength).arrayBuffer());
@@ -3919,7 +3904,7 @@ async function handleQuorumHumanFileImport(event) {
     throw new Error(
       "Not a v6/v8 Human Wall .pseal file: missing PRISMSEALFILEv6/PRISMSEALFILEv8 magic " +
         "(Not a v8 Prism Policy .pseal file and not a v6 Quorum Stream .pseal file). " +
-        "Import v6 quorum files or v8 policy streams here; v3/v5 files belong in the「文件加解密」panel."
+        "Import v6 quorum files or v8 policy streams here; v3/v5 files belong in the「文件」panel."
     );
   } catch (error) {
     ui.quorumDecryptOutput.value = "";
@@ -4464,6 +4449,33 @@ function bindEvents() {
   document.querySelectorAll(".mode-tab").forEach((button) => {
     button.addEventListener("click", () => activateMode(button.dataset.mode));
   });
+  const modeTabs = [...document.querySelectorAll(".mode-tab")];
+  const modeTabsContainer = document.querySelector(".mode-tabs");
+  if (modeTabsContainer) {
+    modeTabsContainer.addEventListener("keydown", (event) => {
+      if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) {
+        return;
+      }
+      const current = modeTabs.findIndex((button) => button.dataset.mode === state.activeMode);
+      if (current < 0) {
+        return;
+      }
+      let next = current;
+      if (event.key === "ArrowRight") {
+        next = (current + 1) % modeTabs.length;
+      } else if (event.key === "ArrowLeft") {
+        next = (current - 1 + modeTabs.length) % modeTabs.length;
+      } else if (event.key === "Home") {
+        next = 0;
+      } else if (event.key === "End") {
+        next = modeTabs.length - 1;
+      }
+      event.preventDefault();
+      const target = modeTabs[next];
+      activateMode(target.dataset.mode);
+      target.focus();
+    });
+  }
 
   ui.singleTitle.addEventListener("input", refreshPreview);
   ui.singlePlain.addEventListener("input", refreshPreview);

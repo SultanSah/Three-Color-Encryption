@@ -605,6 +605,96 @@ try {
   }
   transcript.push("tabs " + interactiveCheck.tabs.join(",") + "; v3 batch label, passphrase/KDF controls, rotate panel and Human Wall panel present; v5 passkey controls (single/file/quorum) present and initially gated; v7 Prism Policy composer present (valid default policy, template/run/download controls, limits + no-audit copy); v8 Prism Policy Stream controls present (policyFileInput/policyFileRunBtn/policyFileStatus/quorumPolicyFileInput, 64 KiB header + 16 KiB encrypted metadata + 1 MiB/16 GiB/16,384 chunk + no-export copy); v6 Quorum Stream controls present (quorumFileInput/quorumFileRunBtn/quorumFileStatus, tri-color-file/v6 magic + 1 MiB/64 KiB/16 KiB/16 GiB/16,384 copy, shared import label); jsQR loaded");
 
+  // --- v9.1 "Prism Atelier" design contract: slim topbar, editorial hero with prism art
+  // and live preview card, three how-to steps, collapsed spec details, and a strict
+  // visible-copy budget (the page should read as a calm, usage-first atelier).
+  const designCheck = await cdp.evaluate(`(() => {
+    const heroTitle = (document.querySelector(".hero-title")?.innerText || "").replace(/\\s+/g, "");
+    const steps = [...document.querySelectorAll("#how-to .step-card")];
+    const navLinks = [...document.querySelectorAll(".topbar a[href^='#']")].map((a) => a.getAttribute("href"));
+    const visibleText = document.body.innerText || "";
+    const visibleCjk = (visibleText.match(/[\\u4e00-\\u9fff]/g) || []).length;
+    const specDetails = [...document.querySelectorAll("details.spec-details")];
+    return {
+      heroTitle,
+      heroEyebrow: document.querySelector(".hero-eyebrow")?.textContent || "",
+      heroCtas: [...document.querySelectorAll(".hero-actions a")].map((a) => a.textContent.trim()),
+      trustChips: [...document.querySelectorAll(".trust-chips li")].map((li) => li.textContent.trim()),
+      steps: steps.map((step) => ({
+        num: step.querySelector(".step-num")?.textContent.trim() || "",
+        title: step.querySelector("h3")?.textContent.trim() || "",
+        paragraph: step.querySelector("p")?.textContent.trim() || "",
+        text: step.textContent
+      })),
+      navLinks,
+      prismSvg: !!document.querySelector("svg.prism-art"),
+      previewInHero: !!document.querySelector(".hero #previewPanel"),
+      githubLink: !!document.querySelector('.topbar a[href*="github.com"]'),
+      footerLinks: [...document.querySelectorAll("#boundary .footer-links a")].map((a) => a.getAttribute("href")),
+      boundaryDetails: document.querySelectorAll("#boundary details.spec-details").length,
+      detailsCount: specDetails.length,
+      allDetailsClosed: specDetails.every((details) => !details.open),
+      visibleTextLength: visibleText.length,
+      visibleCjk,
+      previewTitle: document.getElementById("previewTitle").textContent,
+      previewSummary: document.getElementById("previewSummary").textContent,
+      globalStatus: document.getElementById("globalStatus").textContent
+    };
+  })()`);
+  if (
+    !designCheck.heroTitle.includes("三色为钥") ||
+    !designCheck.heroTitle.includes("人为闸") ||
+    !designCheck.heroTitle.includes("光为证") ||
+    !/LOCAL-ONLY ENCRYPTION WORKBENCH/.test(designCheck.heroEyebrow) ||
+    designCheck.heroCtas.length !== 2 ||
+    !designCheck.heroCtas.some((label) => /开始使用/.test(label)) ||
+    designCheck.trustChips.length !== 3 ||
+    !designCheck.trustChips.some((label) => label.includes("本地计算")) ||
+    !designCheck.trustChips.some((label) => label.includes("零上传")) ||
+    !designCheck.trustChips.some((label) => label.includes("零账户"))
+  ) {
+    throw new Error("v9.1 hero design is incomplete: " + JSON.stringify(designCheck).slice(0, 600));
+  }
+  if (
+    designCheck.steps.length !== 3 ||
+    designCheck.steps.map((step) => step.num).join(",") !== "01,02,03" ||
+    !designCheck.steps.every((step) => step.title.length > 0 && step.paragraph.length >= 6) ||
+    !designCheck.steps[0].paragraph.includes("颜色") ||
+    !designCheck.steps[1].paragraph.includes("文件") ||
+    !designCheck.steps[2].paragraph.includes("密文")
+  ) {
+    throw new Error("v9.1 how-to steps are incomplete: " + JSON.stringify(designCheck.steps).slice(0, 400));
+  }
+  if (
+    !designCheck.navLinks.includes("#how-to") ||
+    !designCheck.navLinks.includes("#workbench") ||
+    !designCheck.navLinks.includes("#boundary") ||
+    !designCheck.githubLink ||
+    !designCheck.prismSvg ||
+    !designCheck.previewInHero
+  ) {
+    throw new Error("v9.1 topbar/hero anchors or visuals are missing: " + JSON.stringify(designCheck).slice(0, 600));
+  }
+  if (
+    designCheck.boundaryDetails !== 1 ||
+    designCheck.detailsCount !== 10 ||
+    !designCheck.allDetailsClosed ||
+    designCheck.footerLinks.length !== 4
+  ) {
+    throw new Error("v9.1 collapsed spec details / footer links are missing: " + JSON.stringify(designCheck).slice(0, 600));
+  }
+  if (designCheck.visibleTextLength > 1100 || designCheck.visibleCjk > 380) {
+    throw new Error(
+      "v9.1 visible copy budget exceeded (want <= 1100 chars / <= 380 CJK): " +
+      designCheck.visibleTextLength + " chars / " + designCheck.visibleCjk + " CJK"
+    );
+  }
+  transcript.push(
+    "v9.1 Prism Atelier design: hero motif + prism SVG + live preview card, 3 how-to steps, topbar anchors, " +
+    designCheck.detailsCount + " collapsed spec details, visible copy " + designCheck.visibleTextLength +
+    " chars / " + designCheck.visibleCjk + " CJK at initial load"
+  );
+
   // Intercept downloads (capture Blob objects and anchor names instead of writing files).
   await cdp.evaluate(`(() => {
     window.__smoke = { blobs: [], lastBlob: null, lastDownload: null };
@@ -5432,123 +5522,76 @@ try {
   transcript.push("camera scan without a camera handled cleanly (danger status, controls reset, no unhandled rejection)");
 
   // Optional documentation screenshot: SMOKE_SCREENSHOT=1 writes docs/assets/prismseal-workbench.png
-  // (or SMOKE_SCREENSHOT_PATH overrides the target) from a clean, settled Human Wall view
-  // focused on the v6 Quorum Stream file block (Human Wall k-of-n card) and the Prism Policy composer
-  // below it (v7 packets + v8 streaming .pseal), so both new v6 controls/status and the v8 policy file block are visible.
+  // (or SMOKE_SCREENSHOT_PATH overrides the target) from a clean reset state at 1440px wide:
+  // hero + how-to + the upper workbench (key dock and the default single-mode panel).
   if (process.env.SMOKE_SCREENSHOT === "1" || process.env.SMOKE_SCREENSHOT_PATH) {
     const targetPath = process.env.SMOKE_SCREENSHOT_PATH
       ? path.resolve(rootDir, process.env.SMOKE_SCREENSHOT_PATH)
       : path.join(rootDir, "docs", "assets", "prismseal-workbench.png");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
     await cdp.evaluate(`(() => {
       const smoke = window.__smoke;
+      smoke.clickTab("single");
+      const clearCardBtn = document.getElementById("cardClearBtn");
+      if (!clearCardBtn.disabled) {
+        clearCardBtn.click();
+      }
+      smoke.setChecked("singleHumanGate", false);
+      smoke.setChecked("fileHumanGate", false);
+      document.getElementById("singlePasskeyActions").classList.add("hidden");
+      document.getElementById("filePasskeyActions").classList.add("hidden");
       smoke.setValue("keyPassphrase", "");
       smoke.setValue("keyKdf", "argon2id");
       smoke.setValue("keyHexA", "#FF0033");
       smoke.setValue("keyHexB", "#00C853");
       smoke.setValue("keyHexC", "#2979FF");
-      smoke.setValue("quorumTitle", "PrismSeal 阈值密文");
-      smoke.setValue("quorumPlain", "");
-      smoke.setValue("quorumThreshold", "2");
-      while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length < 2) {
-        document.getElementById("quorumAddParticipantBtn").click();
-      }
-      while (document.querySelectorAll("#quorumParticipants .quorum-participant-row").length > 2) {
-        const rows = [...document.querySelectorAll("#quorumParticipants .quorum-participant-row")];
-        rows[rows.length - 1].querySelector(".quorum-remove-participant").click();
-      }
-      document.querySelectorAll("#quorumParticipants .quorum-participant-row").forEach((row) => {
-        row.querySelector(".quorum-label").value = "";
-        row.querySelector(".quorum-passphrase").value = "";
-        row.querySelectorAll(".quorum-color").forEach((input) => { input.value = ""; });
-        row.querySelector(".quorum-card-code").value = "";
-        const box = row.querySelector(".quorum-participant-passkey");
-        if (box) {
-          box.checked = false;
-        }
-      });
-      const quorumStatus = document.getElementById("quorumStatus");
-      quorumStatus.textContent = "尚未生成阈值密文包。默认复用左侧 KDF；每位参与者各自的口令留空表示该份额不设口令。全部不勾选 Passkey PRF 时输出 v4；任一参与者勾选时输出 v5（逐位注册新的 WebAuthn passkey）。至少需要 2 位完整参与者。v7 Prism Policy 请使用下方棱镜条款区；v6 流式文件请使用本卡下方「加密所选文件为 v6 阈值流」。";
-      quorumStatus.dataset.tone = "";
-      document.getElementById("quorumOutput").value = "";
-      document.getElementById("quorumDownloadJsonBtn").disabled = true;
-      document.getElementById("quorumDownloadHtmlBtn").disabled = true;
-      const quorumFileInput = document.getElementById("quorumFileInput");
-      if (quorumFileInput) {
-        quorumFileInput.value = "";
-      }
-      const quorumFileStatus = document.getElementById("quorumFileStatus");
-      quorumFileStatus.textContent = "尚未生成 v6 阈值流文件。请先在本卡上方填写至少 2 位完整参与者（最多 16 位）并设置阈值 k（1..有效参与者数），选择文件后点击「加密所选文件为 v6 阈值流」。校验失败（例如 threshold > 1 时重复的 Prism Card 或相同因子、参与者不足、超出 KDF 预算）会先于任何 WebAuthn 提示返回；成功后下载 .pseal 文件（文件名、标题、MIME 与内容均加密；公开头部不含文件名/标题/MIME）。v6 仅输出 .pseal 流式文件，没有 JSON/HTML 导出。";
-      quorumFileStatus.dataset.tone = "";
-      document.getElementById("quorumFileRunBtn").disabled = false;
-      smoke.setValue("policyText", smoke.defaultPolicyText);
-      const policyStatus = document.getElementById("policyStatus");
-      policyStatus.textContent = "尚未生成 v7 棱镜条款密文包。请先在上方 k-of-n 区填写页面标题、待加密内容与至少 1 位完整参与者（建议 2 位以上），再编辑左侧策略并点击生成。";
-      policyStatus.dataset.tone = "";
-      document.getElementById("policyOutput").value = "";
-      document.getElementById("policyDownloadJsonBtn").disabled = true;
-      document.getElementById("policyDownloadHtmlBtn").disabled = true;
-      const policyFileInput = document.getElementById("policyFileInput");
-      if (policyFileInput) {
-        policyFileInput.value = "";
-      }
-      const policyFileStatus = document.getElementById("policyFileStatus");
-      policyFileStatus.textContent = "尚未生成 v8 策略流文件。请先在上方 k-of-n 区填写至少 1 位完整参与者（建议 2 位以上，最多 16 位），编辑策略 JSON，选择文件后点击「加密所选文件为 v8 策略流」。校验失败会先于任何 WebAuthn 提示返回；成功后下载 .pseal 文件（文件名、标题、MIME 与内容均加密；公开头部不含文件名或标题）。v8 仅输出 .pseal 流式文件，没有 JSON/HTML 导出。";
-      policyFileStatus.dataset.tone = "";
-      document.getElementById("policyFileRunBtn").disabled = false;
-      smoke.setValue("quorumDecryptSource", "");
-      document.getElementById("quorumParseBtn").click();
-      document.getElementById("quorumDecryptOutput").value = "";
-      const quorumDecryptStatus = document.getElementById("quorumDecryptStatus");
-      quorumDecryptStatus.textContent = "尚未解密。缺少份额、卡片代码不匹配、口令错误、Passkey PRF 不匹配或没有满足阈值/条款的份额时，会由核心直接拒绝并显示原因。v4 与不含 Passkey 份额的 v5/v7 包、不含 Passkey 份额的 v6/v8 文件可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包、v7 策略包、v6 阈值文件与 v8 策略流文件请使用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证；纯卡片行满足阈值/条款时 0 次 PRF）。导入 v6/v8 .pseal 文件后填写所需的人类份额，解密成功后会自动下载还原后的原始文件（明文不会写入下方文本框）。";
-      quorumDecryptStatus.dataset.tone = "";
-      const quorumDecryptMeta = document.getElementById("quorumDecryptMeta");
-      quorumDecryptMeta.textContent = "尚未解析。解析成功后会在下方显示每个份额/人类的输入行；v4/v5 阈值包与 v6 阈值文件最少需要 k 份有效份额（任意 k 份有效份额即可解锁）；v7 策略包或导入的 v8 策略流文件需要满足任意一个条款（任一满足门槛的条款即可解锁），并显示条款标签、门槛与成员。v6/v8 文件只读取公开头部（≤64 KiB），文件名/标题/MIME 在加密元数据中，不会在此显示。";
-      quorumDecryptMeta.dataset.tone = "";
-      const cardScanStatus = document.getElementById("cardScanStatus");
-      cardScanStatus.textContent = "摄像头未开启。扫码只在本机识别卡片二维码。";
-      cardScanStatus.dataset.tone = "";
-      document.getElementById("cardScanBtn").disabled = false;
-      document.getElementById("cardScanStopBtn").disabled = true;
-      document.getElementById("cardVideo").classList.add("hidden");
-      smoke.clickTab("human");
-      smoke.setValue("cardLabel", "演示卡片 · Demo Card");
-      document.getElementById("cardGenerateBtn").click();
+      smoke.setValue("singleTitle", "PrismSeal 单条密文");
+      smoke.setValue("singlePlain", "");
+      document.getElementById("singlePacketOutput").value = "";
+      const singleStatus = document.getElementById("singleStatus");
+      singleStatus.textContent = "尚未生成单条密文包。";
+      singleStatus.dataset.tone = "";
+      const decryptOutput = document.getElementById("decryptOutput");
+      decryptOutput.textContent = "";
+      decryptOutput.classList.add("hidden");
+      document.getElementById("decryptStatus").textContent = "尚未解密。";
+      document.getElementById("decryptStatus").dataset.tone = "";
+      document.querySelectorAll("details[open]").forEach((details) => { details.open = false; });
+      window.scrollTo(0, 0);
     })()`);
-    await expectSuccess("cardStatus", "screenshot demo Prism Card generation", 30000);
-    const policyClip = await cdp.evaluate(`(() => {
-      const quorumFileBlock = document.querySelector(".quorum-file-block");
-      const policyCard = document.querySelector(".policy-card");
-      const consolePanel = document.querySelector(".console-panel");
-      const fileBlockRect = quorumFileBlock.getBoundingClientRect();
-      const policyRect = policyCard.getBoundingClientRect();
-      const top = Math.round(fileBlockRect.top + window.scrollY);
-      const bottom = Math.round(policyRect.bottom + window.scrollY);
-      const consoleLeft = Math.round(consolePanel.getBoundingClientRect().left + window.scrollX);
-      window.scrollTo(0, Math.max(0, top - 120));
-      return {
-        x: Math.max(0, consoleLeft - 20),
-        y: Math.max(0, top - 24),
-        width: Math.round(consolePanel.getBoundingClientRect().width + 40),
-        height: Math.ceil(bottom - top + 48),
-        docHeight: document.documentElement.scrollHeight
-      };
+    await sleep(1200);
+    const shotClip = await cdp.evaluate(`(() => {
+      const singlePanel = document.querySelector('.mode-panel[data-panel="single"]');
+      const keyPanel = document.querySelector(".key-panel");
+      const singleBottom = singlePanel.getBoundingClientRect().bottom + window.scrollY;
+      const keyBottom = keyPanel.getBoundingClientRect().bottom + window.scrollY;
+      const docHeight = document.documentElement.scrollHeight;
+      const height = Math.max(1960, Math.min(2600, Math.round(Math.max(singleBottom, keyBottom) + 52)));
+      return { x: 0, y: 0, width: 1440, height, docHeight };
     })()`);
-    await sleep(400);
     const shot = await cdp.send("Page.captureScreenshot", {
       format: "png",
       captureBeyondViewport: true,
       clip: {
-        x: policyClip.x,
-        y: policyClip.y,
-        width: policyClip.width,
-        height: Math.max(1, Math.min(policyClip.height, policyClip.docHeight - policyClip.y)),
+        x: shotClip.x,
+        y: shotClip.y,
+        width: shotClip.width,
+        height: Math.max(1, Math.min(shotClip.height, shotClip.docHeight - shotClip.y)),
         scale: 1
       }
     }, 60000);
     const bytes = Buffer.from(shot.data, "base64");
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, bytes);
-    transcript.push("screenshot saved " + path.relative(rootDir, targetPath) + " (" + bytes.length + " bytes)");
+    transcript.push(
+      "screenshot saved " + path.relative(rootDir, targetPath) + " (" + bytes.length + " bytes, " +
+      shotClip.width + "x" + Math.min(shotClip.height, shotClip.docHeight) + " css px)"
+    );
   }
 
   if (cdp.pageErrors.length > 0) {

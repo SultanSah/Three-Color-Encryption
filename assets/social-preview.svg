@@ -1,42 +1,162 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
-  <title id="title">PrismSeal Social Preview</title>
-  <desc id="desc">A branded social preview image for PrismSeal.</desc>
+  <title id="title">PrismSeal — 三色为钥。人为闸。光为证。</title>
+  <desc id="desc">Obsidian Prism Atelier social preview: three colored beams enter a glass prism and leave as a spectral fan on the right, beside the PrismSeal headline on the left.</desc>
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#08121f"/>
-      <stop offset="55%" stop-color="#0b1627"/>
-      <stop offset="100%" stop-color="#050911"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07070d"/>
+      <stop offset="0.55" stop-color="#05060a"/>
+      <stop offset="1" stop-color="#080a10"/>
     </linearGradient>
-    <radialGradient id="warm" cx="0.1" cy="0.15" r="0.4">
-      <stop offset="0%" stop-color="#ff6a5f" stop-opacity="0.52"/>
-      <stop offset="100%" stop-color="#ff6a5f" stop-opacity="0"/>
+    <radialGradient id="auroraRose" cx="0.06" cy="0.02" r="0.55">
+      <stop offset="0" stop-color="#ff4d6d" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#ff4d6d" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="cool" cx="0.85" cy="0.18" r="0.42">
-      <stop offset="0%" stop-color="#4c93ff" stop-opacity="0.42"/>
-      <stop offset="100%" stop-color="#4c93ff" stop-opacity="0"/>
+    <radialGradient id="auroraAzure" cx="0.95" cy="0.08" r="0.55">
+      <stop offset="0" stop-color="#5b8cff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#5b8cff" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="gold" cx="0.55" cy="0.92" r="0.45">
-      <stop offset="0%" stop-color="#ffd166" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#ffd166" stop-opacity="0"/>
+    <radialGradient id="auroraMint" cx="0.74" cy="0.86" r="0.5">
+      <stop offset="0" stop-color="#3ee6a8" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#3ee6a8" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="stageGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f2ecdf" stop-opacity="0.12"/>
+      <stop offset="0.6" stop-color="#5b8cff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#05060a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="prismGlass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f2ecdf" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#f2ecdf" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#f2ecdf" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="prismEdge" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#e8c37a" stop-opacity="0.85"/>
+      <stop offset="0.5" stop-color="#f2ecdf" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#f2ecdf" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="beamRose" x1="560" y1="232" x2="775" y2="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff4d6d" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#ff4d6d" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#ffc2cd" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="beamMint" x1="560" y1="305" x2="775" y2="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3ee6a8" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#3ee6a8" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#c9ffec" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="beamAzure" x1="560" y1="382" x2="775" y2="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5b8cff" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#5b8cff" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#d3ddff" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="fanRose" x1="870" y1="285" x2="1180" y2="130" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd3db" stop-opacity="1"/>
+      <stop offset="0.32" stop-color="#ff4d6d" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ff4d6d" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fanChampagne" x1="870" y1="285" x2="1180" y2="205" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff3d6" stop-opacity="1"/>
+      <stop offset="0.32" stop-color="#e8c37a" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#e8c37a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fanIvory" x1="870" y1="285" x2="1180" y2="285" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="0.28" stop-color="#f2ecdf" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#f2ecdf" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fanMint" x1="870" y1="285" x2="1180" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d9ffef" stop-opacity="1"/>
+      <stop offset="0.32" stop-color="#3ee6a8" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#3ee6a8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fanAzure" x1="870" y1="285" x2="1180" y2="435" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#dde6ff" stop-opacity="1"/>
+      <stop offset="0.32" stop-color="#5b8cff" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#5b8cff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="spectralText" x1="90" y1="0" x2="430" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff9aac"/>
+      <stop offset="0.36" stop-color="#e8c37a"/>
+      <stop offset="0.68" stop-color="#7df0c6"/>
+      <stop offset="1" stop-color="#8fadff"/>
+    </linearGradient>
+    <filter id="glowWide" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="13"/>
+    </filter>
+    <filter id="glowSoft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
   </defs>
 
   <rect width="1200" height="630" fill="url(#bg)"/>
-  <rect width="1200" height="630" fill="url(#warm)"/>
-  <rect width="1200" height="630" fill="url(#cool)"/>
-  <rect width="1200" height="630" fill="url(#gold)"/>
+  <rect width="1200" height="630" fill="url(#auroraRose)"/>
+  <rect width="1200" height="630" fill="url(#auroraAzure)"/>
+  <rect width="1200" height="630" fill="url(#auroraMint)"/>
 
-  <g transform="translate(120 122)">
-    <rect x="0" y="0" width="180" height="180" rx="42" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.1)"/>
-    <circle cx="64" cy="74" r="32" fill="#ff5a5a" opacity="0.92"/>
-    <circle cx="118" cy="74" r="32" fill="#00e880" opacity="0.84"/>
-    <circle cx="92" cy="122" r="32" fill="#4c93ff" opacity="0.86"/>
+  <!-- prism stage -->
+  <g>
+    <circle cx="835" cy="300" r="255" fill="url(#stageGlow)"/>
+    <g fill="none" stroke="#f2ecdf">
+      <circle cx="835" cy="300" r="186" stroke-opacity="0.09"/>
+      <circle cx="835" cy="300" r="236" stroke-opacity="0.07" stroke-dasharray="1 11" stroke-width="1.6"/>
+      <path d="M600 300H1130" stroke-opacity="0.05"/>
+      <path d="M835 46V554" stroke-opacity="0.05"/>
+      <path d="M835 58v12M835 530v12M620 300h12M1038 300h12" stroke-opacity="0.32" stroke-width="1.4"/>
+    </g>
+
+    <g filter="url(#glowWide)" opacity="0.55">
+      <path d="M556 232 775 309" stroke="url(#beamRose)" stroke-width="8" stroke-linecap="round"/>
+      <path d="M556 305 775 310" stroke="url(#beamMint)" stroke-width="8" stroke-linecap="round"/>
+      <path d="M556 382 775 310" stroke="url(#beamAzure)" stroke-width="8" stroke-linecap="round"/>
+    </g>
+    <path d="M556 232 775 309" stroke="url(#beamRose)" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M556 305 775 310" stroke="url(#beamMint)" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M556 382 775 310" stroke="url(#beamAzure)" stroke-width="2.6" stroke-linecap="round"/>
+
+    <g filter="url(#glowWide)" opacity="0.5">
+      <path d="M870 285 1180 130" stroke="url(#fanRose)" stroke-width="9" stroke-linecap="round"/>
+      <path d="M870 285 1180 205" stroke="url(#fanChampagne)" stroke-width="9" stroke-linecap="round"/>
+      <path d="M870 285 1180 285" stroke="url(#fanIvory)" stroke-width="9" stroke-linecap="round"/>
+      <path d="M870 285 1180 360" stroke="url(#fanMint)" stroke-width="9" stroke-linecap="round"/>
+      <path d="M870 285 1180 435" stroke="url(#fanAzure)" stroke-width="9" stroke-linecap="round"/>
+    </g>
+    <path d="M870 285 1180 130" stroke="url(#fanRose)" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M870 285 1180 205" stroke="url(#fanChampagne)" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M870 285 1180 285" stroke="url(#fanIvory)" stroke-width="2" stroke-linecap="round"/>
+    <path d="M870 285 1180 360" stroke="url(#fanMint)" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M870 285 1180 435" stroke="url(#fanAzure)" stroke-width="2.4" stroke-linecap="round"/>
+
+    <path d="M828 148 946 438H710Z" fill="url(#prismGlass)" stroke="url(#prismEdge)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M828 174 920 414H736Z" fill="none" stroke="#f2ecdf" stroke-opacity="0.12" stroke-width="1.2"/>
+    <path d="M828 148V438" stroke="#f2ecdf" stroke-opacity="0.10"/>
+    <path d="M775 310 870 285" stroke="#fff6e2" stroke-width="4" stroke-linecap="round" opacity="0.92" filter="url(#glowSoft)"/>
+    <circle cx="775" cy="310" r="4" fill="#fff8ec" filter="url(#glowSoft)"/>
+    <circle cx="870" cy="285" r="4" fill="#ffffff" filter="url(#glowSoft)"/>
+    <path d="M828 148 848 190" stroke="#ffffff" stroke-opacity="0.42" stroke-width="1.8" stroke-linecap="round"/>
+
+    <g fill="#f2ecdf">
+      <circle cx="660" cy="140" r="1.8" fill="#ff9db0" opacity="0.7"/>
+      <circle cx="625" cy="430" r="1.5" fill="#9ff0d0" opacity="0.55"/>
+      <circle cx="1010" cy="106" r="1.7" fill="#e8c37a" opacity="0.7"/>
+      <circle cx="1078" cy="498" r="1.5" fill="#a9c0ff" opacity="0.5"/>
+    </g>
   </g>
 
-  <g transform="translate(356 120)" fill="#f5f0e7">
-    <text x="0" y="52" font-size="28" font-family="Arial, sans-serif" opacity="0.72" letter-spacing="6">TRI-COLOR CIPHER WORKBENCH</text>
-    <text x="0" y="152" font-size="92" font-weight="700" font-family="Georgia, serif">PrismSeal</text>
-    <text x="0" y="232" font-size="34" font-family="Arial, sans-serif" opacity="0.82">Order-free tri-color encryption for single, batch, and exportable HTML flows.</text>
-    <text x="0" y="316" font-size="24" font-family="Arial, sans-serif" opacity="0.64">PBKDF2 · AES-GCM · Mixed-color export pages · GitHub Pages ready</text>
+  <!-- editorial headline -->
+  <g>
+    <path d="M90 104h30" stroke="#e8c37a" stroke-width="1.4" stroke-opacity="0.85"/>
+    <text x="134" y="110" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" letter-spacing="4.6" fill="#e8c37a">LOCAL-ONLY ENCRYPTION WORKBENCH</text>
+
+    <g font-family="'Cormorant Garamond', 'Palatino Linotype', 'Iowan Old Style', 'Songti SC', 'STSong', 'SimSun', Georgia, serif" font-size="80" font-weight="500" letter-spacing="3">
+      <text x="88" y="244" fill="#f2ecdf">三色为钥。</text>
+      <text x="88" y="338" fill="#f2ecdf">人为闸。</text>
+      <text x="88" y="432" fill="url(#spectralText)">光为证。</text>
+    </g>
+
+    <text x="90" y="506" font-family="'Inter', 'Aptos', 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif" font-size="20" fill="#c9c2b5">本地计算 · 零上传 · 零账户</text>
+    <text x="90" y="566" font-family="Consolas, 'SF Mono', Menlo, monospace" font-size="12.5" letter-spacing="5" fill="#9a9488">PRISMSEAL · V9.1.0 · PRISM ATELIER</text>
   </g>
+
+  <rect x="1" y="1" width="1198" height="628" fill="none" stroke="#f4eee2" stroke-opacity="0.06"/>
 </svg>

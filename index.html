@@ -3,817 +3,797 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PrismSeal 三原色密码工作台</title>
-  <meta
-    name="description"
-    content="PrismSeal v9.0.0：利用三组原始颜色代码构造顺序无关的颜色密钥。v3 默认以 Argon2id 与可选口令生成密文包、独立页面、批量 ZIP、分块流式加密文件并支持迁移/轮换；v4 人类气闸以离线 Prism Card 与 k-of-n 人类份额保护密文包；v5 Human Wall 2.0 支持单卡与 k-of-n 阈值密文包按份额叠加可选 WebAuthn passkey PRF 因子，并提供 v5 单份额流式文件；v6 Quorum Stream 在人类气闸中把任意文件按 k-of-n 阈值流式加密为 tri-color-file/v6 的 .pseal 容器（至少 2 位参与者、threshold 1..count、任意 k 份有效份额解锁、工作台固定 1 MiB 分块、CLI/core 支持 64 KiB–4 MiB，公开头部 ≤64 KiB 含 version/gate/shares（标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）/packetSalt/iv/表面色/fileId/chunkSize 而不含文件名/标题/MIME/创建时间，元数据 ≤16 KiB 加密，无 JSON/HTML 导出）；v7 Prism Policy 以 1–8 个阈值条款的析取（OR）保护同一份密文包明文（JSON/HTML 导出，1–16 位人类份额与逐位可选 Passkey PRF）；v8 Prism Policy Stream 复用同一参与者行与策略 JSON，把任意文件流式加密为 tri-color-file/v8 的 .pseal 容器（任一满足门槛的条款解锁，无 JSON/HTML 导出）；v6 与 v8 的 .pseal 文件均在人类气闸解密区导入并流式解密下载原文件；发布附带 core 不变量校验脚本（npm run verify:invariants，非 UI 功能）。"
-  >
-  <meta name="theme-color" content="#08121f">
-  <meta property="og:title" content="PrismSeal">
-  <meta property="og:description" content="PrismSeal v9.0.0: tri-color, order-free encryption workbench for v3 packets, streaming files, migration and rotation, plus the v4/v5/v6/v7/v8 Human Wall with offline Prism Cards, k-of-n human quorum, WebAuthn passkey PRF (per share in v5/v6/v7/v8 files and v5/v7 packets), v6 Quorum Stream k-of-n .pseal files, v7 Prism Policy packets, and v8 Prism Policy streaming .pseal files with threshold-clause OR access structures; ships with a core invariant verification harness.">
+  <title>PrismSeal · 三色为钥，光为证</title>
+  <meta name="description" content="PrismSeal v9.1.0：在浏览器本地，用三种颜色、可选口令、离线 Prism Card 与 Passkey 封存你的秘密。零上传，零账户。">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#05060a">
+  <meta property="og:title" content="PrismSeal · 三色为钥，光为证">
+  <meta property="og:description" content="浏览器本地的三色加密工作台。零上传，零账户。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sultansah.github.io/Three-Color-Encryption/">
   <meta property="og:image" content="./assets/social-preview.svg">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="PrismSeal">
-  <meta name="twitter:description" content="PrismSeal v9.0.0: tri-color, order-free v3 encryption workbench with streaming .pseal files and rotation, plus v4/v5/v6/v7/v8 Human Wall Prism Cards, k-of-n quorum, WebAuthn passkey PRF, v6 Quorum Stream .pseal files, v7 Prism Policy packets, and v8 Prism Policy streaming .pseal files with threshold-clause OR access structures.">
+  <meta name="twitter:title" content="PrismSeal · 三色为钥，光为证">
+  <meta name="twitter:description" content="浏览器本地的三色加密工作台。零上传，零账户。">
   <meta name="twitter:image" content="./assets/social-preview.svg">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <a class="skip-link" href="#workbench">跳到工作台</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top" aria-label="PrismSeal 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
+            <path d="M16 4.4 27.6 25H4.4Z" stroke="rgba(242,236,223,.82)" stroke-width="1.1" stroke-linejoin="round"/>
+            <path d="M10.6 21.4 21.2 12.6" stroke="rgba(232,195,122,.9)" stroke-width="1" stroke-linecap="round"/>
+            <circle cx="16" cy="4.4" r="2.1" fill="#ff4d6d"/>
+            <circle cx="27.6" cy="25" r="2.1" fill="#3ee6a8"/>
+            <circle cx="4.4" cy="25" r="2.1" fill="#5b8cff"/>
+          </svg>
+        </span>
+        <span class="brand-name">PRISMSEAL</span>
+        <span class="version-chip">v9.1.0</span>
+      </a>
+      <nav class="topnav" aria-label="页面导航">
+        <a href="#how-to">使用方法</a>
+        <a href="#workbench">工作台</a>
+        <a href="#boundary">安全边界</a>
+      </nav>
+      <a class="topbar-github" href="https://github.com/SultanSah/Three-Color-Encryption" target="_blank" rel="noopener noreferrer">
+        GitHub <span aria-hidden="true">↗</span>
+      </a>
+    </div>
+  </header>
+
   <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <span class="dot dot-red"></span>
-          <span class="dot dot-green"></span>
-          <span class="dot dot-blue"></span>
+    <main>
+      <section class="hero" id="top">
+        <div class="hero-copy">
+          <p class="eyebrow hero-eyebrow">LOCAL-ONLY ENCRYPTION WORKBENCH</p>
+          <h1 class="hero-title">
+            <span class="hero-line">三色为钥。</span>
+            <span class="hero-line">人为闸。</span>
+            <span class="hero-line hero-line-accent">光为证。</span>
+          </h1>
+          <p class="hero-sub">在浏览器本地，用三种颜色封存你的秘密。离线 Prism Card、Passkey 与 k-of-n 阈值按需叠加，明文始终不离开这台设备。</p>
+          <div class="hero-actions">
+            <a class="hero-cta hero-cta-primary" href="#workbench">开始使用 <span aria-hidden="true">→</span></a>
+            <a class="hero-cta hero-cta-ghost" href="#how-to">了解使用方法</a>
+          </div>
+          <ul class="trust-chips" aria-label="核心特性">
+            <li><i class="chip-dot chip-rose" aria-hidden="true"></i>本地计算</li>
+            <li><i class="chip-dot chip-mint" aria-hidden="true"></i>零上传</li>
+            <li><i class="chip-dot chip-azure" aria-hidden="true"></i>零账户</li>
+          </ul>
         </div>
-        <div>
-          <p class="brand-name">PrismSeal</p>
-          <p class="brand-subtitle">Tri-Color Cipher Workbench</p>
-        </div>
-      </div>
-      <div class="topbar-note">
-        <span>v9.0.0 · v3 Suite + v4/v5/v6/v7/v8 Human Wall</span>
-        <span>v6 Quorum Stream · v7 Policy Packets · v8 Policy Stream</span>
-        <span>Prism Card · Passkey PRF</span>
-        <span>Argon2id + PBKDF2 · Invariant Harness</span>
-      </div>
-    </header>
 
-    <section class="hero">
-      <article class="panel hero-copy">
-        <p class="eyebrow">Brand System / 三原色密码架构</p>
-        <h1>把三组原始颜色代码，升级成可发布的视觉密钥系统</h1>
-        <p class="hero-text">
-          PrismSeal 把三个颜色值先标准化、去顺序化，再压成三进制骨架，默认经 Argon2id（19 MiB · 2 次迭代）
-          派生为 AES-GCM 256 位密钥，并可叠加一道可选口令作为第四因子。v3 继续承担普通单条、批量、
-          1 MiB 分块流式文件与迁移/轮换；v4 人类气闸在密文包之上再绑定一张离线 Prism Card 与多份人类份额
-          （单卡 1-of-1 或 k-of-n 阈值）；v5 Human Wall 2.0 在单卡与 k-of-n 阈值中均可按份额叠加可选的 WebAuthn passkey PRF
-          用户验证因子，并提供 v5 单份额流式文件。PBKDF2-SHA256（600,000 次迭代）仅作显式的兼容回退。
-          v7 Prism Policy 把访问结构扩展为 1–8 个阈值条款的析取（OR）：每个条款独立把同一份随机内容密钥做
-          Shamir 拆分，任一满足门槛的条款即可解锁；每位人类份额仍绑定自己的三色、可选口令、Prism Card 与可选
-          WebAuthn passkey PRF。单一 k-of-n 只是「一个条款」的特例，多条款可表达替代路径与角色组合
-          （例如 2-of-3 board OR Alice+Dave chair-legal）；上限 16 位人类、64 个成员槽位，v7 负责密文包
-          （JSON 与独立 HTML 导出）。v8 Prism Policy Stream 复用同一套参与者行与策略 JSON，把任意文件流式加密为
-          <code>tri-color-file/v8</code> 的 <code>.pseal</code> 容器：公开头部 JSON ≤64 KiB 且不含文件名或标题，
-          文件名/标题/MIME 与内容一起保存在 ≤16 KiB 的加密元数据记录中，1 MiB 分块、上限 16 GiB / 16,384 块，
-          任一满足门槛的条款即可解锁。<strong>v6 Quorum Stream</strong>（<code>tri-color-file/v6</code>，魔数
-          <code>PRISMSEALFILEv6\n</code>）复用同一组参与者行与阈值 k（至少 2 位完整参与者、threshold 1..count），
-          把任意文件流式加密为按 k-of-n 阈值解锁的 <code>.pseal</code> 容器：公开头部 ≤64 KiB，包含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize，不含文件名、标题、MIME 或创建时间；元数据 ≤16 KiB 加密，1 MiB 分块，任意 k 份有效份额即可解锁。
-          v6 与 v8 文件仅在「人类气闸」解密区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件，
-          没有 JSON/HTML 导出，也不在文件面板、批量、迁移/轮换或 rotate-file 中支持。v9.0.0 同时附带 core 不变量
-          校验脚本（<code>npm run verify:invariants</code>，非 UI 功能）。
-        </p>
-        <div class="flow-grid">
-          <div class="flow-card">
-            <strong>无序规范化</strong>
-            <span>三个颜色只看集合，不看输入顺序。</span>
-          </div>
-          <div class="flow-card">
-            <strong>三进制骨架</strong>
-            <span>每个颜色转成 16 位 ternary，共 48 位骨架。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v3 标准加密</strong>
-            <span>默认 Argon2id + 可选口令；PBKDF2-SHA256 作为诚实回退。</span>
-          </div>
-          <div class="flow-card">
-            <strong>迁移、轮换与流式文件</strong>
-            <span>v1/v2 升级 v3、三色与口令轮换、1 MiB 分块 .pseal 文件。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v4 人类气闸 · Prism Card</strong>
-            <span>离线 Prism Card 作为额外的人类持有因子；卡片代码只在本机内存中处理。</span>
-          </div>
-          <div class="flow-card">
-            <strong>k-of-n 人类阈值</strong>
-            <span>2–16 位参与者，任意 k 份人类份额（三色 + 可选口令 + 卡片，v5/v6/v7/v8 可逐位叠加 Passkey PRF）齐备才能解除气闸。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v5 Passkey PRF</strong>
-            <span>WebAuthn 用户验证释放 32 字节 PRF，与 Prism Card、三色、口令共同绑定；凭据与来源域名绑定。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v5 流式文件</strong>
-            <span>PRISMSEALFILEv5 单份额分块容器：Prism Card 必选、Passkey PRF 可选，v3 仍为默认。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v7 Prism Policy · 棱镜条款</strong>
-            <span>1–8 个阈值条款的 OR（任一满足门槛的条款解锁）：单一 k-of-n 只是单条款特例，多条款表达替代路径与角色组合；密文包（JSON/HTML 导出），最多 16 位人类、64 个成员槽位。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v8 Prism Policy Stream · 策略流文件</strong>
-            <span>tri-color-file/v8 .pseal：同一策略与参与者行流式加密任意文件，1 MiB 分块、任一满足门槛条款解锁；公开头部 ≤64 KiB 不含文件名/标题，元数据 ≤16 KiB 加密；无 JSON/HTML 导出。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v6 Quorum Stream · 阈值流文件</strong>
-            <span>tri-color-file/v6 .pseal：同一参与者行与阈值 k 流式加密任意文件，至少 2 位参与者、任意 k 份有效份额解锁；公开头部 ≤64 KiB 不含文件名/标题/MIME，元数据 ≤16 KiB 加密；无 JSON/HTML 导出。</span>
-          </div>
-          <div class="flow-card">
-            <strong>v9 核心不变量校验</strong>
-            <span>发布附带 <code>npm run verify:invariants</code> 校验脚本，核对 core v6–v8 的策略/阈值真值表、结构守卫、魔数隔离与篡改边界（非工作台 UI 功能）。</span>
-          </div>
-        </div>
-      </article>
+        <div class="hero-visual">
+          <div class="prism-stage" aria-hidden="true">
+            <svg class="prism-art" viewBox="0 0 640 520" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
+              <defs>
+                <linearGradient id="beamRose" x1="28" y1="148" x2="262" y2="276" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#ff4d6d" stop-opacity="0"/>
+                  <stop offset="0.55" stop-color="#ff4d6d" stop-opacity="0.55"/>
+                  <stop offset="1" stop-color="#ffc2cd" stop-opacity="0.95"/>
+                </linearGradient>
+                <linearGradient id="beamMint" x1="28" y1="256" x2="262" y2="276" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#3ee6a8" stop-opacity="0"/>
+                  <stop offset="0.55" stop-color="#3ee6a8" stop-opacity="0.5"/>
+                  <stop offset="1" stop-color="#c9ffec" stop-opacity="0.95"/>
+                </linearGradient>
+                <linearGradient id="beamAzure" x1="28" y1="366" x2="262" y2="276" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#5b8cff" stop-opacity="0"/>
+                  <stop offset="0.55" stop-color="#5b8cff" stop-opacity="0.5"/>
+                  <stop offset="1" stop-color="#d3ddff" stop-opacity="0.95"/>
+                </linearGradient>
+                <linearGradient id="innerLight" x1="262" y1="276" x2="377" y2="230" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#fff6e2" stop-opacity="0.95"/>
+                  <stop offset="1" stop-color="#ffffff" stop-opacity="0.72"/>
+                </linearGradient>
+                <linearGradient id="prismGlass" x1="330" y1="128" x2="330" y2="372" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#f2ecdf" stop-opacity="0.20"/>
+                  <stop offset="0.55" stop-color="#f2ecdf" stop-opacity="0.055"/>
+                  <stop offset="1" stop-color="#f2ecdf" stop-opacity="0.02"/>
+                </linearGradient>
+                <linearGradient id="prismEdge" x1="218" y1="372" x2="442" y2="128" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#e8c37a" stop-opacity="0.78"/>
+                  <stop offset="0.5" stop-color="#f2ecdf" stop-opacity="0.55"/>
+                  <stop offset="1" stop-color="#f2ecdf" stop-opacity="0.88"/>
+                </linearGradient>
+                <linearGradient id="fanRose" x1="378" y1="230" x2="630" y2="112" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#ffd3db" stop-opacity="0.95"/>
+                  <stop offset="0.32" stop-color="#ff4d6d" stop-opacity="0.85"/>
+                  <stop offset="1" stop-color="#ff4d6d" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="fanChampagne" x1="378" y1="230" x2="630" y2="172" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#fff3d6" stop-opacity="0.95"/>
+                  <stop offset="0.32" stop-color="#e8c37a" stop-opacity="0.85"/>
+                  <stop offset="1" stop-color="#e8c37a" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="fanIvory" x1="378" y1="230" x2="630" y2="230" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+                  <stop offset="0.28" stop-color="#f2ecdf" stop-opacity="0.6"/>
+                  <stop offset="1" stop-color="#f2ecdf" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="fanMint" x1="378" y1="230" x2="630" y2="288" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#d9ffef" stop-opacity="0.95"/>
+                  <stop offset="0.32" stop-color="#3ee6a8" stop-opacity="0.85"/>
+                  <stop offset="1" stop-color="#3ee6a8" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="fanAzure" x1="378" y1="230" x2="630" y2="344" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#dde6ff" stop-opacity="0.95"/>
+                  <stop offset="0.32" stop-color="#5b8cff" stop-opacity="0.85"/>
+                  <stop offset="1" stop-color="#5b8cff" stop-opacity="0"/>
+                </linearGradient>
+                <radialGradient id="stageGlow" cx="0.52" cy="0.46" r="0.5">
+                  <stop offset="0" stop-color="#f2ecdf" stop-opacity="0.10"/>
+                  <stop offset="0.55" stop-color="#5b8cff" stop-opacity="0.045"/>
+                  <stop offset="1" stop-color="#05060a" stop-opacity="0"/>
+                </radialGradient>
+                <filter id="softGlow" x="-60%" y="-60%" width="220%" height="220%">
+                  <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                  <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="wideGlow" x="-60%" y="-60%" width="220%" height="220%">
+                  <feGaussianBlur stdDeviation="11"/>
+                </filter>
+              </defs>
 
-      <article class="panel preview-panel" id="previewPanel">
-        <div class="preview-head">
-          <p class="eyebrow">Mixed Cipher Surface</p>
-          <span class="preview-badge" id="previewModeBadge">Single Packet</span>
-        </div>
-        <h2 id="previewTitle">综合色密文界面</h2>
-        <p id="previewSummary">
-          外部只会看到综合色表现层，而不会看到你的三把原始颜色钥匙。
-        </p>
-        <div class="preview-orb" aria-hidden="true"></div>
-        <div class="preview-stats">
-          <div class="stat-card">
-            <span class="stat-label">综合色</span>
-            <strong id="mixLabel">#555555</strong>
-          </div>
-          <div class="stat-card">
-            <span class="stat-label">规范顺序</span>
-            <strong id="canonicalLabel">#0000FF · #00FF00 · #FF0000</strong>
-          </div>
-          <div class="stat-card">
-            <span class="stat-label">三进制骨架</span>
-            <strong id="triShortLabel">000000000000...</strong>
-          </div>
-        </div>
-      </article>
-    </section>
+              <circle cx="330" cy="256" r="252" fill="url(#stageGlow)"/>
 
-    <section class="workspace">
-      <aside class="panel key-panel">
-        <div class="panel-header">
+              <g class="prism-rings" stroke="#f2ecdf" fill="none">
+                <circle cx="330" cy="256" r="212" stroke-opacity="0.085"/>
+                <circle cx="330" cy="256" r="258" stroke-opacity="0.06" stroke-dasharray="1 11" stroke-width="1.4"/>
+                <path d="M64 256H596" stroke-opacity="0.055"/>
+                <path d="M330 18V494" stroke-opacity="0.05"/>
+                <g stroke-opacity="0.3" stroke-width="1.2">
+                  <path d="M330 27v12"/><path d="M330 473v12"/><path d="M101 256h12"/><path d="M547 256h12"/>
+                </g>
+              </g>
+
+              <g class="prism-beams">
+                <g filter="url(#wideGlow)" opacity="0.55">
+                  <path class="beam-line" d="M28 148 262 276" stroke="url(#beamRose)" stroke-width="7" stroke-linecap="round"/>
+                  <path class="beam-line" d="M28 256 262 276" stroke="url(#beamMint)" stroke-width="7" stroke-linecap="round"/>
+                  <path class="beam-line" d="M28 366 262 276" stroke="url(#beamAzure)" stroke-width="7" stroke-linecap="round"/>
+                </g>
+                <path class="beam-line" d="M28 148 262 276" stroke="url(#beamRose)" stroke-width="2.2" stroke-linecap="round"/>
+                <path class="beam-line" d="M28 256 262 276" stroke="url(#beamMint)" stroke-width="2.2" stroke-linecap="round"/>
+                <path class="beam-line" d="M28 366 262 276" stroke="url(#beamAzure)" stroke-width="2.2" stroke-linecap="round"/>
+              </g>
+
+              <g class="prism-body">
+                <path d="M330 128 442 372H218Z" fill="url(#prismGlass)" stroke="url(#prismEdge)" stroke-width="1.5" stroke-linejoin="round"/>
+                <path d="M330 149 420 352H240Z" stroke="#f2ecdf" stroke-opacity="0.12" stroke-width="1"/>
+                <path d="M330 128V372" stroke="#f2ecdf" stroke-opacity="0.10"/>
+                <path d="M262 276 377 230" stroke="url(#innerLight)" stroke-width="3.2" stroke-linecap="round" opacity="0.9" filter="url(#softGlow)"/>
+                <circle cx="262" cy="276" r="3.2" fill="#fff8ec" filter="url(#softGlow)"/>
+                <circle cx="377" cy="230" r="3.2" fill="#ffffff" filter="url(#softGlow)"/>
+                <path d="M330 128 347 166" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1.4" stroke-linecap="round"/>
+              </g>
+
+              <g class="prism-fan">
+                <g filter="url(#wideGlow)" opacity="0.5">
+                  <path d="M378 230 630 112" stroke="url(#fanRose)" stroke-width="8" stroke-linecap="round"/>
+                  <path d="M378 230 630 172" stroke="url(#fanChampagne)" stroke-width="8" stroke-linecap="round"/>
+                  <path d="M378 230 630 230" stroke="url(#fanIvory)" stroke-width="8" stroke-linecap="round"/>
+                  <path d="M378 230 630 288" stroke="url(#fanMint)" stroke-width="8" stroke-linecap="round"/>
+                  <path d="M378 230 630 344" stroke="url(#fanAzure)" stroke-width="8" stroke-linecap="round"/>
+                </g>
+                <path class="fan-ray" d="M378 230 630 112" stroke="url(#fanRose)" stroke-width="2.1" stroke-linecap="round"/>
+                <path class="fan-ray" d="M378 230 630 172" stroke="url(#fanChampagne)" stroke-width="2.1" stroke-linecap="round"/>
+                <path class="fan-ray" d="M378 230 630 230" stroke="url(#fanIvory)" stroke-width="1.8" stroke-linecap="round"/>
+                <path class="fan-ray" d="M378 230 630 288" stroke="url(#fanMint)" stroke-width="2.1" stroke-linecap="round"/>
+                <path class="fan-ray" d="M378 230 630 344" stroke="url(#fanAzure)" stroke-width="2.1" stroke-linecap="round"/>
+              </g>
+
+              <g class="prism-motes">
+                <circle cx="130" cy="104" r="1.6" fill="#ff9db0" opacity="0.7"/>
+                <circle cx="92" cy="330" r="1.3" fill="#9ff0d0" opacity="0.6"/>
+                <circle cx="520" cy="92" r="1.5" fill="#e8c37a" opacity="0.7"/>
+                <circle cx="566" cy="390" r="1.4" fill="#a9c0ff" opacity="0.55"/>
+                <circle cx="468" cy="428" r="1.2" fill="#f2ecdf" opacity="0.45"/>
+              </g>
+            </svg>
+          </div>
+
+          <article class="panel preview-panel" id="previewPanel" aria-label="实时密钥预览">
+            <div class="preview-head">
+              <span class="preview-kicker">LIVE PREVIEW</span>
+              <span class="preview-badge" id="previewModeBadge">V3 · 单条</span>
+            </div>
+            <h2 id="previewTitle">PrismSeal 单条密文</h2>
+            <p id="previewSummary">三色为钥，口令可选；Argon2id 在本机完成加封。</p>
+            <div class="preview-stats">
+              <div class="stat-card stat-card-mix">
+                <span class="stat-label">综合色</span>
+                <span class="stat-value"><i class="mix-chip" aria-hidden="true"></i><strong id="mixLabel">#555555</strong></span>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">规范三色</span>
+                <strong id="canonicalLabel">#0000FF · #00FF00 · #FF0000</strong>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">三进制骨架</span>
+                <strong id="triShortLabel">000000000000...</strong>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section howto" id="how-to">
+        <header class="section-head">
+          <p class="eyebrow">HOW IT WORKS</p>
+          <h2 class="section-title">三步，封存你的秘密。</h2>
+        </header>
+        <div class="steps-grid">
+          <article class="step-card step-card-1">
+            <span class="step-num" aria-hidden="true">01</span>
+            <h3>设钥</h3>
+            <p>选定三种颜色；口令与 KDF 可选。</p>
+          </article>
+          <article class="step-card step-card-2">
+            <span class="step-num" aria-hidden="true">02</span>
+            <h3>加封</h3>
+            <p>选择普通密文、文件，或人类气闸 / Prism Policy。</p>
+          </article>
+          <article class="step-card step-card-3">
+            <span class="step-num" aria-hidden="true">03</span>
+            <h3>共享</h3>
+            <p>只发送密文；凭原三色与对应因子恢复。</p>
+          </article>
+        </div>
+        <p class="howto-footnote">全部计算在浏览器内完成。</p>
+      </section>
+
+      <section class="section workbench-section" id="workbench">
+        <header class="section-head section-head-inline">
           <div>
-            <p class="eyebrow">Shared Key</p>
-            <h2>共享三色密钥</h2>
+            <p class="eyebrow">THE ATELIER</p>
+            <h2 class="section-title">工作台</h2>
           </div>
-        </div>
-        <p class="panel-copy">
-          当前颜色组与可选口令作用于单条、批量、文件、解密和迁移/轮换。v3 默认使用 Argon2id
-          （19 MiB 内存、2 次迭代、并行度 1）派生 AES-GCM 256 位密钥；口令是可选第四因子，留空则只依赖三色。
-          v4 人类气闸把当前三色、可选口令、KDF 与一张离线 Prism Card 共同绑定；阈值加密中每位参与者使用自己的
-          三色、口令与卡片代码。v5 人类气闸 2.0 在单卡与 k-of-n 阈值份额之上再叠加可选的 WebAuthn passkey PRF
-          因子（单条与文件面板可在单卡上勾选；阈值加密可逐位参与者勾选，生成时各自注册新的 passkey），普通单条、批量、文件与迁移/轮换仍默认使用 v3。
-          v7 Prism Policy 把同一套人类份额组织为 1–8 个阈值条款的析取（OR）：每个条款独立把同一份随机内容密钥拆分为
-          成员子份额，任一满足门槛的条款即可解锁；每位人类仍使用自己的三色、可选口令、Prism Card 代码与可选 Passkey PRF。
-          单一 k-of-n 只是一个条款；多个条款可表达替代路径与角色组合（例如 2-of-3 board OR Alice+Dave chair-legal）。
-          v7 负责 Prism Policy 密文包（JSON / 独立 HTML 导出，保持原样）；v8 Prism Policy Stream 复用同一参与者行与策略 JSON，
-          把所选任意文件流式加密为 <code>tri-color-file/v8</code> 的 <code>.pseal</code> 容器（公开头部 JSON ≤64 KiB 且不含
-          文件名/标题，元数据 ≤16 KiB 加密，1 MiB 分块，上限 16 GiB / 16,384 块，任一满足门槛的条款解锁，无 JSON/HTML 导出）。
-          v6 Quorum Stream（<code>tri-color-file/v6</code>，魔数 <code>PRISMSEALFILEv6</code>）复用同一参与者行与阈值 k（至少 2 位完整参与者、threshold 1..count），
-          把所选任意文件流式加密为按 k-of-n 阈值解锁的 <code>.pseal</code> 容器：公开头部 ≤64 KiB 不含文件名、标题或 MIME，元数据 ≤16 KiB 加密，1 MiB 分块，任意 k 份有效份额解锁，无 JSON/HTML 导出。
-          v6 与 v8 文件均在「人类气闸」解密区导入 <code>.pseal</code> 解密，不在文件面板、批量、迁移/轮换中支持；v9.0.0 同时附带 core 不变量校验脚本（<code>npm run verify:invariants</code>）。
-          Argon2id 不可用或需要兼容时，可显式回退到 PBKDF2-SHA256 600,000 次迭代——它更通用，但抗 GPU
-          暴力破解能力弱于 Argon2id。解密时颜色集合一致即可（顺序无关）；v1/v2 旧包仍可解密，并可在「迁移 / 轮换」中升级为 v3。
-        </p>
+          <p class="section-note">所有计算在本机浏览器内完成。</p>
+        </header>
 
-        <div class="field">
-          <label for="keyHexA">原始色 A</label>
-          <div class="color-row">
-            <input id="keyColorA" type="color" value="#FF0033">
-            <input id="keyHexA" type="text" value="#FF0033" spellcheck="false" placeholder="#RRGGBB">
-          </div>
-        </div>
-        <div class="field">
-          <label for="keyHexB">原始色 B</label>
-          <div class="color-row">
-            <input id="keyColorB" type="color" value="#00C853">
-            <input id="keyHexB" type="text" value="#00C853" spellcheck="false" placeholder="#RRGGBB">
-          </div>
-        </div>
-        <div class="field">
-          <label for="keyHexC">原始色 C</label>
-          <div class="color-row">
-            <input id="keyColorC" type="color" value="#2979FF">
-            <input id="keyHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB">
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="keyPassphrase">共享口令（可选）</label>
-          <input id="keyPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="留空 = 仅依赖三色密钥">
-          <p class="field-note">
-            新写入的 v3 密文与文件会把它作为额外因子；解密带口令的 v3 数据时必须填写一致；解密 v1/v2 旧包时忽略。
-          </p>
-        </div>
-
-        <div class="field">
-          <label for="keyKdf">v3 密钥派生函数（KDF）</label>
-          <select id="keyKdf" autocomplete="off">
-            <option value="argon2id" selected>Argon2id（默认 · 推荐）</option>
-            <option value="pbkdf2-sha256">PBKDF2-SHA256（兼容回退 · 600,000 次）</option>
-          </select>
-          <p class="field-note">
-            只影响新写入的 v3 密文、文件与轮换后的 v3 输出；解密旧数据按密文自身记录的 KDF，无需手动匹配。
-          </p>
-        </div>
-
-        <div class="button-row compact">
-          <button type="button" class="ghost-button" id="presetClassic">经典 RGB</button>
-          <button type="button" class="ghost-button" id="presetCinema">电影感</button>
-          <button type="button" class="ghost-button" id="presetRandom">随机三色</button>
-        </div>
-
-        <div class="swatch-grid">
-          <article class="swatch-card">
-            <div class="swatch" id="mixSwatch"></div>
-            <span>综合色</span>
-            <strong id="mixSwatchLabel">#555555</strong>
-          </article>
-          <article class="swatch-card">
-            <div class="swatch" id="lightSwatch"></div>
-            <span>亮调扩展</span>
-            <strong id="lightSwatchLabel">#848484</strong>
-          </article>
-          <article class="swatch-card">
-            <div class="swatch" id="darkSwatch"></div>
-            <span>暗调扩展</span>
-            <strong id="darkSwatchLabel">#222222</strong>
-          </article>
-        </div>
-
-        <div class="mono-box" id="triView">三进制骨架：尚未生成</div>
-        <div class="status-box" id="globalStatus" aria-live="polite">
-          等待输入。系统会把三组颜色做无序规范化，再生成三进制骨架和综合色预览。
-        </div>
-      </aside>
-
-      <section class="panel console-panel">
-        <div class="panel-header panel-header-stack">
-          <div>
-            <p class="eyebrow">Console</p>
-            <h2>发布版控制台</h2>
-            <p class="panel-copy">
-              单条、批量、解密、文件、迁移/轮换与人类气闸六种工作流共用同一套三色密钥、可选共享口令与 KDF 选择。
-               v3 输出支持 JSON、独立 HTML 页面、批量 ZIP 与分块流式 .pseal 文件；v4 人类气闸支持单卡与 k-of-n 阈值密文包
-              及带份额输入行的独立 HTML 页面；v5 Human Wall 2.0 支持单卡（可叠加 WebAuthn passkey PRF）与 k-of-n 阈值密文包（每位参与者可选 Passkey PRF），
-              并支持 v5 单份额流式 .pseal 文件与独立页面（导出页面无法直接调用 WebAuthn，PRF 输出需在匹配来源手动提供）。
-              v7 Prism Policy 支持 1–8 个阈值条款的析取（OR）：任一满足门槛的条款即可解锁同一份明文，单一 k-of-n 只是单条款特例；
-              每位成员人类份额仍绑定三色、可选口令、Prism Card 与可选 Passkey PRF，输出 v7 密文包与按人类逐行渲染的独立 HTML 页面。
-              v8 Prism Policy Stream 复用同一策略 JSON 与参与者行，把任意文件流式加密为 <code>tri-color-file/v8</code> 的
-              <code>.pseal</code> 容器：公开头部 JSON ≤64 KiB 且不含文件名/标题，元数据 ≤16 KiB 加密，1 MiB 分块，上限 16 GiB / 16,384 块，
-              任一满足门槛的条款即可解锁；v8 文件没有 JSON/HTML 导出，只在「人类气闸」解密区导入 .pseal 流式解密并下载原文件。
-              v6 Quorum Stream 在 k-of-n 区复用同一组参与者行与阈值 k，把任意文件流式加密为 <code>tri-color-file/v6</code> 的 <code>.pseal</code> 容器：
-              公开头部 ≤64 KiB 不含文件名/标题/MIME，元数据 ≤16 KiB 加密，1 MiB 分块，任意 k 份有效份额解锁，无 JSON/HTML 导出；v6 与 v8 文件同样在「人类气闸」解密区导入 .pseal 流式解密。
-              v7 仍只负责密文包；v4/v5/v7/v8 不支持批量与迁移/轮换（v6/v8 亦不支持文件面板解密与 rotate-file）。
-              v1/v2 旧包仍可解密并升级为 v3。
-            </p>
-          </div>
-          <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
-            <button type="button" class="mode-tab is-active" data-mode="single">单条加密</button>
-            <button type="button" class="mode-tab" data-mode="batch">批量处理</button>
-            <button type="button" class="mode-tab" data-mode="decrypt">解密验证</button>
-            <button type="button" class="mode-tab" data-mode="file">文件加解密</button>
-            <button type="button" class="mode-tab" data-mode="rotate">迁移 / 轮换</button>
-            <button type="button" class="mode-tab" data-mode="human">人类气闸</button>
-          </div>
-        </div>
-
-        <section class="mode-panel is-active" data-panel="single">
-          <div class="content-grid">
-            <div>
-              <div class="field">
-                <label for="singleTitle">页面标题</label>
-                <input id="singleTitle" type="text" value="PrismSeal 单条密文" placeholder="例如：项目代号 / 合同摘要 / 私密说明">
-              </div>
-              <div class="field">
-                <label for="singlePlain">待加密内容</label>
-                <textarea id="singlePlain" placeholder="输入你想封装进混色页面里的明文内容。"></textarea>
-              </div>
-              <label class="check-row" for="singleHumanGate">
-                <input id="singleHumanGate" type="checkbox">
-                <span>人类气闸（v4 Prism Card / v5 Passkey PRF；需已载入 Prism Card）</span>
-              </label>
-              <p class="field-note single-human-note">
-                不勾选时默认输出 v3 密文包。勾选后使用当前三色、共享口令、KDF 与「人类气闸」中已载入的离线 Prism Card
-                生成 1-of-1 v4 密文包；未载入卡片会直接报错。勾选下方 Passkey PRF 后改为生成 v5 密文包。
-              </p>
-              <div class="passkey-gate-fields hidden" id="singlePasskeyFields">
-                <label class="check-row" for="singlePasskeyGate">
-                  <input id="singlePasskeyGate" type="checkbox" disabled>
-                  <span>v5 Passkey PRF 用户验证（WebAuthn PRF；需同时持有 Prism Card 与验证器）</span>
-                </label>
-                <p class="field-note passkey-note">
-                  勾选后输出 v5 密文包（gate schema <code>prism-seal-human-gate/v2</code>）：除当前三色、共享口令与
-                  Prism Card 外，还绑定一道 WebAuthn passkey PRF 因子。点击生成时会调用浏览器 WebAuthn（create + get），
-                  由验证器完成用户验证后释放 32 字节 PRF。该 passkey 与当前来源域名绑定（RP ID = 页面域名，例如
-                  <code>localhost</code>）：换域名、换浏览器或换验证器都无法复现，需使用同一来源与同一 passkey。
-                </p>
-              </div>
-              <div class="button-row">
-                <button type="button" class="primary-button" id="singleEncryptBtn">生成 v3 密文包</button>
-                <button type="button" class="secondary-button" id="singleDownloadPageBtn">导出独立页面</button>
-              </div>
-              <div class="button-row single hidden" id="singlePasskeyActions">
-                <button type="button" class="secondary-button" id="v5PasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
-              </div>
-              <div class="button-row compact">
-                <button type="button" class="ghost-button" id="singleCopyPacketBtn">复制密文包</button>
-                <button type="button" class="ghost-button" id="singleCopyTriBtn">复制三进制骨架</button>
-              </div>
-            </div>
-            <div>
-              <div class="field">
-                <label for="singlePacketOutput">单条密文包 JSON</label>
-                <textarea id="singlePacketOutput" readonly placeholder="生成后会在这里输出单条 v3、v4 或 v5 密文包。"></textarea>
-              </div>
-              <div class="status-box" id="singleStatus" aria-live="polite">
-                尚未生成单条密文包。默认使用 v3 + Argon2id；共享口令留空时仅依赖三色密钥。勾选 v4 人类气闸后需要已载入的 Prism Card。
-                勾选 v5 Passkey PRF 后会通过 WebAuthn 创建并从验证器取得 32 字节 PRF；下载的 Passkey JSON 包含 PRF 秘密，仅供离线 CLI 互操作。
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="mode-panel" data-panel="batch">
-          <div class="content-grid">
-            <div>
-              <div class="field">
-                <label for="batchTitlePrefix">批量标题前缀</label>
-                <input id="batchTitlePrefix" type="text" value="PrismSeal 批量项" placeholder="未单独指定标题时会自动编号">
-              </div>
-              <div class="field">
-                <label for="batchLines">批量输入</label>
-                <textarea
-                  id="batchLines"
-                  placeholder="一行一条。支持两种格式：&#10;1) 标题 | 内容&#10;2) 只有内容（标题自动编号）"
-                ></textarea>
-              </div>
-              <div class="batch-hint">
-                批量模式约定：每一行代表一个待加密项。若使用 <code>标题 | 内容</code> 形式，会优先采用左侧标题。
-                v3 单容器最多 20 项，共用同一 KDF 参数、口令模式与三色密钥。批量始终输出 v3；v4/v5/v7 人类气闸密文包不能放入批量容器。
-              </div>
-              <div class="button-row">
-                <button type="button" class="primary-button" id="batchEncryptBtn">批量生成 v3 密文包</button>
-                <button type="button" class="secondary-button" id="batchDownloadJsonBtn">下载批量 JSON</button>
-              </div>
-              <div class="button-row compact">
-                <button type="button" class="ghost-button" id="batchDownloadPagesBtn">批量导出页面</button>
-                <button type="button" class="ghost-button" id="batchDownloadZipBtn">下载 ZIP 包</button>
-                <button type="button" class="ghost-button" id="batchCopyPacketBtn">复制批量结果</button>
-              </div>
-            </div>
-            <div>
-              <div class="summary-grid">
-                <article class="summary-card">
-                  <span>批量项目数</span>
-                  <strong id="batchCountLabel">0</strong>
-                </article>
-                <article class="summary-card">
-                  <span>输出容器</span>
-                  <strong id="batchVersionLabel">tri-color-cipher-batch/v3</strong>
-                </article>
-                <article class="summary-card">
-                  <span>批次指纹</span>
-                  <strong id="batchFingerprintLabel">-</strong>
-                </article>
-              </div>
-              <div class="field">
-                <label for="batchPacketOutput">批量输出 JSON</label>
-                <textarea id="batchPacketOutput" readonly placeholder="批量生成后会在这里输出批量密文结构。"></textarea>
-              </div>
-              <div class="status-box" id="batchStatus" aria-live="polite">
-                尚未执行批量处理。批内每个 v3 密文与容器 MAC 都会绑定当前三色、口令模式与 KDF。
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="mode-panel" data-panel="decrypt">
-          <div class="content-grid">
-            <div>
-              <div class="field">
-                <label for="decryptInput">待解密数据</label>
-                <textarea
-                  id="decryptInput"
-                  placeholder="支持 v1/v2/v3 单条密文包、批量容器、v4/v5 单卡密文包（需在「人类气闸」中载入对应 Prism Card），或导出 HTML 源码。带口令的 v3/v4/v5 数据请填写左侧共享口令；v5 Passkey 单卡密文包请点击「使用 Passkey 验证并解密」；v4/v5 多人类阈值包与 v7 Prism Policy 密文包会自动转交「人类气闸」的阈值解密区（v7 按人类行填写，任一满足门槛的条款即可解锁）。v6 Quorum Stream 与 v8 Prism Policy 流式文件是二进制 .pseal 容器，不在此面板处理；请在「人类气闸」解密区用「导入 v6 阈值流 / v8 策略流 .pseal 文件」直接导入。"
-                ></textarea>
-              </div>
-              <div class="field">
-                <label for="decryptFile">导入 HTML / JSON</label>
-                <input id="decryptFile" type="file" accept=".html,.htm,.json,.txt">
-              </div>
-              <div class="button-row">
-                <button type="button" class="primary-button" id="decryptBtn">执行解密</button>
-                <button type="button" class="secondary-button" id="loadLatestBtn">载入最近输出</button>
-              </div>
-              <div class="button-row single hidden" id="passkeyDecryptRow">
-                <button type="button" class="secondary-button" id="passkeyDecryptBtn">使用 Passkey 验证并解密</button>
-              </div>
-              <p class="field-note passkey-note hidden" id="passkeyDecryptNote" aria-live="polite"></p>
-              <div class="button-row compact">
-                <button type="button" class="ghost-button" id="loadLatestSingleBtn">载入最近单条</button>
-                <button type="button" class="ghost-button" id="loadLatestBatchBtn">载入最近批量</button>
-                <button type="button" class="ghost-button" id="copyDecryptedBtn">复制解密结果</button>
-              </div>
-            </div>
-            <div>
-              <div class="status-box" id="decryptStatus" aria-live="polite">
-                尚未解密。v1/v2/v3/v4/v5/v7 密文都按自身记录的算法与 KDF 解密；v4/v5 单卡密文包还需要当前生效的 Prism Card，
-                v5 Passkey 单卡密文包还需要点击「使用 Passkey 验证并解密」触发 WebAuthn 用户验证。v4/v5 多人类阈值包会自动转交「人类气闸」的阈值解密区：
-                v4 与不含 Passkey 份额的 v5 用「用人类份额解密」，含 Passkey 份额的 v5 用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证）。
-                v7 Prism Policy 密文包（含单人类策略包）同样会自动转交该区，按人类逐行填写，任一满足门槛的条款即可解锁；含 Passkey 份额时用「使用 Passkey PRF 验证并解密」，否则用「用人类份额解密」。
-                v6 Quorum Stream 与 v8 Prism Policy 流式 .pseal 文件不在这里处理：请在「人类气闸」解密区导入 .pseal 并填写所需的人类份额
-                （v6 任意 k 份有效份额；v8 任意一个条款）；v6 与 v8 文件均无 JSON/HTML 导出，也不支持批量或迁移/轮换。
-                若三色集合、口令、卡片或 passkey 不匹配，或密文被篡改，AES-GCM 会直接拒绝结果。
-              </div>
-              <div class="output-box hidden" id="decryptOutput"></div>
-            </div>
-          </div>
-        </section>
-
-        <section class="mode-panel" data-panel="file">
-          <div class="content-grid">
-            <div>
-              <div class="field">
-                <label for="filePlainInput">选择要加密的文件（v3 最大 16 GiB · 受浏览器内存限制；v2 旧容器 64 MiB）</label>
-                <input id="filePlainInput" type="file">
-              </div>
-              <label class="check-row" for="fileHumanGate">
-                <input id="fileHumanGate" type="checkbox">
-                <span>v5 人类气闸（使用当前 Prism Card）</span>
-              </label>
-              <label class="check-row is-disabled" for="filePasskeyGate" id="filePasskeyRow">
-                <input id="filePasskeyGate" type="checkbox" disabled>
-                <span>Passkey PRF 用户验证（WebAuthn PRF；需先勾选 v5 人类气闸）</span>
-              </label>
-              <p class="field-note file-human-note">
-                不勾选 v5 人类气闸时，文件加解密继续使用 v3 流式容器（<code>PRISMSEALFILEv3</code>）。勾选后输出 v5 单份额
-                流式容器（<code>PRISMSEALFILEv5</code>，需当前生效的 Prism Card）；再勾选 Passkey PRF 会在写入时创建新的
-                passkey 并叠加 WebAuthn 用户验证因子。v5 文件只支持单份额，不支持 k-of-n 阈值；解密 v5 文件时会按文件头中的
-                passkey 描述符在当前来源发起验证（换域名/换验证器无法解密）。
-              </p>
-              <div class="button-row single">
-                <button type="button" class="primary-button" id="fileEncryptBtn">分块加密并下载 .pseal</button>
-              </div>
-              <div class="button-row single hidden" id="filePasskeyActions">
-                <button type="button" class="secondary-button" id="filePasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
-              </div>
-              <div class="field">
-                <label for="fileCipherInput">选择 .pseal 文件解密（v3 / v5 流式；v2 旧容器 ≤ 64 MiB；v6 与 v8 请在人类气闸区导入）</label>
-                <input id="fileCipherInput" type="file" accept=".pseal,application/octet-stream">
-              </div>
-              <div class="button-row single">
-                <button type="button" class="primary-button" id="fileDecryptBtn">解密并下载原文件</button>
-              </div>
-            </div>
-            <div>
-              <div class="status-box" id="fileStatus" aria-live="polite">
-                尚未选择文件。v3 .pseal 以 1 MiB 分块流式加解密（16 GiB 上限，浏览器仍需在内存中组装下载 Blob）；
-                文件名、MIME 类型、标题与内容均加密。v2 旧容器走内存路径（≤ 64 MiB），v1/v2 包可在「迁移 / 轮换」升级。
-                勾选 v5 人类气闸后改用 v5 单份额流式容器（Prism Card 必选，Passkey PRF 可选）；v4 阈值份额不适用于文件模式。
-                v6 Quorum Stream 与 v8 Prism Policy 策略流 .pseal 文件请在「人类气闸」解密区用
-                「导入 v6 阈值流 / v8 策略流 .pseal 文件」流式解密（本面板会明确提示转交，不会尝试解密 v6/v8）。
-              </div>
-              <div class="mono-box">
-                File format: PRISMSEALFILEv3 (default) / PRISMSEALFILEv5 (Prism Card + optional WebAuthn passkey PRF) · AES-GCM 256 · Argon2id default / PBKDF2-SHA256 fallback · 1 MiB chunk records · metadata encrypted · v2 legacy PRISMSEALFILEv2 still decryptable (≤ 64 MiB) · v6 PRISMSEALFILEv6 quorum streams and v8 PRISMSEALFILEv8 policy streams decrypt in the Human Wall
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="mode-panel" data-panel="rotate">
-          <div class="content-grid">
-            <div>
-              <div class="field">
-                <label for="rotateSource">待迁移 / 轮换的密文数据</label>
-                <textarea
-                  id="rotateSource"
-                  placeholder="粘贴单条密文包 JSON、批量容器 JSON，或导出 HTML 页面的源码。"
-                ></textarea>
-              </div>
-              <div class="field">
-                <label for="rotateSourceFile">导入 JSON / HTML</label>
-                <input id="rotateSourceFile" type="file" accept=".html,.htm,.json,.txt">
-              </div>
-
-              <label class="check-row" for="rotateChangeKey">
-                <input id="rotateChangeKey" type="checkbox">
-                <span>更换三色密钥（勾选 = 轮换到新三色；不勾选 = 仅迁移，保留左侧当前三色并把 v1/v2 输入升级为 v3）</span>
-              </label>
-
-              <div id="rotateNewKeyFields" class="sub-panel hidden">
-                <p class="sub-panel-title">新三色密钥（勾选后默认填入当前三色，可再修改；三者必须互不相同）</p>
-                <div class="field">
-                  <label for="rotateNewHexA">新原始色 A</label>
-                  <div class="color-row">
-                    <input id="rotateNewColorA" type="color" value="#FF0033" disabled>
-                    <input id="rotateNewHexA" type="text" value="#FF0033" spellcheck="false" placeholder="#RRGGBB" disabled>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="rotateNewHexB">新原始色 B</label>
-                  <div class="color-row">
-                    <input id="rotateNewColorB" type="color" value="#00C853" disabled>
-                    <input id="rotateNewHexB" type="text" value="#00C853" spellcheck="false" placeholder="#RRGGBB" disabled>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="rotateNewHexC">新原始色 C</label>
-                  <div class="color-row">
-                    <input id="rotateNewColorC" type="color" value="#2979FF" disabled>
-                    <input id="rotateNewHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB" disabled>
-                  </div>
-                </div>
-              </div>
-
-              <div class="field">
-                <label for="rotateNewPassphrase">新口令（可选）</label>
-                <input id="rotateNewPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="留空：仅迁移沿用共享口令；更换三色则不设口令">
-                <p class="field-note">
-                  旧口令读取左侧「共享口令」；新口令读取这里。迁移 / 轮换始终输出 v3：v1/v2 旧输入会升级为 v3 并使用左侧 KDF
-                  （旧包没有口令，共享口令会被忽略）；新 v3 密文的口令由这里决定，留空且不换三色时沿用左侧共享口令。
-                </p>
-              </div>
-
-              <div class="button-row single">
-                <button type="button" class="primary-button" id="rotateRunBtn">执行迁移 / 轮换</button>
-              </div>
-              <div class="button-row compact">
-                <button type="button" class="ghost-button" id="rotateDownloadJsonBtn" disabled>下载 JSON</button>
-                <button type="button" class="ghost-button" id="rotateDownloadHtmlBtn" disabled>下载单页 HTML</button>
-                <button type="button" class="ghost-button" id="rotateDownloadZipBtn" disabled>下载批量 ZIP</button>
-              </div>
-
-              <p class="batch-hint">
-                单条输出：JSON 为轮换后的 <code>v3 packet</code>，可导出独立 HTML；批量输出：JSON 在单个信封时返回信封、多分卷时返回信封数组，
-                HTML 导出不可用，ZIP 会打包全部分卷的 <code>batch-envelope.json</code> 与逐项独立页面。
-                不换三色时等于迁移（颜色不变、旧版本升级）；换三色后必须用新三色与新口令解密。批量项超过单容器上限时会自动拆分为多个信封。
-                v4/v5/v7 人类气闸密文包、v6 Quorum Stream 与 v8 Prism Policy 流式 .pseal 文件不受迁移/轮换支持（v6/v8 也不在 rotate-file 中支持），
-                请先用人类份额解密后重新加密。
-              </p>
-            </div>
-            <div>
-              <div class="summary-grid">
-                <article class="summary-card">
-                  <span>输出类型</span>
-                  <strong id="rotateKindLabel">-</strong>
-                </article>
-                <article class="summary-card">
-                  <span>输出格式</span>
-                  <strong id="rotateVersionLabel">-</strong>
-                </article>
-                <article class="summary-card">
-                  <span>KDF / 口令 / 项目</span>
-                  <strong id="rotateDetailLabel">-</strong>
-                </article>
-              </div>
-              <div class="field">
-                <label for="rotateOutput">输出 JSON</label>
-                <textarea id="rotateOutput" readonly placeholder="执行后会在这里输出迁移 / 轮换后的 JSON。"></textarea>
-              </div>
-              <div class="status-box" id="rotateStatus" aria-live="polite">
-                尚未执行迁移 / 轮换。左侧填写旧数据的三色与旧口令，这里粘贴密文（或导入 JSON / HTML），再选择是否更换三色和设置新口令。
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="mode-panel" data-panel="human">
-          <div class="human-intro">
-            <p class="eyebrow">v4/v5/v6/v7/v8 Human Wall / 人类气闸</p>
-            <h3>Prism Card 离线卡 · Passkey PRF · k-of-n 阈值 · v6 阈值流 / v7 密文包 / v8 策略流</h3>
-            <p>
-              v4 人类气闸把离线 <strong>Prism Card</strong> 作为额外的人类持有因子：单卡模式需要当前三色、可选口令、KDF
-              与已载入的卡片代码；多人类阈值（k-of-n）模式把内容密钥拆成 n 份，任何 k 份人类份额（各自的三色、口令与卡片）
-              齐备才能恢复。v5 Human Wall 2.0 在此基础上叠加可选的 <strong>WebAuthn passkey PRF</strong> 因子：单卡在「单条加密」
-              勾选 Passkey PRF（「文件加解密」勾选 v5 人类气闸可再叠加 Passkey PRF 输出 v5 单份额流式文件）；k-of-n 阈值包可在每位参与者行内勾选
-              「Passkey PRF 用户验证（v5）」，生成时逐位注册新的 passkey，未勾选者保持纯卡片份额，全部不勾选仍输出 v4。
-              普通单条、批量、文件与迁移/轮换未勾选人类气闸时仍默认使用 v3，不受此处影响。
-            </p>
-            <p>
-              v7 <strong>Prism Policy</strong>（策略 schema <code>prism-policy/v1</code>，密文包格式 <code>tri-color-cipher/v7</code>）把访问结构从
-              单一 k-of-n 扩展为 1–8 个<strong>阈值条款</strong>的析取（OR）：每个条款由若干成员人类份额组成，任一满足门槛的条款即可解锁同一份随机
-              内容密钥（每个条款独立对同一内容密钥做 Shamir 拆分）；每位人类份额仍需自己的三色、可选口令、Prism Card 代码与可选 Passkey PRF。
-              单一 k-of-n 等价于只有一个条款的 Prism Policy；多个条款可表达替代路径或角色组合，例如 2-of-3 董事会（<code>board</code>）OR
-              2-of-2 主席 + 法务（<code>chair-legal</code>，Alice + Dave）。上限：8 个条款、64 个成员槽位、16 位人类；threshold &gt; 1 的条款会拒绝
-              重复的 Prism Card 秘密或完全相同的因子材料（threshold 1 条款可重复）；v7 仅支持密文包（JSON 与独立 HTML 导出，保持原样）。
-            </p>
-            <p>
-              v6 <strong>Quorum Stream</strong>（文件格式 <code>tri-color-file/v6</code>，魔数 <code>PRISMSEALFILEv6</code>，扩展名 <code>.pseal</code>）
-              把 k-of-n 阈值包扩展为流式文件：复用 k-of-n 区的同一组参与者行与阈值 k，至少 2 位完整参与者（最多 16 位，threshold 1..count），
-              每位使用自己的三色、可选口令、Prism Card 代码与可选 Passkey PRF。工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块；
-              公开头部 ≤64 KiB，只含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、
-              packetSalt、iv、混合色与色调、fileId、chunkSize，<strong>不含文件名、标题、MIME 或创建时间</strong>；
-              文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录（本工作台 title 取所选文件名）。任意 k 份有效份额即可解锁；
-              解密时 Passkey PRF 只为实际填写并参与解密的 Passkey 行按需请求，纯卡片行满足阈值时为 0 次 PRF。
-              v6 文件没有 JSON/HTML 导出，仅在下方「多人类阈值 / Prism Policy 解密」区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件；
-              不支持文件面板解密、批量、迁移/轮换或 rotate-file。v6 加密同样读取每位参与者自己的 Prism Card 代码，不使用「当前生效」的 Prism Card。
-            </p>
-            <p>
-              v8 <strong>Prism Policy Stream</strong>（文件格式 <code>tri-color-file/v8</code>，魔数 <code>PRISMSEALFILEv8</code>，扩展名 <code>.pseal</code>）
-              复用同一套参与者行与策略 JSON，把所选任意文件按 1 MiB 分块流式加密（上限 16 GiB、最多 16,384 块）：
-              公开头部是 ≤64 KiB 的 JSON，包含 version、policyId、humans（标签/KDF/口令标志/Passkey 描述符）、policy（条款与包裹份额）、packetSalt、iv、混合色与色调、fileId、chunkSize，<strong>不含文件名、标题、MIME 或创建时间</strong>；
-              文件名/标题/MIME 与内容一起放在 ≤16 KiB 的加密元数据记录中（本工作台 title 取所选文件名）。任一满足门槛的条款即可解锁；
-              Passkey PRF 只为实际填写并参与解密的 Passkey 人类按需请求，纯卡片行满足条款时 0 次 PRF。v8 文件没有 JSON/HTML 导出，
-              仅在下方「多人类阈值 / Prism Policy 解密」区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件；
-              不支持文件面板解密、批量、迁移/轮换或 rotate-file。v8 加密同样读取每位参与者自己的 Prism Card 代码，不使用「当前生效」的 Prism Card。
-              v4/v5/v7 密文包与导出 HTML 兼容性保持不变；工作台不含审计日志。
-            </p>
-            <p>
-              卡片代码与二维码是离线秘密，只在当前页面的内存中处理，不会写入 localStorage，也不会上传到任何服务器；
-              刷新或关闭页面后需要重新生成、粘贴或导入卡片。浏览器气闸提高的是“必须同时持有实体卡片与多份人类份额”的成本，
-              并不是“AI 永远无法破解”的绝对保证。Passkey PRF 因子通过 WebAuthn 用户验证释放 32 字节 PRF，凭据与来源域名绑定，
-              不写入 localStorage 或密文包；工作台不提供审计日志或防抵赖记录，请仍使用强三色密钥、独立口令与安全的离线保管。
-            </p>
-          </div>
-
-          <div class="human-grid">
-            <article class="human-card">
-              <p class="eyebrow">Prism Card</p>
-              <h3>离线卡管理</h3>
-              <div class="field">
-                <label for="cardLabel">卡片标签（可选）</label>
-                <input id="cardLabel" type="text" maxlength="80" value="Personal Prism Card" placeholder="例如：Alice 的离线卡">
-              </div>
-              <div class="button-row single">
-                <button type="button" class="primary-button" id="cardGenerateBtn">生成 Prism Card</button>
-              </div>
-              <div class="button-row">
-                <button type="button" class="ghost-button" id="cardDownloadHtmlBtn" disabled>下载可打印卡片 HTML</button>
-                <button type="button" class="ghost-button" id="cardDownloadJsonBtn" disabled>下载卡片 JSON</button>
-              </div>
-              <p class="field-note">
-                下载的 HTML / JSON 都包含卡片秘密代码：HTML 含二维码与 12 个色块/符号，可直接打印；JSON 适合离线备份。
-                两者都只应离线保存，切勿上传或放入版本库。
-              </p>
-
-              <div class="active-card-box">
-                <div class="active-card-label">当前生效的 Prism Card</div>
-                <div class="active-card-info" id="cardActiveInfo">尚未载入 Prism Card。</div>
-              </div>
-
-              <div class="card-preview hidden" id="cardPreview">
-                <div class="card-preview-head">
-                  <div>
-                    <span class="card-preview-kicker">Prism Card 预览</span>
-                    <strong id="cardPreviewLabel">-</strong>
-                  </div>
-                  <span class="card-preview-id" id="cardPreviewId">-</span>
-                </div>
-                <div class="card-preview-code" id="cardPreviewCode">-</div>
-                <div class="card-swatches" id="cardPreviewSwatches"></div>
-              </div>
-
-              <div class="sub-panel human-sub-panel">
-                <p class="sub-panel-title">
-                  导入卡片：手动输入 / 粘贴卡片代码，或导入 JSON / HTML / TXT 文件。导入时会校验长度、字符与校验位并显示明确错误。
-                </p>
-                <div class="field">
-                  <label for="cardCodeInput">Prism Card 代码</label>
-                  <input id="cardCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX">
-                </div>
-                <div class="button-row single">
-                  <button type="button" class="secondary-button" id="cardImportBtn">导入卡片代码</button>
-                </div>
-                <div class="field">
-                  <label for="cardFileInput">或导入卡片文件（.json / .html / .htm / .txt）</label>
-                  <input id="cardFileInput" type="file" accept=".json,.html,.htm,.txt">
-                </div>
-              </div>
-
-              <div class="sub-panel human-sub-panel">
-                <p class="sub-panel-title">
-                  摄像头扫码：仅在本机用 jsQR 识别二维码，画面不会上传。需要摄像头权限；摄像头或 jsQR 不可用时，手动输入代码始终可用。
-                </p>
-                <video id="cardVideo" class="card-video hidden" autoplay playsinline muted></video>
-                <canvas id="cardCanvas" class="hidden" aria-hidden="true"></canvas>
-                <div class="button-row">
-                  <button type="button" class="secondary-button" id="cardScanBtn">开始扫码</button>
-                  <button type="button" class="ghost-button" id="cardScanStopBtn" disabled>停止扫码</button>
-                </div>
-                <div class="status-box" id="cardScanStatus" aria-live="polite">摄像头未开启。扫码只在本机识别卡片二维码。</div>
-              </div>
-
-              <div class="button-row single">
-                <button type="button" class="ghost-button" id="cardClearBtn" disabled>清除当前 Prism Card</button>
-              </div>
-              <div class="status-box" id="cardStatus" aria-live="polite">
-                尚未生成或导入 Prism Card。卡片只保存在当前页面内存中（不写入 localStorage）；请先生成或导入，然后在「单条加密」中勾选 v4/v5 人类气闸，或在下方进行 v4/v5 阈值加密
-                （v5 阈值加密可逐位参与者勾选 Passkey PRF）。v5 Passkey 密文包与 v5 流式文件同样需要这里生效的 Prism Card。
-                注意：v6/v7/v8 加密不使用这里「当前生效」的 Prism Card，而是逐行读取参与者自己的手动卡片代码（解密区同样按人类行填写，可手动粘贴或用「填入当前卡」辅助）。
-              </div>
-            </article>
-
-            <article class="human-card">
-              <p class="eyebrow">k-of-n Quorum</p>
-              <h3>多人类阈值加密</h3>
-              <p class="field-note">
-                每位参与者使用自己的三色、可选口令与 Prism Card 代码，并可在行内勾选「Passkey PRF 用户验证（v5）」。至少需要 2 位完整参与者（最多 16 位）；任意 k 份份额齐备才能解密，k 不大于有效参与者数。
-                单一 k-of-n 等价于只有一个条款的 v7 Prism Policy；如需 OR 条款、替代路径或角色组合，请用下方「Prism Policy 棱镜条款」区（复用本区的页面标题、待加密内容与参与者行）。
-                v6 Quorum Stream 文件（本卡下方的「加密所选文件为 v6 阈值流」）复用同一组参与者行与阈值 k，至少需要 2 位完整参与者（1..16 位，最多 16 行），threshold 1..count；v6 文件不使用本区的「页面标题」与「待加密内容」，其加密元数据 title 取所选文件名。
-              </p>
-              <p class="field-note passkey-note quorum-passkey-hint">
-                勾选参与者行内的「Passkey PRF 用户验证（v5）」后，本次将输出 v5 k-of-n 阈值密文包（gate schema
-                <code>prism-seal-human-gate/v2</code>）：每位勾选者在点击生成时各自注册一枚新的 WebAuthn passkey（create + get，需验证器支持 PRF），
-                该 passkey 与当前来源域名绑定（RP ID = 页面域名，例如 <code>localhost</code>）。可混合勾选与纯卡片参与者；全部不勾选时仍输出 v4 密文包。
-                同样的逐位 Passkey 勾选也用于 v7 Prism Policy：无论是否勾选 Passkey，v7 始终输出 <code>tri-color-cipher/v7</code> 策略密文包。
-                同样的逐位 Passkey 勾选也用于 v8 Prism Policy Stream：加密所选文件时为勾选者逐个创建新 passkey（create + get），未勾选者为纯卡片份额，v8 始终输出 <code>tri-color-file/v8</code> 的 .pseal 流式容器。
-                同样的逐位 Passkey 勾选也用于 v6 Quorum Stream：勾选行在文件加密时按行顺序逐个创建新 passkey（create + get），未勾选行为纯卡片份额；v6 始终输出 <code>tri-color-file/v6</code> 的 .pseal 流式容器。
-              </p>
-              <div class="field">
-                <label for="quorumTitle">页面标题</label>
-                <input id="quorumTitle" type="text" value="PrismSeal 阈值密文" placeholder="例如：董事会决议 / 多签托管">
-              </div>
-              <div class="field">
-                <label for="quorumPlain">待加密内容</label>
-                <textarea id="quorumPlain" placeholder="输入需要 k-of-n 人类气闸保护的明文内容。"></textarea>
-              </div>
-              <div class="share-head quorum-list-head">
-                <strong>参与者</strong>
-                <span class="share-head-meta">2–16 人 · 每人三色 + 可选口令 + Prism Card + 可选 Passkey PRF（v5）</span>
-              </div>
-              <div id="quorumParticipants" class="quorum-participants"></div>
-              <div class="button-row">
-                <button type="button" class="ghost-button" id="quorumAddParticipantBtn">添加参与者</button>
-                <div class="threshold-row">
-                  <label for="quorumThreshold">阈值 k（v4/v5 阈值包与 v6 阈值流；v7 模板沿用）</label>
-                  <input id="quorumThreshold" type="number" min="1" max="2" step="1" value="2">
-                </div>
-              </div>
-              <div class="button-row single">
-                <button type="button" class="primary-button" id="quorumRunBtn">生成 v4/v5 阈值密文包</button>
-              </div>
-              <div class="status-box" id="quorumStatus" aria-live="polite">
-                尚未生成阈值密文包。默认复用左侧 KDF；每位参与者各自的口令留空表示该份额不设口令。全部不勾选 Passkey PRF 时输出 v4；
-                任一参与者勾选时输出 v5（逐位注册新的 WebAuthn passkey）。至少需要 2 位完整参与者。v7 Prism Policy 请使用下方棱镜条款区；v6 流式文件请使用本卡下方「加密所选文件为 v6 阈值流」。
-              </div>
-              <div class="field">
-                <label for="quorumOutput">阈值密文包 JSON（v4 / v5）</label>
-                <textarea id="quorumOutput" readonly placeholder="生成后会在这里输出 v4 或 v5 多人类阈值密文包。"></textarea>
-              </div>
-              <div class="button-row">
-                <button type="button" class="ghost-button" id="quorumDownloadJsonBtn" disabled>下载阈值 JSON</button>
-                <button type="button" class="ghost-button" id="quorumDownloadHtmlBtn" disabled>下载独立 HTML 页面</button>
-              </div>
-              <div class="quorum-file-block">
-                <p class="eyebrow">v6 Quorum Stream · 阈值流文件</p>
-                <h4>加密所选文件为 v6 阈值流 · <code>tri-color-file/v6</code> 的 <code>.pseal</code> 容器</h4>
-                <p class="field-note">
-                  v6 阈值文件（<code>tri-color-file/v6</code>，魔数 <code>PRISMSEALFILEv6\n</code>，扩展名 <code>.pseal</code>）复用本区同一组参与者行与阈值 k：
-                  至少 2 位完整参与者（最多 16 位），threshold 1..count；每位使用自己的三色、可选口令与 Prism Card 代码，并可在行内勾选 Passkey PRF
-                  （勾选行按行顺序逐个创建新的 WebAuthn passkey，未勾选行为纯卡片份额），<strong>不需要</strong>「当前生效」的 Prism Card，也不使用本区的「页面标题」「待加密内容」。
-                  工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB；上限 16 GiB / 16,384 块）；公开头部 ≤64 KiB 包含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize，
-                  <strong>不含文件名、标题、MIME 或创建时间</strong>；文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录（本工作台 title 取所选文件名）。
-                  任意 k 份有效份额即可解锁；v6 文件没有 JSON/HTML 导出，仅在下方解密区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」导入并流式解密下载原文件。
-                  校验（参与者、阈值、重复 Prism Card/相同因子守卫、KDF 预算、分块参数）会在任何 WebAuthn 提示之前完成；无效设置不会创建 passkey 或下载文件。
-                </p>
-                <div class="content-grid quorum-file-grid">
-                  <div class="field">
-                    <label for="quorumFileInput">选择要加密为 v6 阈值流的文件（任意类型；工作台固定 1 MiB 分块，CLI/core 支持 64 KiB–4 MiB，上限 16 GiB / 16,384 块）</label>
-                    <input id="quorumFileInput" type="file">
-                  </div>
-                  <div>
-                    <div class="button-row single">
-                      <button type="button" class="primary-button" id="quorumFileRunBtn">加密所选文件为 v6 阈值流</button>
-                    </div>
-                    <div class="status-box" id="quorumFileStatus" aria-live="polite">
-                      尚未生成 v6 阈值流文件。请先在本卡上方填写至少 2 位完整参与者（最多 16 位）并设置阈值 k（1..有效参与者数），选择文件后点击「加密所选文件为 v6 阈值流」。
-                      校验失败（例如 threshold &gt; 1 时重复的 Prism Card 或相同因子、参与者不足、超出 KDF 预算）会先于任何 WebAuthn 提示返回；成功后下载 <code>.pseal</code> 文件
-                      （文件名、标题、MIME 与内容均加密；公开头部不含文件名/标题/MIME）。v6 仅输出 .pseal 流式文件，没有 JSON/HTML 导出。
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </article>
-          </div>
-
-          <article class="human-card policy-card">
-            <p class="eyebrow">Prism Policy v7 Packets + v8 Stream</p>
-            <h3>Prism Policy 棱镜条款加密 · v7 密文包 + v8 策略流文件</h3>
-            <p class="field-note">
-              v7 Prism Policy（策略 schema <code>prism-policy/v1</code>，密文包 <code>tri-color-cipher/v7</code>）把访问结构定义为
-              1–8 个<strong>阈值条款</strong>的析取（OR）：任一满足门槛（至少 threshold 位成员提供有效份额）的条款即可解锁同一份明文密钥。
-              本区复用上方 k-of-n 区的「页面标题」「待加密内容」与参与者行：策略密文包的人类份额就是上方按顺序收集的完整参与者（1..N，
-              空行会被跳过，不完整行会报错），每人使用自己的三色、可选口令、Prism Card 代码与可选 Passkey PRF。
-              单一 k-of-n 只是「一个条款」的特例；多个条款可表达替代路径或角色组合，例如 <code>board</code> 2-of-3 OR
-              <code>chair-legal</code> 2-of-2（Alice + Dave）。上限：8 个条款、64 个成员槽位、16 位人类；每位已填写的人类必须至少出现在一个条款中；
-              threshold &gt; 1 的条款会拒绝重复的 Prism Card 秘密或完全相同的因子材料（threshold 1 条款可重复）。
-              上方「生成 v7 棱镜条款密文包」与 JSON/HTML 下载保持原样，v7 仅支持密文包（JSON / 独立 HTML 导出；不支持批量、迁移/轮换与文件）。
-              <strong>v8 Prism Policy Stream</strong>（<code>tri-color-file/v8</code>，魔数 <code>PRISMSEALFILEv8</code>）复用上方同一组参与者行与左侧策略 JSON，
-              把所选任意文件逐块加密为 <code>.pseal</code> 流式容器：公开头部 JSON ≤64 KiB，包含 version、policyId、humans（标签/KDF/口令标志/Passkey 描述符）、policy（条款与包裹份额）、packetSalt、iv、混合色与色调、fileId、chunkSize，
-              <strong>不含文件名、标题、MIME 或创建时间</strong>；文件名/标题/MIME 与内容一起写入 ≤16 KiB 的加密元数据记录（本工作台 title 取所选文件名）。
-              界面按 <code>DEFAULT_FILE_CHUNK_SIZE</code> = 1 MiB 分块，上限 16 GiB / 最多 16,384 块；任一满足门槛的条款即可解锁。
-              v8 文件没有 JSON/HTML 导出，不支持批量、迁移/轮换，也不在文件面板解密（请在下方解密区导入 .pseal）；v6 阈值文件由上方 k-of-n 区的「加密所选文件为 v6 阈值流」入口加密并在下方解密区导入（不经过本策略区）；工作台不含审计日志。
-            </p>
-            <p class="field-note passkey-note policy-hint">
-              加密时不使用上方「当前生效的 Prism Card」，而是逐行读取每位参与者自己的 Prism Card 代码；勾选参与者行内的 Passkey 复选框后，
-              点击 v7 密文包或 v8 策略流生成时会按行顺序为勾选者逐个注册新的 WebAuthn passkey（create + get，需验证器支持 PRF）；未勾选者为纯卡片份额。
-              校验（策略引用、KDF 预算、threshold &gt; 1 的重复卡片/因子守卫）会在任何 WebAuthn 提示之前完成；无效策略不会创建任何 passkey。
-              上方「阈值 k」只用于「按当前参与者生成模板」，不决定 v7/v8 策略语义。至少需要 1 位完整参与者（建议 2 位以上）。
-            </p>
-            <div class="content-grid policy-grid">
+        <div class="workspace">
+          <aside class="panel key-panel" aria-label="共享三色密钥">
+            <div class="panel-header">
               <div>
-                <div class="field">
-                  <label for="policyText">Prism Policy 定义（JSON · schema prism-policy/v1）</label>
-                  <textarea id="policyText" class="policy-text" spellcheck="false" autocomplete="off" placeholder='{"schema":"prism-policy/v1","clauses":[{"id":"quorum","label":"Quorum","threshold":2,"members":[1,2]}]}'>{
+                <p class="eyebrow">KEY DOCK</p>
+                <h2>三色密钥</h2>
+              </div>
+              <span class="key-panel-mark" aria-hidden="true"></span>
+            </div>
+
+            <div class="field">
+              <label for="keyHexA">原始色 A</label>
+              <div class="color-row">
+                <input id="keyColorA" type="color" value="#FF0033" aria-label="原始色 A 取色器">
+                <input id="keyHexA" type="text" value="#FF0033" spellcheck="false" placeholder="#RRGGBB" autocomplete="off">
+              </div>
+            </div>
+            <div class="field">
+              <label for="keyHexB">原始色 B</label>
+              <div class="color-row">
+                <input id="keyColorB" type="color" value="#00C853" aria-label="原始色 B 取色器">
+                <input id="keyHexB" type="text" value="#00C853" spellcheck="false" placeholder="#RRGGBB" autocomplete="off">
+              </div>
+            </div>
+            <div class="field">
+              <label for="keyHexC">原始色 C</label>
+              <div class="color-row">
+                <input id="keyColorC" type="color" value="#2979FF" aria-label="原始色 C 取色器">
+                <input id="keyHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB" autocomplete="off">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="keyPassphrase">共享口令（可选）</label>
+              <input id="keyPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="留空 = 仅三色">
+            </div>
+
+            <div class="field">
+              <label for="keyKdf">密钥派生 KDF</label>
+              <select id="keyKdf" autocomplete="off">
+                <option value="argon2id" selected>Argon2id · 默认</option>
+                <option value="pbkdf2-sha256">PBKDF2-SHA256 · 兼容</option>
+              </select>
+            </div>
+
+            <div class="button-row compact key-presets">
+              <button type="button" class="ghost-button" id="presetClassic">经典 RGB</button>
+              <button type="button" class="ghost-button" id="presetCinema">电影感</button>
+              <button type="button" class="ghost-button" id="presetRandom">随机三色</button>
+            </div>
+
+            <div class="swatch-grid">
+              <article class="swatch-card">
+                <div class="swatch" id="mixSwatch"></div>
+                <span>综合色</span>
+                <strong id="mixSwatchLabel">#555555</strong>
+              </article>
+              <article class="swatch-card">
+                <div class="swatch" id="lightSwatch"></div>
+                <span>亮调</span>
+                <strong id="lightSwatchLabel">#848484</strong>
+              </article>
+              <article class="swatch-card">
+                <div class="swatch" id="darkSwatch"></div>
+                <span>暗调</span>
+                <strong id="darkSwatchLabel">#222222</strong>
+              </article>
+            </div>
+
+            <div class="mono-box" id="triView">三进制骨架：尚未生成</div>
+            <div class="status-box" id="globalStatus" aria-live="polite">等待输入。</div>
+
+            <details class="spec-details key-details">
+              <summary>密钥与 KDF</summary>
+              <div class="spec-body">
+                <p>三种颜色按无序集合规范化，压成 48 位三进制骨架，默认经 Argon2id（19 MiB · 2 次迭代 · 并行度 1）派生 AES-GCM 256 位密钥；共享口令是可选第四因子。PBKDF2-SHA256（600,000 次迭代）仅作兼容回退。解密按密文自身记录的 KDF；v1 / v2 旧包仍可解密，并在「轮换」中升级为 v3。</p>
+              </div>
+            </details>
+          </aside>
+
+          <section class="panel console-panel" aria-label="加密工作台">
+            <div class="console-topline">
+              <p class="eyebrow">ATELIER CONSOLE</p>
+              <span class="console-local">LOCAL · <span aria-hidden="true">●</span> READY</span>
+            </div>
+            <div class="mode-tabs" role="tablist" aria-label="Cipher modes">
+              <button type="button" class="mode-tab is-active" role="tab" id="tab-single" aria-controls="panel-single" aria-selected="true" tabindex="0" data-mode="single">单条</button>
+              <button type="button" class="mode-tab" role="tab" id="tab-batch" aria-controls="panel-batch" aria-selected="false" tabindex="-1" data-mode="batch">批量</button>
+              <button type="button" class="mode-tab" role="tab" id="tab-decrypt" aria-controls="panel-decrypt" aria-selected="false" tabindex="-1" data-mode="decrypt">解密</button>
+              <button type="button" class="mode-tab" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="false" tabindex="-1" data-mode="file">文件</button>
+              <button type="button" class="mode-tab" role="tab" id="tab-rotate" aria-controls="panel-rotate" aria-selected="false" tabindex="-1" data-mode="rotate">轮换</button>
+              <button type="button" class="mode-tab" role="tab" id="tab-human" aria-controls="panel-human" aria-selected="false" tabindex="-1" data-mode="human">人类气闸</button>
+            </div>
+
+            <!-- 01 · Single -->
+            <section class="mode-panel is-active" id="panel-single" role="tabpanel" aria-labelledby="tab-single" tabindex="0" data-panel="single">
+              <div class="content-grid">
+                <div>
+                  <div class="field">
+                    <label for="singleTitle">页面标题</label>
+                    <input id="singleTitle" type="text" value="PrismSeal 单条密文" placeholder="例如：项目代号 / 合同摘要">
+                  </div>
+                  <div class="field">
+                    <label for="singlePlain">待加密内容</label>
+                    <textarea id="singlePlain" placeholder="输入要封存的文字。"></textarea>
+                  </div>
+                  <label class="check-row" for="singleHumanGate">
+                    <input id="singleHumanGate" type="checkbox">
+                    <span>人类气闸（Prism Card · 可选 Passkey）</span>
+                  </label>
+                  <p class="field-note single-human-note">勾选即绑定当前 Prism Card；再开 Passkey 输出 v5。</p>
+                  <div class="passkey-gate-fields hidden" id="singlePasskeyFields">
+                    <label class="check-row" for="singlePasskeyGate">
+                      <input id="singlePasskeyGate" type="checkbox" disabled>
+                      <span>v5 Passkey PRF 用户验证（WebAuthn PRF · 需 Prism Card）</span>
+                    </label>
+                    <p class="field-note passkey-note">生成时调用 WebAuthn（create + get）释放 32 字节 PRF，凭据与当前来源绑定（RP ID = 页面域名，如 localhost）；换域名或验证器将无法恢复。</p>
+                  </div>
+                  <div class="button-row">
+                    <button type="button" class="primary-button" id="singleEncryptBtn">生成 v3 密文包</button>
+                    <button type="button" class="secondary-button" id="singleDownloadPageBtn">导出独立页面</button>
+                  </div>
+                  <div class="button-row single hidden" id="singlePasskeyActions">
+                    <button type="button" class="secondary-button" id="v5PasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
+                  </div>
+                  <div class="button-row compact">
+                    <button type="button" class="ghost-button" id="singleCopyPacketBtn">复制密文包</button>
+                    <button type="button" class="ghost-button" id="singleCopyTriBtn">复制三进制骨架</button>
+                  </div>
+                </div>
+                <div>
+                  <div class="field">
+                    <label for="singlePacketOutput">单条密文包 JSON</label>
+                    <textarea id="singlePacketOutput" readonly placeholder="生成后在此输出 v3 / v4 / v5 密文包。"></textarea>
+                  </div>
+                  <div class="status-box" id="singleStatus" aria-live="polite">尚未生成单条密文包。</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 02 · Batch -->
+            <section class="mode-panel" id="panel-batch" role="tabpanel" aria-labelledby="tab-batch" tabindex="0" data-panel="batch">
+              <div class="content-grid">
+                <div>
+                  <div class="field">
+                    <label for="batchTitlePrefix">标题前缀</label>
+                    <input id="batchTitlePrefix" type="text" value="PrismSeal 批量项" placeholder="未单独指定标题时自动编号" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="batchLines">批量输入</label>
+                    <textarea
+                      id="batchLines"
+                      placeholder="每行一条：标题 | 内容&#10;只有内容时自动编号"
+                    ></textarea>
+                  </div>
+                  <p class="field-note batch-lead">每行一条，最多 20 项 · 仅输出 v3。</p>
+                  <div class="button-row">
+                    <button type="button" class="primary-button" id="batchEncryptBtn">批量生成 v3 密文包</button>
+                    <button type="button" class="secondary-button" id="batchDownloadJsonBtn">下载批量 JSON</button>
+                  </div>
+                  <div class="button-row compact">
+                    <button type="button" class="ghost-button" id="batchDownloadPagesBtn">批量导出页面</button>
+                    <button type="button" class="ghost-button" id="batchDownloadZipBtn">下载 ZIP 包</button>
+                    <button type="button" class="ghost-button" id="batchCopyPacketBtn">复制批量结果</button>
+                  </div>
+                  <details class="spec-details">
+                    <summary>批量规则</summary>
+                    <div class="spec-body">
+                      <p>每一行代表一项；<code>标题 | 内容</code> 采用行内标题，否则使用前缀自动编号。单个 v3 容器最多 20 项，共用当前三色、口令模式与 KDF。批量始终输出 v3；v4 / v5 / v7 人类气闸密文包不能进入批量容器。</p>
+                    </div>
+                  </details>
+                </div>
+                <div>
+                  <div class="summary-grid">
+                    <article class="summary-card">
+                      <span>项目</span>
+                      <strong id="batchCountLabel">0</strong>
+                    </article>
+                    <article class="summary-card">
+                      <span>容器</span>
+                      <strong id="batchVersionLabel">tri-color-cipher-batch/v3</strong>
+                    </article>
+                    <article class="summary-card">
+                      <span>批次指纹</span>
+                      <strong id="batchFingerprintLabel">-</strong>
+                    </article>
+                  </div>
+                  <div class="field">
+                    <label for="batchPacketOutput">批量输出 JSON</label>
+                    <textarea id="batchPacketOutput" readonly placeholder="批量生成后在此输出批量密文结构。"></textarea>
+                  </div>
+                  <div class="status-box" id="batchStatus" aria-live="polite">尚未执行批量处理。</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 03 · Decrypt -->
+            <section class="mode-panel" id="panel-decrypt" role="tabpanel" aria-labelledby="tab-decrypt" tabindex="0" data-panel="decrypt">
+              <div class="content-grid">
+                <div>
+                  <div class="field">
+                    <label for="decryptInput">待解密数据</label>
+                    <textarea
+                      id="decryptInput"
+                      placeholder="粘贴密文包、批量 JSON 或导出 HTML 源码"
+                    ></textarea>
+                  </div>
+                  <div class="field">
+                    <label for="decryptFile">导入 HTML / JSON</label>
+                    <input id="decryptFile" type="file" accept=".html,.htm,.json,.txt">
+                  </div>
+                  <div class="button-row">
+                    <button type="button" class="primary-button" id="decryptBtn">执行解密</button>
+                    <button type="button" class="secondary-button" id="loadLatestBtn">载入最近输出</button>
+                  </div>
+                  <div class="button-row single hidden" id="passkeyDecryptRow">
+                    <button type="button" class="secondary-button" id="passkeyDecryptBtn">使用 Passkey 验证并解密</button>
+                  </div>
+                  <p class="field-note passkey-note hidden" id="passkeyDecryptNote" aria-live="polite"></p>
+                  <div class="button-row compact">
+                    <button type="button" class="ghost-button" id="loadLatestSingleBtn">载入最近单条</button>
+                    <button type="button" class="ghost-button" id="loadLatestBatchBtn">载入最近批量</button>
+                    <button type="button" class="ghost-button" id="copyDecryptedBtn">复制解密结果</button>
+                  </div>
+                  <details class="spec-details">
+                    <summary>解密范围</summary>
+                    <div class="spec-body">
+                      <p>本面板处理 v1/v2/v3 单条与批量密文、导出 HTML、v4/v5 单卡密文（需当前 Prism Card）与 v5 Passkey 单卡密文。v4/v5 多人类阈值包与 v7 Prism Policy 包会自动转交「人类气闸」解密区；v6 Quorum Stream 与 v8 Prism Policy 的 .pseal 文件请在「人类气闸」导入。三色、口令、卡片或 Passkey 不匹配，或密文被篡改时，AES-GCM 会直接拒绝。</p>
+                    </div>
+                  </details>
+                </div>
+                <div>
+                  <div class="status-box" id="decryptStatus" aria-live="polite">尚未解密。</div>
+                  <div class="output-box hidden" id="decryptOutput"></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 04 · File -->
+            <section class="mode-panel" id="panel-file" role="tabpanel" aria-labelledby="tab-file" tabindex="0" data-panel="file">
+              <div class="content-grid">
+                <div>
+                  <div class="field">
+                    <label for="filePlainInput">要加密的文件（v3 流式）</label>
+                    <input id="filePlainInput" type="file">
+                  </div>
+                  <label class="check-row" for="fileHumanGate">
+                    <input id="fileHumanGate" type="checkbox">
+                    <span>v5 人类气闸（需当前 Prism Card）</span>
+                  </label>
+                  <label class="check-row is-disabled" for="filePasskeyGate" id="filePasskeyRow">
+                    <input id="filePasskeyGate" type="checkbox" disabled>
+                    <span>Passkey PRF 用户验证（WebAuthn PRF）</span>
+                  </label>
+                  <p class="field-note file-human-note">不勾选 = v3 流式；勾选 = v5（Prism Card 必选，可再加 Passkey）。</p>
+                  <div class="button-row single">
+                    <button type="button" class="primary-button" id="fileEncryptBtn">分块加密并下载 .pseal</button>
+                  </div>
+                  <div class="button-row single hidden" id="filePasskeyActions">
+                    <button type="button" class="secondary-button" id="filePasskeyDownloadBtn">下载 Passkey PRF JSON（含秘密 · 仅 CLI 互操作）</button>
+                  </div>
+                  <div class="divider" aria-hidden="true"></div>
+                  <div class="field">
+                    <label for="fileCipherInput">选择 .pseal 文件解密（v3 / v5）</label>
+                    <input id="fileCipherInput" type="file" accept=".pseal,application/octet-stream">
+                  </div>
+                  <div class="button-row single">
+                    <button type="button" class="primary-button" id="fileDecryptBtn">解密并下载原文件</button>
+                  </div>
+                  <details class="spec-details">
+                    <summary>文件容器与限制</summary>
+                    <div class="spec-body">
+                      <p>v3 默认：PRISMSEALFILEv3，1 MiB 分块流式加解密，上限 16 GiB / 16,384 块；文件名、MIME、标题与内容均加密。大文件仍由浏览器在内存中组装下载 Blob，受设备内存限制。v2 旧容器在内存中解密（≤ 64 MiB）。勾选 v5 人类气闸后改用 PRISMSEALFILEv5 单份额容器（当前 Prism Card 必选，Passkey PRF 可选）；v6 阈值流与 v8 策略流 .pseal 文件只在「人类气闸」解密区导入。</p>
+                    </div>
+                  </details>
+                </div>
+                <div>
+                  <div class="status-box" id="fileStatus" aria-live="polite">尚未选择文件。v3 流式分块 · 1 MiB · AES-GCM 256。</div>
+                  <div class="mono-box">PRISMSEALFILE v3 / v5 · AES-GCM 256 · 1 MiB chunks · Argon2id</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 05 · Rotate -->
+            <section class="mode-panel" id="panel-rotate" role="tabpanel" aria-labelledby="tab-rotate" tabindex="0" data-panel="rotate">
+              <div class="content-grid">
+                <div>
+                  <div class="field">
+                    <label for="rotateSource">待迁移 / 轮换的密文</label>
+                    <textarea
+                      id="rotateSource"
+                      placeholder="粘贴密文包 JSON 或导出 HTML 源码"
+                    ></textarea>
+                  </div>
+                  <div class="field">
+                    <label for="rotateSourceFile">导入 JSON / HTML</label>
+                    <input id="rotateSourceFile" type="file" accept=".html,.htm,.json,.txt">
+                  </div>
+
+                  <label class="check-row" for="rotateChangeKey">
+                    <input id="rotateChangeKey" type="checkbox">
+                    <span>更换三色密钥（不勾选则仅升级为 v3）</span>
+                  </label>
+
+                  <div id="rotateNewKeyFields" class="sub-panel hidden">
+                    <p class="sub-panel-title">新三色密钥 · 三者互不相同</p>
+                    <div class="field">
+                      <label for="rotateNewHexA">新原始色 A</label>
+                      <div class="color-row">
+                        <input id="rotateNewColorA" type="color" value="#FF0033" disabled aria-label="新原始色 A 取色器">
+                        <input id="rotateNewHexA" type="text" value="#FF0033" spellcheck="false" placeholder="#RRGGBB" disabled autocomplete="off">
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="rotateNewHexB">新原始色 B</label>
+                      <div class="color-row">
+                        <input id="rotateNewColorB" type="color" value="#00C853" disabled aria-label="新原始色 B 取色器">
+                        <input id="rotateNewHexB" type="text" value="#00C853" spellcheck="false" placeholder="#RRGGBB" disabled autocomplete="off">
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="rotateNewHexC">新原始色 C</label>
+                      <div class="color-row">
+                        <input id="rotateNewColorC" type="color" value="#2979FF" disabled aria-label="新原始色 C 取色器">
+                        <input id="rotateNewHexC" type="text" value="#2979FF" spellcheck="false" placeholder="#RRGGBB" disabled autocomplete="off">
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="rotateNewPassphrase">新口令（可选）</label>
+                    <input id="rotateNewPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="留空则沿用当前口令">
+                  </div>
+                  <p class="field-note">旧口令读左侧；新口令读这里。轮换后须用新三色与新口令解密。</p>
+
+                  <div class="button-row single">
+                    <button type="button" class="primary-button" id="rotateRunBtn">执行迁移 / 轮换</button>
+                  </div>
+                  <div class="button-row compact">
+                    <button type="button" class="ghost-button" id="rotateDownloadJsonBtn" disabled>下载 JSON</button>
+                    <button type="button" class="ghost-button" id="rotateDownloadHtmlBtn" disabled>下载单页 HTML</button>
+                    <button type="button" class="ghost-button" id="rotateDownloadZipBtn" disabled>下载批量 ZIP</button>
+                  </div>
+                  <details class="spec-details">
+                    <summary>迁移与轮换规则</summary>
+                    <div class="spec-body">
+                      <p>迁移 / 轮换始终输出 v3：v1/v2 升级为 v3（旧包没有口令，共享口令会被忽略）；更换三色后，新 v3 密文的口令由「新口令」决定，留空且不换三色时沿用左侧共享口令。批量项超过单容器上限时自动拆分为多个信封；单条输出可导出独立 HTML，批量输出以 ZIP 打包全部信封与页面。v4/v5/v7 密文包与 v6/v8 文件不受迁移 / 轮换支持，请先解密再重新加密。</p>
+                    </div>
+                  </details>
+                </div>
+                <div>
+                  <div class="summary-grid">
+                    <article class="summary-card">
+                      <span>输出类型</span>
+                      <strong id="rotateKindLabel">-</strong>
+                    </article>
+                    <article class="summary-card">
+                      <span>输出格式</span>
+                      <strong id="rotateVersionLabel">-</strong>
+                    </article>
+                    <article class="summary-card">
+                      <span>KDF / 口令 / 项目</span>
+                      <strong id="rotateDetailLabel">-</strong>
+                    </article>
+                  </div>
+                  <div class="field">
+                    <label for="rotateOutput">输出 JSON</label>
+                    <textarea id="rotateOutput" readonly placeholder="执行后在此输出迁移 / 轮换后的 JSON。"></textarea>
+                  </div>
+                  <div class="status-box" id="rotateStatus" aria-live="polite">尚未执行迁移 / 轮换。</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 06 · Human Wall -->
+            <section class="mode-panel" id="panel-human" role="tabpanel" aria-labelledby="tab-human" tabindex="0" data-panel="human">
+              <div class="human-intro">
+                <div>
+                  <p class="eyebrow">HUMAN WALL · v4 – v8</p>
+                  <h3>人类气闸</h3>
+                </div>
+                <p class="human-intro-line">离线 Prism Card、WebAuthn Passkey 与阈值条款，在此组合成闸门。</p>
+              </div>
+
+              <div class="human-grid">
+                <article class="human-card">
+                  <p class="eyebrow">PRISM CARD</p>
+                  <h3>离线卡管理</h3>
+                  <p class="lead">Prism Card 是只属于你的离线持有因子。</p>
+                  <div class="field">
+                    <label for="cardLabel">卡片标签（可选）</label>
+                    <input id="cardLabel" type="text" maxlength="80" value="Personal Prism Card" placeholder="例如：Alice 的离线卡" autocomplete="off">
+                  </div>
+                  <div class="button-row single">
+                    <button type="button" class="primary-button" id="cardGenerateBtn">生成 Prism Card</button>
+                  </div>
+                  <div class="button-row">
+                    <button type="button" class="ghost-button" id="cardDownloadHtmlBtn" disabled>下载可打印卡片 HTML</button>
+                    <button type="button" class="ghost-button" id="cardDownloadJsonBtn" disabled>下载卡片 JSON</button>
+                  </div>
+                  <p class="field-note card-secret-note">卡片代码与导出文件均含秘密，仅应离线保存。</p>
+
+                  <div class="active-card-box">
+                    <div class="active-card-label">当前生效的 Prism Card</div>
+                    <div class="active-card-info" id="cardActiveInfo">尚未载入 Prism Card。</div>
+                  </div>
+
+                  <div class="card-preview hidden" id="cardPreview">
+                    <div class="card-preview-head">
+                      <div>
+                        <span class="card-preview-kicker">Prism Card</span>
+                        <strong id="cardPreviewLabel">-</strong>
+                      </div>
+                      <span class="card-preview-id" id="cardPreviewId">-</span>
+                    </div>
+                    <div class="card-preview-code" id="cardPreviewCode">-</div>
+                    <div class="card-swatches" id="cardPreviewSwatches"></div>
+                  </div>
+
+                  <div class="sub-panel human-sub-panel">
+                    <p class="sub-panel-title">导入卡片</p>
+                    <div class="field">
+                      <label for="cardCodeInput">Prism Card 代码</label>
+                      <input id="cardCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="PSPC1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX">
+                    </div>
+                    <div class="button-row single">
+                      <button type="button" class="secondary-button" id="cardImportBtn">导入卡片代码</button>
+                    </div>
+                    <div class="field">
+                      <label for="cardFileInput">导入卡片文件（.json / .html / .txt）</label>
+                      <input id="cardFileInput" type="file" accept=".json,.html,.htm,.txt">
+                    </div>
+                  </div>
+
+                  <div class="sub-panel human-sub-panel">
+                    <p class="sub-panel-title">扫码导入</p>
+                    <video id="cardVideo" class="card-video hidden" autoplay playsinline muted></video>
+                    <canvas id="cardCanvas" class="hidden" aria-hidden="true"></canvas>
+                    <div class="button-row">
+                      <button type="button" class="secondary-button" id="cardScanBtn">开始扫码</button>
+                      <button type="button" class="ghost-button" id="cardScanStopBtn" disabled>停止扫码</button>
+                    </div>
+                    <div class="status-box" id="cardScanStatus" aria-live="polite">摄像头未开启 · 仅在本机识别二维码。</div>
+                  </div>
+
+                  <div class="button-row single">
+                    <button type="button" class="ghost-button" id="cardClearBtn" disabled>清除当前 Prism Card</button>
+                  </div>
+                  <div class="status-box" id="cardStatus" aria-live="polite">尚未生成或导入 Prism Card。</div>
+
+                  <details class="spec-details">
+                    <summary>卡片规格与存储</summary>
+                    <div class="spec-body">
+                      <p>卡片代码（PSPC1-…）与二维码是离线秘密，只在当前页面内存中处理，不写入 localStorage，也不会上传；刷新或关闭页面后需重新生成、粘贴或导入。下载的 HTML 含二维码与 12 个色块 / 符号，可打印；JSON 适合离线备份。导入时校验长度、字符与校验位并显示明确错误。摄像头扫码仅在本机用 jsQR 识别，画面不会上传。浏览器气闸提高的是同时持有实体卡片与多份人类份额的成本，并不是绝对保证；工作台不提供审计日志或防抵赖记录。</p>
+                    </div>
+                  </details>
+                </article>
+
+                <article class="human-card">
+                  <p class="eyebrow">K-OF-N QUORUM</p>
+                  <h3>多人类阈值</h3>
+                  <p class="lead">每位参与者自持三色、口令与 Prism Card；任意 k 份份额解锁。</p>
+                  <div class="field">
+                    <label for="quorumTitle">页面标题</label>
+                    <input id="quorumTitle" type="text" value="PrismSeal 阈值密文" placeholder="例如：董事会决议 / 多签托管" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="quorumPlain">待加密内容</label>
+                    <textarea id="quorumPlain" placeholder="输入需要人类气闸保护的明文。"></textarea>
+                  </div>
+                  <div class="share-head quorum-list-head">
+                    <strong>参与者</strong>
+                    <span class="share-head-meta">2–16 位 · 每人三色 + 口令 + 卡片</span>
+                  </div>
+                  <div id="quorumParticipants" class="quorum-participants"></div>
+                  <div class="button-row">
+                    <button type="button" class="ghost-button" id="quorumAddParticipantBtn">添加参与者</button>
+                    <div class="threshold-row">
+                      <label for="quorumThreshold">阈值 k</label>
+                      <input id="quorumThreshold" type="number" min="1" max="2" step="1" value="2">
+                    </div>
+                  </div>
+                  <div class="button-row single">
+                    <button type="button" class="primary-button" id="quorumRunBtn">生成 v4/v5 阈值密文包</button>
+                  </div>
+                  <div class="status-box" id="quorumStatus" aria-live="polite">尚未生成阈值密文包。</div>
+                  <div class="field">
+                    <label for="quorumOutput">阈值密文包 JSON（v4 / v5）</label>
+                    <textarea id="quorumOutput" readonly placeholder="生成后在此输出 v4 / v5 阈值密文包。"></textarea>
+                  </div>
+                  <div class="button-row">
+                    <button type="button" class="ghost-button" id="quorumDownloadJsonBtn" disabled>下载阈值 JSON</button>
+                    <button type="button" class="ghost-button" id="quorumDownloadHtmlBtn" disabled>下载独立 HTML 页面</button>
+                  </div>
+
+                  <div class="quorum-file-block">
+                    <p class="eyebrow">V6 QUORUM STREAM</p>
+                    <h4>v6 阈值流文件 · .pseal</h4>
+                    <p class="lead">沿用上方参与者与阈值，将所选文件流式加密。</p>
+                    <div class="content-grid quorum-file-grid">
+                      <div class="field">
+                        <label for="quorumFileInput">选择要加密的文件</label>
+                        <input id="quorumFileInput" type="file">
+                      </div>
+                      <div>
+                        <div class="button-row single">
+                          <button type="button" class="primary-button" id="quorumFileRunBtn">加密所选文件为 v6 阈值流</button>
+                        </div>
+                        <div class="status-box" id="quorumFileStatus" aria-live="polite">尚未生成 v6 阈值流文件。选择文件后开始加密。</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <details class="spec-details">
+                    <summary>规格与边界</summary>
+                    <div class="spec-body">
+                      <p><strong>k-of-n 阈值（v4 / v5 密文包）</strong>：至少 2 位、最多 16 位完整参与者，threshold 1..count；v4 与不含 Passkey 份额的 v5 包用「用人类份额解密」，含 Passkey 份额的 v5 包用「使用 Passkey PRF 验证并解密」。全部不勾选 Passkey 时输出 v4，任一参与者勾选时输出 v5（逐位注册新的 WebAuthn passkey）。单一 k-of-n 等价于只有一个条款的 v7 Prism Policy。</p>
+                      <p><strong>v6 Quorum Stream（tri-color-file/v6）</strong>：.pseal 流式容器，魔数 PRISMSEALFILEv6。复用本卡参与者行与阈值 k：至少 2 位完整参与者（最多 16 位），threshold 1..count。工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块。公开头部 ≤64 KiB，含 version、gate（标签 / KDF / 口令标志 / Passkey 描述符 / wrapIv / wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize；不含文件名、标题、MIME 或创建时间。文件名、标题、MIME 与内容写入 ≤16 KiB 的加密元数据（title 取文件名）。任意 k 份有效份额即可解锁；v6 加密逐行读取参与者自己的 Prism Card 代码，不使用「当前生效」的卡片，也不需要本区的页面标题与待加密内容。</p>
+                      <p><strong>Passkey 与导出</strong>：勾选行的 Passkey 在加密时按行顺序逐个创建（create + get，WebAuthn PRF）；解密只为实际填写的 Passkey 行按需请求，纯卡片行满足阈值时 0 次 PRF。校验先于任何 WebAuthn 提示。v6 文件没有 JSON/HTML 导出，只在下方解密区导入 .pseal 并流式还原下载；不支持批量、迁移/轮换或文件面板。工作台不提供审计日志。</p>
+                    </div>
+                  </details>
+                </article>
+              </div>
+
+              <article class="human-card policy-card">
+                <p class="eyebrow">PRISM POLICY · V7 + V8</p>
+                <h3>棱镜条款</h3>
+                <p class="lead">以任一满足门槛的条款解锁；v7 密文包，v8 策略流文件。</p>
+                <p class="field-note passkey-note policy-hint">逐行读取参与者自己的 Prism Card，不使用「当前生效」的卡片；勾选 Passkey 的参与者将注册新的 passkey。</p>
+                <div class="content-grid policy-grid">
+                  <div>
+                    <div class="field">
+                      <label for="policyText">策略定义（JSON · prism-policy/v1）</label>
+                      <textarea id="policyText" class="policy-text" spellcheck="false" autocomplete="off" placeholder='{"schema":"prism-policy/v1","clauses":[{"id":"quorum","label":"Quorum","threshold":2,"members":[1,2]}]}'>{
   "schema": "prism-policy/v1",
   "clauses": [
     {
@@ -824,154 +804,140 @@
     }
   ]
 }</textarea>
-                  <p class="field-note">
-                    两条款示例（2-of-3 board OR 2-of-2 chair-legal，Alice + Dave）：
-                  </p>
-                  <pre class="policy-example"><code>{"schema":"prism-policy/v1","clauses":[{"id":"board","label":"Board","threshold":2,"members":[1,2,3]},{"id":"chair-legal","label":"Chair + Legal","threshold":2,"members":[1,4]}]}</code></pre>
-                  <p class="field-note">
-                    规则：clause <code>id</code> 为 1–32 位字母、数字、下划线或连字符（首字符为字母或数字）且唯一；<code>label</code> 可选（默认取 id）、≤64 字符、不含控制字符；
-                    <code>members</code> 为 1..N 的不重复人类编号；<code>threshold</code> 为 1..members.length；总成员槽位 ≤64；clause id 唯一；每位已填写的人类必须至少被引用一次。
-                  </p>
-                </div>
-                <div class="button-row">
-                  <button type="button" class="secondary-button" id="policyTemplateBtn">按当前参与者生成模板</button>
-                </div>
-              </div>
-              <div>
-                <div class="button-row single">
-                  <button type="button" class="primary-button" id="policyRunBtn">生成 v7 棱镜条款密文包</button>
-                </div>
-                <div class="status-box" id="policyStatus" aria-live="polite">
-                  尚未生成 v7 棱镜条款密文包。请先在上方 k-of-n 区填写页面标题、待加密内容与至少 1 位完整参与者（建议 2 位以上），再编辑左侧策略并点击生成。
-                </div>
-                <div class="field">
-                  <label for="policyOutput">棱镜条款密文包 JSON（v7）</label>
-                  <textarea id="policyOutput" readonly placeholder="生成后会在这里输出 v7 Prism Policy 密文包。"></textarea>
-                </div>
-                <div class="button-row">
-                  <button type="button" class="ghost-button" id="policyDownloadJsonBtn" disabled>下载 v7 JSON</button>
-                  <button type="button" class="ghost-button" id="policyDownloadHtmlBtn" disabled>下载 v7 独立 HTML 页面</button>
-                </div>
-              </div>
-            </div>
-            <div class="policy-file-block">
-              <p class="eyebrow">Prism Policy v8 · 策略流文件</p>
-              <h4>加密所选文件为 v8 策略流 · <code>tri-color-file/v8</code> 的 <code>.pseal</code> 容器</h4>
-              <p class="field-note">
-                v7 密文包（JSON / 独立 HTML）与本区所有 v7 行为保持不变；v8 复用上方同一组参与者行与策略 JSON，逐块加密所选任意文件。
-                公开头部（JSON ≤64 KiB，魔数后的长度前缀）包含 version、policyId、humans（标签/KDF/口令标志/Passkey 描述符）、policy（条款与包裹份额）、packetSalt、iv、混合色与色调、fileId、chunkSize，
-                <strong>不含文件名、标题、MIME 或创建时间</strong>；元数据（filename / title / MIME / createdAt，≤16 KiB）作为第一条记录加密，title 取所选文件名。
-                任一满足门槛的条款即可解锁；v8 加密读取每位参与者自己的 Prism Card 代码，不使用「当前生效的 Prism Card」；
-                WebAuthn Passkey PRF 仅对勾选了 Passkey 的参与者按行顺序创建一次，解密时仅对实际填写的 Passkey 行按需请求（纯卡片行满足条款时 0 次 PRF）。
-                v8 文件没有 JSON/HTML 导出；不支持文件面板解密、批量、迁移/轮换或 rotate-file；v6 阈值文件由上方 k-of-n 区的 v6 阈值流入口加密（不经过本策略区）；工作台不含审计日志。
-              </p>
-              <div class="content-grid policy-file-grid">
-                <div class="field">
-                  <label for="policyFileInput">选择要加密为 v8 策略流的文件（任意类型；1 MiB 分块，上限 16 GiB / 16,384 块）</label>
-                  <input id="policyFileInput" type="file">
-                </div>
-                <div>
-                  <div class="button-row single">
-                    <button type="button" class="primary-button" id="policyFileRunBtn">加密所选文件为 v8 策略流</button>
+                    </div>
+                    <div class="button-row">
+                      <button type="button" class="secondary-button" id="policyTemplateBtn">按当前参与者生成模板</button>
+                    </div>
                   </div>
-                  <div class="status-box" id="policyFileStatus" aria-live="polite">
-                    尚未生成 v8 策略流文件。请先在上方 k-of-n 区填写至少 1 位完整参与者（建议 2 位以上，最多 16 位），编辑策略 JSON，
-                    选择文件后点击「加密所选文件为 v8 策略流」。校验失败会先于任何 WebAuthn 提示返回；成功后下载 <code>.pseal</code> 文件
-                    （文件名、标题、MIME 与内容均加密；公开头部不含文件名或标题）。v8 仅输出 .pseal 流式文件，没有 JSON/HTML 导出。
+                  <div>
+                    <div class="button-row single">
+                      <button type="button" class="primary-button" id="policyRunBtn">生成 v7 棱镜条款密文包</button>
+                    </div>
+                    <div class="status-box" id="policyStatus" aria-live="polite">尚未生成 v7 密文包。</div>
+                    <div class="field">
+                      <label for="policyOutput">棱镜条款密文包 JSON（v7）</label>
+                      <textarea id="policyOutput" readonly placeholder="生成后在此输出 v7 Prism Policy 密文包。"></textarea>
+                    </div>
+                    <div class="button-row">
+                      <button type="button" class="ghost-button" id="policyDownloadJsonBtn" disabled>下载 v7 JSON</button>
+                      <button type="button" class="ghost-button" id="policyDownloadHtmlBtn" disabled>下载 v7 独立 HTML 页面</button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          </article>
 
-          <article class="human-card human-decrypt-card">
-            <p class="eyebrow">Clear the Gate</p>
-            <h3>多人类阈值 / Prism Policy 解密（v4/v5/v7 密文包 + v6 阈值流 / v8 策略流文件）</h3>
-            <p class="field-note">
-              粘贴 v4/v5 多人类阈值密文包或 v7 Prism Policy 密文包 JSON、导出 HTML 源码，导入 JSON/HTML 文件，或用「导入 v6 阈值流 / v8 策略流 .pseal 文件」载入 v6 Quorum Stream / v8 Prism Policy .pseal 文件。
-              解析后会按份额/人类渲染输入行：
-              v4/v5 阈值包至少填写 k 份完整份额；v6 阈值文件同样至少填写 k 份完整份额（任意 k 份有效份额即可解锁）；v7 策略包按人类逐行填写（元数据会列出条款标签、门槛与成员），满足任意一个条款即可解锁
-              （只有一个条款时即经典 k-of-n；多条款时任一满足门槛的条款即可，例如 board 2-of-3 或 chair-legal 2-of-2）。三个颜色必填，其余按行提示填写口令与 Prism Card 代码。
-              单卡 v4/v5 密文包与 v5 单卡 Passkey 密文包请在「解密验证」面板用当前 Prism Card 解密（单人类 v7 策略包同样路由到本区）。
-              v5/v6 阈值包/文件与 v7/v8 中带 Passkey 的份额/人类会显示「需要 Passkey PRF」与 credentialId / rpId 说明：点击「使用 Passkey PRF 验证并解密」
-              时只为已填写的 Passkey 行逐个发起 WebAuthn 验证；已填写的非 Passkey 行无需 PRF，任意满足门槛的条款（v5/v6 为任意 k 份有效份额）即可解除气闸
-              ——例如 v7 的 board 2-of-3 只填两位非 Passkey 成员时不会触发 WebAuthn（0 次 PRF）。v5/v7 阈值包与策略包仍可导出为独立 HTML（Passkey 份额手动粘贴 PRF 输出）并在 CLI 中使用；v6/v8 文件没有 JSON/HTML 导出。
-              <strong>v6 Quorum Stream 文件</strong>（<code>tri-color-file/v6</code> .pseal，魔数 <code>PRISMSEALFILEv6</code>）：选择文件后只读取 16 + 4 + 64 KiB 的公开头部前缀并解析 ≤64 KiB 的头部 JSON，
-              显示文件名（本地）、fileId、阈值 k/n、份额标签与 Passkey 元数据，<strong>不显示仍处于加密状态的标题</strong>；若选择了非 v6/v8 文件或头部损坏，会清空旧状态并显示明确错误。
-              <strong>v8 策略流文件</strong>（<code>tri-color-file/v8</code> .pseal）行为保持不变：只读取 ≤64 KiB 公开头部 JSON（魔数 <code>PRISMSEALFILEv8</code> + 长度 + 头部），
-              显示文件名（本地）、policyId、条款与人类/Passkey 元数据。
-              填写所需份额/条款后，含 Passkey 份额时点击「使用 Passkey PRF 验证并解密」（仅为已填写的 Passkey 行请求验证；纯卡片行满足阈值/条款时 0 次 PRF），
-              没有 Passkey 份额时点击「用人类份额解密」；若文件/包含 Passkey 份额，普通按钮只给出中性提示而不会解密。解密时按记录流式读取（元数据 + 1 MiB 数据块）并
-              <strong>自动下载还原后的原始文件</strong>（下方明文文本框保持为空）；缺少卡片、口令、Passkey 或有效份额不足时，核心的原始错误会直接显示。
-              导入 v4/v5/v7 密文包或编辑文本框会清除已载入的 v6/v8 文件状态；导入 v6/v8 文件会清空文本框与旧密文包行。v6/v8 文件不支持文件面板解密、批量、迁移/轮换或 rotate-file。
-            </p>
-            <div class="content-grid human-decrypt-grid">
-              <div>
-                <div class="field">
-                  <label for="quorumDecryptSource">v4 / v5 阈值密文包 · v7 Prism Policy 密文包 / 导出 HTML（粘贴）</label>
-                  <textarea id="quorumDecryptSource" placeholder="粘贴 v4/v5 阈值密文包或 v7 Prism Policy 密文包 JSON，或导出 HTML 页面源码。"></textarea>
+                <div class="policy-file-block">
+                  <p class="eyebrow">V8 POLICY STREAM</p>
+                  <h4>v8 策略流文件 · .pseal</h4>
+                  <p class="lead">沿用上方参与者与策略，将所选文件流式加密。</p>
+                  <div class="content-grid policy-file-grid">
+                    <div class="field">
+                      <label for="policyFileInput">选择要加密的文件</label>
+                      <input id="policyFileInput" type="file">
+                    </div>
+                    <div>
+                      <div class="button-row single">
+                        <button type="button" class="primary-button" id="policyFileRunBtn">加密所选文件为 v8 策略流</button>
+                      </div>
+                      <div class="status-box" id="policyFileStatus" aria-live="polite">尚未生成 v8 策略流文件。选择文件后开始加密。</div>
+                    </div>
+                  </div>
                 </div>
-                <div class="field">
-                  <label for="quorumDecryptFile">导入阈值 JSON / HTML</label>
-                  <input id="quorumDecryptFile" type="file" accept=".json,.html,.htm,.txt">
-                </div>
-                <div class="field">
-                  <label for="quorumPolicyFileInput">导入 v6 阈值流 / v8 策略流 .pseal 文件（只读取公开头部；在下方填写人类份额后流式解密并下载原文件）</label>
-                  <input id="quorumPolicyFileInput" type="file" accept=".pseal">
-                </div>
-                <div class="button-row single">
-                  <button type="button" class="secondary-button" id="quorumParseBtn">解析密文包</button>
-                </div>
-              </div>
-              <div>
-                <div class="status-box" id="quorumDecryptMeta" aria-live="polite">
-                  尚未解析。解析成功后会在下方显示每个份额/人类的输入行；v4/v5 阈值包与 v6 阈值文件最少需要 k 份有效份额（任意 k 份有效份额即可解锁）；v7 策略包或导入的 v8 策略流文件需要满足任意一个条款（任一满足门槛的条款即可解锁），并显示条款标签、门槛与成员。v6/v8 文件只读取公开头部（≤64 KiB），文件名/标题/MIME 在加密元数据中，不会在此显示。
-                </div>
-                <div class="button-row quorum-decrypt-action">
-                  <button type="button" class="primary-button" id="quorumDecryptBtn" disabled>用人类份额解密</button>
-                  <button type="button" class="secondary-button quorum-passkey-decrypt hidden" id="quorumPasskeyDecryptBtn" disabled>使用 Passkey PRF 验证并解密</button>
-                </div>
-                <p class="field-note passkey-note hidden" id="quorumPasskeyDecryptNote" aria-live="polite"></p>
-                <div class="status-box" id="quorumDecryptStatus" aria-live="polite">
-                  尚未解密。缺少份额、卡片代码不匹配、口令错误、Passkey PRF 不匹配或没有满足阈值/条款的份额时，会由核心直接拒绝并显示原因。
-                  v4 与不含 Passkey 份额的 v5/v7 包、不含 Passkey 份额的 v6/v8 文件可直接用「用人类份额解密」；含 Passkey 份额的 v5 阈值包、v7 策略包、v6 阈值文件与 v8 策略流文件请使用「使用 Passkey PRF 验证并解密」（只为已填写的 Passkey 行请求验证；纯卡片行满足阈值/条款时 0 次 PRF）。
-                  导入 v6/v8 .pseal 文件后填写所需的人类份额，解密成功后会自动下载还原后的原始文件（明文不会写入下方文本框）。
-                </div>
-              </div>
-            </div>
-            <div id="quorumDecryptRows" class="quorum-decrypt-rows"></div>
-            <div class="field quorum-output-field">
-              <label for="quorumDecryptOutput">解密明文（v4/v5/v7 密文包；v6 阈值流 / v8 策略流文件解密后直接下载原文件）</label>
-              <textarea id="quorumDecryptOutput" readonly placeholder="人类气闸解除后，v4/v5/v7 密文包的明文会显示在这里；v6 阈值流 / v8 策略流文件解密后会直接下载还原后的原始文件。"></textarea>
-            </div>
-          </article>
 
-          <p class="batch-hint human-scope-note">
-            <strong>范围说明：</strong>工作台支持 v4 单卡（1-of-1）与 k-of-n 阈值密文包及其独立 HTML 页面；v5 支持单卡（可叠加 Passkey PRF）密文包、
-            k-of-n 阈值密文包（每位参与者可选并创建新的 WebAuthn passkey PRF，由本页真实 WebAuthn 验证；未勾选者可为纯卡片份额）及对应的独立 HTML 页面、
-            v5 单份额流式文件；v6 支持 Quorum Stream 阈值流文件（<code>tri-color-file/v6</code>，<code>PRISMSEALFILEv6</code> 魔数，<code>.pseal</code>）：
-            在 k-of-n 区复用同一参与者行与阈值 k（至少 2 位完整参与者、最多 16 位，threshold 1..count），工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块，
-            公开头部 ≤64 KiB 包含 version、gate（schema/threshold/total/shares：标签/KDF/口令标志/Passkey 描述符/wrapIv/wrappedShare）、packetSalt、iv、混合色与色调、fileId、chunkSize，不含文件名、标题、MIME 或创建时间；文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录，任意 k 份有效份额解锁；
-            Passkey PRF 只为实际填写的 Passkey 行按需请求（纯卡片行满足阈值时 0 次 PRF）；v6 加密读取每位参与者自己的 Prism Card 代码，不需要「当前生效」的 Prism Card；
-            v6 文件没有 JSON/HTML 导出，也不支持导出页面、轮换或迁移，仅在本页解密区通过「导入 v6 阈值流 / v8 策略流 .pseal 文件」流式解密并下载原文件，
-            不支持文件面板、批量或 rotate-file，也可通过 CLI（<code>encrypt-file --format v6 --participant-file … --threshold …</code> / <code>decrypt-file --credential-file …</code>）或 core API 使用。
-            v7 支持 Prism Policy 密文包（1–8 个 OR 阈值条款、1–16 位人类份额、≤64 个成员槽位；单一 k-of-n 是单条款特例，
-            多条款表达替代路径与角色组合；每位人类可选 Passkey PRF；threshold &gt; 1 的条款拒绝重复卡片秘密或相同因子材料）及对应的独立 HTML 页面，
-            仅支持密文包（JSON / 独立 HTML 导出保持原样）。v7 策略包既可导出为独立 v7 HTML 页面（无法直接调用 WebAuthn，需在匹配来源取得 PRF 输出后手动粘贴到对应人类行），也可继续通过
-            CLI（encrypt --format v7 --participant-file … --policy-file … / decrypt --credential-file …）或 core API 使用。
-            v8 支持 Prism Policy 策略流文件（<code>tri-color-file/v8</code>，<code>PRISMSEALFILEv8</code> 魔数，<code>.pseal</code>）：复用同一策略 JSON 与参与者行流式加密任意文件，
-            公开头部 JSON ≤64 KiB 且不含文件名/标题，文件名/标题/MIME 与内容写入 ≤16 KiB 的加密元数据记录，界面按 1 MiB 分块（DEFAULT_FILE_CHUNK_SIZE），
-            上限 16 GiB / 16,384 块，任一满足门槛的条款即可解锁；Passkey PRF 只为实际填写的 Passkey 人类按需请求（纯卡片条款 0 次 PRF）。
-            v8 文件没有 JSON/HTML 导出，仅在本页「多人类阈值 / Prism Policy 解密」区导入 .pseal 流式解密并下载原文件，不支持文件面板、批量、迁移/轮换或 rotate-file，
-            也可通过 CLI（<code>encrypt-file --format v8 --participant-file … --policy-file …</code> / <code>decrypt-file --credential-file …</code>）或 core API 使用。
-            批量处理与迁移/轮换继续使用 v3，v4/v5/v7 密文包与 v6/v8 文件不能进入批量容器，也不受迁移/轮换支持（请先解密，再重新生成）。
-            v1/v2 旧包仍可解密并升级为 v3；v4/v5 兼容性保持不变；v9.0.0 另附 core 不变量校验脚本（<code>npm run verify:invariants</code>，非 UI 功能）；工作台不含审计日志。
-            独立页面中的份额输入只在浏览器本地处理，页面本身不包含 Prism Card 代码、口令、PRF 输出或明文。
-          </p>
-        </section>
+                <details class="spec-details">
+                  <summary>策略与规格</summary>
+                  <div class="spec-body">
+                    <p><strong>v7 Prism Policy（prism-policy/v1 · tri-color-cipher/v7）</strong>：把访问结构定义为 1–8 个阈值条款的析取（OR），任一满足门槛的条款即可解锁同一份明文。最多 8 个条款、64 个成员槽位、16 位人类；threshold &gt; 1 的条款会拒绝重复的 Prism Card 秘密或完全相同的因子材料（threshold 1 可重复）；每位已填写的人类至少出现在一个条款中。clause id 为 1–32 位字母、数字、下划线或连字符且唯一；label 可选（默认取 id）、≤64 字符、不含控制字符；members 为 1..N 的不重复人类编号；threshold 为 1..members.length。v7 仅输出密文包（JSON / 独立 HTML），不支持批量、迁移/轮换或文件。</p>
+                    <p><strong>v8 Prism Policy Stream（tri-color-file/v8）</strong>：.pseal 流式容器，魔数 PRISMSEALFILEv8，复用本区参与者行与策略 JSON。公开头部 JSON ≤64 KiB（version、policyId、humans、policy、packetSalt、iv、混合色与色调、fileId、chunkSize），不含文件名、标题、MIME 或创建时间；文件名 / 标题 / MIME 与内容写入 ≤16 KiB 的加密元数据（title 取文件名）。工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块，任一满足门槛的条款即可解锁。v8 没有 JSON/HTML 导出，只在下方解密区导入 .pseal 流式还原下载，不支持批量、迁移/轮换或文件面板。</p>
+                    <p><strong>Passkey 与其他边界</strong>：逐行读取参与者自己的 Prism Card 代码，不使用「当前生效」的卡片；勾选 Passkey 的参与者在加密时按行顺序注册新的 WebAuthn passkey（create + get），未勾选者为纯卡片份额。校验（策略引用、KDF 预算、threshold &gt; 1 的重复卡片 / 因子守卫）先于任何 WebAuthn 提示；无效策略不会创建 passkey。解密时只为实际填写的 Passkey 行按需请求验证，纯卡片行满足条款时 0 次 PRF。上方「阈值 k」只用于按当前参与者生成模板，不决定 v7/v8 策略语义；至少需要 1 位完整参与者（建议 2 位以上）。v6 阈值文件由上方 k-of-n 区的 v6 阈值流入口加密并在下方解密区导入，不经过本策略区；工作台不提供审计日志。</p>
+                    <p><strong>两条款示例</strong>（2-of-3 board OR 2-of-2 chair-legal）：</p>
+                    <pre class="policy-example"><code>{"schema":"prism-policy/v1","clauses":[{"id":"board","label":"Board","threshold":2,"members":[1,2,3]},{"id":"chair-legal","label":"Chair + Legal","threshold":2,"members":[1,4]}]}</code></pre>
+                  </div>
+                </details>
+              </article>
+
+              <article class="human-card human-decrypt-card">
+                <p class="eyebrow">CLEAR THE GATE</p>
+                <h3>人类份额解密</h3>
+                <p class="lead">v4 / v5 阈值包 · v7 策略包 · v6 / v8 流式文件。</p>
+                <div class="content-grid human-decrypt-grid">
+                  <div>
+                    <div class="field">
+                      <label for="quorumDecryptSource">v4 / v5 / v7 密文包（粘贴）</label>
+                      <textarea id="quorumDecryptSource" placeholder="粘贴阈值密文包或 Prism Policy 密文包 JSON，或导出 HTML 源码"></textarea>
+                    </div>
+                    <div class="field">
+                      <label for="quorumDecryptFile">导入阈值 JSON / HTML</label>
+                      <input id="quorumDecryptFile" type="file" accept=".json,.html,.htm,.txt">
+                    </div>
+                    <div class="field">
+                      <label for="quorumPolicyFileInput">导入 v6 阈值流 / v8 策略流 .pseal 文件</label>
+                      <input id="quorumPolicyFileInput" type="file" accept=".pseal">
+                    </div>
+                    <div class="button-row single">
+                      <button type="button" class="secondary-button" id="quorumParseBtn">解析密文包</button>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="status-box" id="quorumDecryptMeta" aria-live="polite">尚未解析。</div>
+                    <div class="button-row quorum-decrypt-action">
+                      <button type="button" class="primary-button" id="quorumDecryptBtn" disabled>用人类份额解密</button>
+                      <button type="button" class="secondary-button quorum-passkey-decrypt hidden" id="quorumPasskeyDecryptBtn" disabled>使用 Passkey PRF 验证并解密</button>
+                    </div>
+                    <p class="field-note passkey-note hidden" id="quorumPasskeyDecryptNote" aria-live="polite"></p>
+                    <div class="status-box" id="quorumDecryptStatus" aria-live="polite">尚未解密。</div>
+                  </div>
+                </div>
+                <div id="quorumDecryptRows" class="quorum-decrypt-rows"></div>
+                <div class="field quorum-output-field">
+                  <label for="quorumDecryptOutput">解密明文</label>
+                  <textarea id="quorumDecryptOutput" readonly placeholder="v4 / v5 / v7 的明文显示于此；v6 / v8 文件解密后直接下载还原。"></textarea>
+                </div>
+                <details class="spec-details">
+                  <summary>导入与解密规则</summary>
+                  <div class="spec-body">
+                    <p>粘贴 v4/v5 阈值包或 v7 Prism Policy 包 JSON、导出 HTML 源码，导入 JSON/HTML 文件，或导入 v6 Quorum Stream / v8 Prism Policy .pseal 文件。v6/v8 只读取 ≤64 KiB 的公开头部（文件名、标题、MIME 在加密元数据中，此处不显示）。解析后按份额 / 人类渲染输入行：三色必填，口令与 Prism Card 按行填写；v5/v6 任意 k 份有效份额解锁，v7/v8 任一满足门槛的条款解锁。含 Passkey 份额时用「使用 Passkey PRF 验证并解密」，只为已填写的 Passkey 行按需请求验证；纯卡片行满足门槛时 0 次 PRF。v6/v8 解密后自动下载还原文件，明文不写入文本框。单卡 v4/v5 密文包请到「解密」面板处理；单人类 v7 策略包同样会路由到本区。</p>
+                    <p><strong>范围与兼容性</strong>：批量与迁移 / 轮换只处理 v3；v4/v5 单卡、k-of-n 阈值包与 v7 策略包不进入批量或轮换。v6 阈值流与 v8 策略流只输出 .pseal：工作台固定 1 MiB 分块（CLI/core 支持 64 KiB–4 MiB），上限 16 GiB / 16,384 块，没有 JSON/HTML 导出。v7 策略包可导出独立 HTML（Passkey 份额需手动提供 PRF 输出）并继续用于 CLI。独立页面中的份额输入只在浏览器本地处理，页面本身不包含 Prism Card 代码、口令、PRF 输出或明文。</p>
+                  </div>
+                </details>
+              </article>
+            </section>
+          </section>
+        </div>
       </section>
-    </section>
+    </main>
+
+    <footer class="site-footer" id="boundary">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <span class="footer-mark">PRISMSEAL</span>
+          <p class="footer-tagline">三色为钥。人为闸。光为证。</p>
+        </div>
+        <nav class="footer-links" aria-label="项目链接">
+          <a href="https://github.com/SultanSah/Three-Color-Encryption" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/SultanSah/Three-Color-Encryption#readme" target="_blank" rel="noopener noreferrer">README</a>
+          <a href="https://github.com/SultanSah/Three-Color-Encryption/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY</a>
+          <a href="https://github.com/SultanSah/Three-Color-Encryption/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        </nav>
+      </div>
+      <details class="spec-details footer-details">
+        <summary>安全边界与版本</summary>
+        <div class="spec-body">
+          <ul>
+            <li>未经独立安全审计，也不构成形式化证明；请自行评估风险。</li>
+            <li>不变量校验脚本（npm run verify:invariants）仅用于测试，不是安全认证。</li>
+            <li>Prism Policy 条款与 v6 / v8 公开头部元数据（标签、KDF 标志、Passkey 描述符等）不加密；文件名、标题、MIME 与内容在加密元数据中。</li>
+            <li>Passkey 只证明对应凭据完成了 WebAuthn 用户验证，不是活体检测或 AI 证明。</li>
+            <li>v6 / v8 为单容器流式文件，不支持恢复、轮换或迁移；v4 / v5 / v7 密文包不支持批量与轮换。</li>
+            <li>大文件由浏览器分块读取，但下载前仍需在内存中组装 Blob，受设备内存限制。</li>
+            <li>卡片代码、口令与 PRF 仅保存在当前页面内存；刷新即失。工作台不含审计日志，也不提供防抵赖记录。</li>
+          </ul>
+          <p class="footer-meta">v9.1.0 · MIT License · 本地计算 · 零上传 · 零账户</p>
+        </div>
+      </details>
+    </footer>
   </div>
+
+  <div class="grain" aria-hidden="true"></div>
 
   <script src="./vendor/jsqr/jsQR.js"></script>
   <script type="module" src="./app.js"></script>

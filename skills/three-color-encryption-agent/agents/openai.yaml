@@ -1,7 +1,7 @@
 interface:
   display_name: "PrismSeal Agent"
-  short_description: "PrismSeal CLI: Human Wall, v6 file UI, v7/v8, invariants."
-  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, create Prism Card Human Wall v4/v5 packets, v5 single-share files, v6 k-of-n quorum streaming files (full workbench UI since v9.0.0; validateQuorumFileSetup before WebAuthn), v7 Prism Policy packets, or v8 Prism Policy Stream files (OR of threshold ceremony clauses with participant and policy JSON files and optional passkey PRF), rotate, migrate, validate v6 quorum-file setup with validateQuorumFileSetup, run the repeatable npm run verify:invariants invariant harness, or package tri-color content in this repository."
+  short_description: "PrismSeal CLI: Human Wall, v6 files, v7/v8, v9.1 UI-only."
+  default_prompt: "Use $three-color-encryption-agent to encrypt, decrypt, create Prism Card Human Wall v4/v5 packets, v5 single-share files, v6 k-of-n quorum streaming files (full workbench UI since v9.0.0; validateQuorumFileSetup before WebAuthn), v7 Prism Policy packets, or v8 Prism Policy Stream files (OR of threshold ceremony clauses with participant and policy JSON files and optional passkey PRF), rotate, migrate, validate v6 quorum-file setup with validateQuorumFileSetup, run the repeatable npm run verify:invariants invariant harness, or package tri-color content in this repository. This repository release is v9.1.0 \"Prism Atelier / 极简工坊\" — a UI/UX-only redesign over the v9.0.0 baseline; CLI, formats, crypto, core APIs, 91 tests, and the invariant harness are unchanged."
 
 policy:
   allow_implicit_invocation: true
